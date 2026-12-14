@@ -3,10 +3,8 @@
 **Approved design**
 
 This document specifies the target Python interfaces and execution semantics.
-The [refactoring plan](refactoring-plan.md) maps the design to the current implementation and defines the checks required before each change can replace an existing path.
 
 The [serving guide](../guides/serving.md#place-model-operations) shows the shipped interface.
-The [validation report](validation.md) records the supported combinations, changes in simulated behavior and measured host costs.
 
 ## One simulation
 

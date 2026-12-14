@@ -15,8 +15,6 @@ Commands referencing repository files run from a checkout.
 ## Architecture
 
 - [Execution model, operation placement and sessions](design/architecture.md)
-- [Implementation stages and compatibility requirements](design/refactoring-plan.md)
-- [Regression checks, timing and memory measurements](design/validation.md)
 
 ## Reference
 

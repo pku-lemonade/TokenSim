@@ -1,7 +1,7 @@
 # Parallelism and worker layouts
 
 TokenSim accepts an explicit deployment in YAML or JSON and existing cluster files with `worker_groups`.
-The [simulation architecture](../design/architecture.md) describes the shared SimPy executor and the [comparison report](../design/validation.md) gives the tested configurations.
+The [simulation architecture](../design/architecture.md) describes the shared SimPy executor.
 
 ## Place model operations
 
