@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from typing import Any, Mapping
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.operator_data.ragged_attention import generation_attention_query
 from TokenSim.errors import ConfigurationError
 from .stats import OperatorEstimate

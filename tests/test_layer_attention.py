@@ -2,7 +2,7 @@
 
 import simpy
 import unittest
-from TokenSim.af.runtime.admission import rank_kv_bytes
+from TokenSim.deployment.layout.admission import rank_kv_bytes
 from TokenSim.workload.cohorts.handoff import plan_handoff
 from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.attention_geometry import AttentionGeometry
@@ -13,7 +13,7 @@ from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from dataclasses import replace
 from pathlib import Path
 from scripts.lpx_runtime import Layout, configuration

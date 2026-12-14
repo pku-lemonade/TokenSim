@@ -8,7 +8,7 @@ import math
 from typing import Any
 import numpy as np
 from TokenSim.results import MetricData
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from .request_metrics import RequestLatencies, request_tpot
 
 

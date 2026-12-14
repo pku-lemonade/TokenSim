@@ -14,7 +14,7 @@ from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.queue import StorageQueue
 from TokenSim.kv_transfer.policies.movement import MovementRuntime, PrefixSnapshot
 from TokenSim.kv_transfer.policies.child import reclaim_child, skip_write
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.errors import SimulationStateError
 
 

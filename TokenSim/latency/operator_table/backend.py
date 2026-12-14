@@ -23,7 +23,7 @@ from TokenSim.latency.base import (
     step_kv_len,
     query_tokens,
 )
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.moe.placement import ExpertPlacement
 from TokenSim.moe.routing import ExpertRouting
 from TokenSim.moe.stats import MoEStats

@@ -45,11 +45,11 @@ For documentation-only changes, check sentence layout, prohibited expressions, l
 Review the diff to confirm that it contains the intended changes and preserves unrelated work.
 
 Keep a regression at the layer where its outcome can be observed.
-Use the shared fixtures in `tests/support/` or `tests/af/support/` to build small deterministic scenarios.
+Use the shared fixtures in `tests/support/` or `tests/protocol/support/` to build small deterministic scenarios.
 For focused runs, select the directories for attention/FFN execution, cache and storage, operator data, workloads, or tracing:
 
 ```bash
-python -m pytest tests/af tests/kv tests/operator_data tests/workload tests/trace
+python -m pytest tests/protocol tests/kv tests/operator_data tests/workload tests/trace
 ```
 
 ## Changes that affect simulated results

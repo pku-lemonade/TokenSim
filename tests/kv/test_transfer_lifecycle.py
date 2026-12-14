@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from TokenSim.errors import SimulationStateError
 from TokenSim.execution.lifecycle import run_simulation
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from tests.test_uniform_async_store import setup
 
 

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import simpy
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, is_child
 
 

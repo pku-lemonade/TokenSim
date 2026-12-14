@@ -1,14 +1,14 @@
 """A workload that keeps requests resident across explicit forward passes."""
 
-from TokenSim.af.execution.executor import Executor
-from TokenSim.af.planning.batching import QuerySlice
-from TokenSim.af.providers.operator_table import build_operator_table_af_providers
-from TokenSim.af.runtime.admission import ResidentKV
-from TokenSim.af.runtime.lpx_memory import memory_policies, validate_queries
-from TokenSim.af.trace.metrics import AFTraceEvent
+from TokenSim.execution.executor import Executor
+from TokenSim.deployment.planning.batching import QuerySlice
+from TokenSim.latency.rank.operator_table import build_rank_providers
+from TokenSim.deployment.layout.admission import ResidentKV
+from TokenSim.deployment.layout.lpx_memory import memory_policies, validate_queries
+from TokenSim.trace.rank_metrics import RankTraceEvent
 from TokenSim.config.validation import integer, boolean
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.trace.recorder import TraceRecorder
 from TokenSim.trace.archive import ArchivedTraceRecorder
 from .timing import CompletedTiming
@@ -42,7 +42,7 @@ class Cohort:
         self.env, self.runtime = env, runtime
 
         self._lpx_memory = memory_policies(runtime.hardware, runtime.workers)
-        compute, transfer = providers or build_operator_table_af_providers(
+        compute, transfer = providers or build_rank_providers(
             hardware=runtime.hardware,
             model=runtime.model,
             cluster_config=runtime.cluster,
@@ -130,7 +130,7 @@ class Cohort:
             session=session,
             dp_rank=dp_rank,
             num_computed_tokens=current_context,
-            af_a_owners={owner.domain: owner.instance},
+            kv_owners={owner.domain: owner.instance},
             record_timing=False,
         )
         self.memory.admit(
@@ -266,7 +266,7 @@ class Cohort:
         if graph_timing is not None and self.trace.enabled:
             submitted, finished, resource_ids = graph_timing
             self.trace.record(
-                AFTraceEvent(
+                RankTraceEvent(
                     iteration_id=iteration.iteration_id,
                     block_id=-1,
                     layer_id=-1,

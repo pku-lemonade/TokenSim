@@ -6,7 +6,7 @@ import math
 from collections import Counter, defaultdict
 import simpy
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.agentx_support.models import TraceGraph, TurnKey
 from TokenSim.workload.agentx_support.trajectory import (
     SequentialTracePool,

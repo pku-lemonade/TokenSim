@@ -8,7 +8,7 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session
 from TokenSim.workload.agentx_support.models import Conversation, TraceGraph, TurnKey
 

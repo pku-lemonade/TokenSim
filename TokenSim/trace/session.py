@@ -7,7 +7,7 @@ from pathlib import Path
 
 from TokenSim.errors import SimulationStateError
 from TokenSim.trace.archive import ArchivedTraceRecorder
-from TokenSim.trace.af_scope import AFTraceObserver
+from TokenSim.trace.iterations import IterationObserver
 from TokenSim.trace.pd_scope import EndpointTransferObserver
 from TokenSim.trace.composition import Segment
 from TokenSim.trace.forward_capture import ForwardCapture
@@ -35,7 +35,7 @@ class TraceSession:
         self.closed = False
         self.active_budgets = {}
         self.transfers = TransferObserver(self)
-        self.af = AFTraceObserver(self)
+        self.af = IterationObserver(self)
         self.endpoint_transfers = EndpointTransferObserver(self)
         self.forward_capture = {}
         for worker in engine.request_workers:
@@ -53,7 +53,7 @@ class TraceSession:
             capture.close()
         if self.engine.trace_session is self:
             self.engine.trace_session = None
-        if getattr(self.engine, "af_runtime_plan", None) is not None:
+        if getattr(self.engine, "rank_layout", None) is not None:
             executor = self.engine.executor
             executor.trace_observer = None
             executor.trace.event_transform = None
@@ -292,7 +292,7 @@ class TraceSession:
         self.endpoint_transfers.sync()
         af = (
             self.engine.executor
-            if getattr(self.engine, "af_runtime_plan", None) is not None
+            if getattr(self.engine, "rank_layout", None) is not None
             else None
         )
         histories = [
@@ -337,7 +337,7 @@ class TraceSession:
         for worker in self.engine.workers:
             bindings = {
                 (binding.domain, len(binding.tp_group))
-                for binding in getattr(worker, "af_runtime_bindings", ())
+                for binding in getattr(worker, "rank_bindings", ())
             }
             if len(bindings) == 1:
                 domain, tp = next(iter(bindings))

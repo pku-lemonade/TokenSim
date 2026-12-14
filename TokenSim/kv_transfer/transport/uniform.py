@@ -20,7 +20,7 @@ class PDHandoff(EndpointHandoff):
             raise ConfigurationError("Endpoint P/D transport requires paged-attn")
         workers = engine.request_workers
         if not _mapped(engine) and any(
-            not w.af_runtime_bindings
+            not w.rank_bindings
             and (
                 w.parallel_config.tensor_parallel_size != 1
                 or w.parallel_config.pipeline_parallel_size != 1
@@ -45,7 +45,7 @@ class PDHandoff(EndpointHandoff):
             worker.scheduler.block_manager.pd_handoff = self
 
     def notify(self):
-        from TokenSim.llm.engine.messages import Task, WorkerStatus
+        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
 
         self._signal_change()
         for worker_id in list(self.blocked_workers):
@@ -105,7 +105,7 @@ class PDHandoff(EndpointHandoff):
         }
         payloads = []
         for key in manager.rank_keys:
-            binding = self.engine.af_runtime_plan.binding(*key)
+            binding = self.engine.rank_layout.binding(*key)
             size = len(job["blocks"]) * binding.kv_partition.bytes_per_block
             payloads.append(
                 Copy(source.id, workers[binding.physical_identity], int(size))
@@ -143,7 +143,7 @@ class PDHandoff(EndpointHandoff):
         self._deliver(job, bytes_)
 
     def _enqueue_decode(self, job):
-        from TokenSim.llm.engine.messages import Task
+        from TokenSim.scheduler.engine.messages import Task
 
         self.engine.send_task(job["target"], Task.ADD, [job["request"]])
 

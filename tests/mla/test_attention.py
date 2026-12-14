@@ -3,9 +3,9 @@ import json
 from tempfile import TemporaryDirectory
 import unittest
 
-from TokenSim.af.providers.operator_table import OperatorTableAFComputeProvider
-from TokenSim.af.providers.queries import AFComputeQuery
-from TokenSim.af.runtime.topology import kv_head_partitions
+from TokenSim.latency.rank.operator_table import RankComputeProvider
+from TokenSim.latency.rank.queries import ComputeQuery
+from TokenSim.deployment.layout.topology import kv_head_partitions
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.analytical import Calibration, analytical_model_for
 from TokenSim.operator_data.lookup import (
@@ -33,7 +33,7 @@ def query(shape, contexts=(16, 24), phase="decode", tp=1):
         global_hidden_size=shape.hidden_size,
         **shape.mla_dimensions.local_shape(shape.num_attention_heads, tp),
     )
-    return AFComputeQuery(
+    return ComputeQuery(
         iteration_id=0,
         block_id=0,
         layer_id=0,
@@ -158,7 +158,7 @@ class MLAIntegrationTest(unittest.TestCase):
                     replace(shape, **{field: value})
 
     def test_provider_decomposes_actual_mla_projection_dimensions(self):
-        provider = OperatorTableAFComputeProvider(
+        provider = RankComputeProvider(
             self.config.hardware, self.shape, fallback="analytical_only"
         )
         result = provider.estimate(query(self.shape))

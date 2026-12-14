@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.mooncake import Segment
 from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator

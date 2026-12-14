@@ -12,9 +12,12 @@ import simpy
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.errors import WorkloadValidationError
 from TokenSim.kv_transfer.policies.quota import session_id
-from TokenSim.llm.llm_request import Request
-from TokenSim.placement import DataParallelWorkerPool, RoundRobinWorkerPool
-from TokenSim.placement.consistent_hash import ConsistentHashRouter, FixedWorkerRouter
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.routing import DataParallelWorkerPool, RoundRobinWorkerPool
+from TokenSim.scheduler.routing.consistent_hash import (
+    ConsistentHashRouter,
+    FixedWorkerRouter,
+)
 from TokenSim.workload.agentx_support.parser import iter_trace_graphs
 from TokenSim.workload.loaders import load_json_pairs_workload, load_qwen_jsonl_workload
 from TokenSim.workload.open_agentx import OpenRootReplay

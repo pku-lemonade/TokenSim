@@ -10,7 +10,7 @@ from TokenSim.kv_transfer.connectors.mooncake import MooncakeConnector
 from TokenSim.kv_transfer.connectors.multi import MultiConnector
 from TokenSim.kv_transfer.connectors.noop import NoopConnector
 from TokenSim.kv_transfer.connectors.p2p import P2PConnector
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 from .lifecycle import assign_decode_coordinate, select_decode_target
 
@@ -57,7 +57,7 @@ def _receiver_path(connector, transport):
 
 
 def _arrive_after_copy(engine, worker, requests, plan):
-    from TokenSim.llm.engine.messages import Task
+    from TokenSim.scheduler.engine.messages import Task
 
     trace = getattr(engine, "trace_session", None)
     if trace is not None and plan.latency:
@@ -74,7 +74,7 @@ def _arrive_after_copy(engine, worker, requests, plan):
 
 
 def dispatch_legacy_handoff(engine, sender, requests):
-    from TokenSim.llm.engine.messages import Task
+    from TokenSim.scheduler.engine.messages import Task
 
     num_per_worker = ceil(len(requests) / len(engine.decode_workers))
     for i in range(0, len(requests), num_per_worker):

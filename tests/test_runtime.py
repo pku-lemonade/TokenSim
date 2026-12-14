@@ -22,9 +22,9 @@ from TokenSim.errors import (
     SimulationStateError,
     WorkloadValidationError,
 )
-from TokenSim.llm.llm_engine import LLMWorker, Message, Task, Worker
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.llm_scheduler import LLMDynamicScheduler, LLMStaticScheduler
+from TokenSim.scheduler.engine import LLMWorker, Message, Task, Worker
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.core import LLMDynamicScheduler, LLMStaticScheduler
 from TokenSim.workload.loaders import (
     apply_trace_timestamp_scaling,
     load_qwen_jsonl_workload,
@@ -362,7 +362,7 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(result["termination_reason"], "sim_time_limit")
             self.assertTrue(result["notdone"])
             with patch(
-                "TokenSim.llm.llm_engine.LLMEngine.raise_if_failed",
+                "TokenSim.scheduler.engine.LLMEngine.raise_if_failed",
                 side_effect=SimulationStateError("conservation failed"),
             ):
                 with self.assertRaises(SimulationStateError):

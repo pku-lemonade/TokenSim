@@ -151,9 +151,7 @@ class ParallelCommunicator:
         local = next(
             (worker for worker in self.workers if worker.id == self.worker_id), None
         )
-        domains = {
-            binding.domain for binding in getattr(local, "af_runtime_bindings", ())
-        }
+        domains = {binding.domain for binding in getattr(local, "rank_bindings", ())}
         my_ep_group = config.expert_parallel_group(me.dp_rank, me.tp_rank)
         ids: list[int] = []
         for worker in self.workers:
@@ -162,7 +160,7 @@ class ParallelCommunicator:
             ):
                 continue
             remote_domains = {
-                binding.domain for binding in getattr(worker, "af_runtime_bindings", ())
+                binding.domain for binding in getattr(worker, "rank_bindings", ())
             }
             if bool(domains) != bool(remote_domains) or (
                 domains and not domains.intersection(remote_domains)

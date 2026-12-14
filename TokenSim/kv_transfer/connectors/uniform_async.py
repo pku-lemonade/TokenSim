@@ -124,7 +124,7 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         event, self.changed = self.changed, self.env.event()
         if not event.triggered:
             event.succeed()
-        from TokenSim.llm.llm_engine import Task, WorkerStatus
+        from TokenSim.scheduler.engine import Task, WorkerStatus
 
         if (
             self.scheduler.waiting

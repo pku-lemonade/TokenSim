@@ -116,7 +116,7 @@ class PlacementTest(TestCase):
             plan.lookup("decode", 1, "routed_experts")
 
     def test_domain_expert_tp_is_contiguous_and_ordinary_ep_is_replicated(self):
-        from tests.af.support.config import _cluster
+        from tests.protocol.support.config import _cluster
 
         for dp, ep, owners in (
             (2, 4, ((0, 1), (2, 3), (4, 5), (6, 7))),

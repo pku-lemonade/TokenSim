@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
 from typing import Any
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.moe.stats import MoEStats
 from TokenSim.mooncake.metrics import MooncakeStats
 
 if TYPE_CHECKING:
-    from TokenSim.llm.llm_engine import LLMEngine
+    from TokenSim.scheduler.engine import LLMEngine
 
 
 def get_prefix_reuse_stats(requests: list[Request]) -> dict[str, float | int]:

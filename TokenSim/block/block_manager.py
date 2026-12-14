@@ -7,7 +7,7 @@ from TokenSim.block.block_table import BlockTable
 from TokenSim.block.kv_cache_manager import KVCacheManager, PrefixReusePlan
 from TokenSim.block.pool.allocator import BlockAllocator
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class BlockManager:

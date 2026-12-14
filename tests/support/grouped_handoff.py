@@ -7,9 +7,9 @@ import simpy
 
 from TokenSim.config.config import ParallelConfig
 from TokenSim.kv_transfer.transport.grouped import GroupedPDHandoff
-from TokenSim.llm.engine.messages import WorkerStatus
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.llm_scheduler import LLMPagedAttnScheduler
+from TokenSim.scheduler.engine.messages import WorkerStatus
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from tests.support.kv import layout
 
 

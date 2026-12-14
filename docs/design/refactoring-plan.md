@@ -139,11 +139,11 @@ Keep measurement provenance, missing-shape reporting, prefix corrections, analyt
 Schedule contention once on the physical resources in the shared SimPy environment.
 
 **Acceptance** requires every reference placement to use one executor and pass the result, timing and resource checks.
-Carry forward the [fixed-cost scheduling tests](../../tests/af/execution/test_executor.py).
+Carry forward the [fixed-cost scheduling tests](../../tests/protocol/execution/test_executor.py).
 In that fixture, attention takes 2 milliseconds, the FFN takes 3 milliseconds and each transfer takes 1 millisecond, giving 7 milliseconds for one block.
 Two overlapping blocks must finish in 10 milliseconds, which checks that independent work can overlap without double-booking the FFN.
 Check a shared FFN batch with one cancelled owner, a half-duplex link with simultaneous submissions and a colocated tensor that still requires a reduction.
-Exercise the protocol, communication, pipeline and precision cases from `tests/af/` before relocating them.
+The protocol, communication, pipeline and precision cases have moved from `tests/af/` to `tests/protocol/`.
 
 ### 6. Verify storage integration and result construction
 

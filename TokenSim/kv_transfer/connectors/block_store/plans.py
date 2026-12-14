@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.mooncake import PoolKey, Segment
 from ..metadata import ConnectorTransferPlan
 

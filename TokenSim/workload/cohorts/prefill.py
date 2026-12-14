@@ -2,13 +2,13 @@
 
 from types import SimpleNamespace
 
-from TokenSim.af.trace.metrics import AFTraceEvent
-from TokenSim.af.providers.operator_table import analytical_execution_device
+from TokenSim.trace.rank_metrics import RankTraceEvent
+from TokenSim.latency.rank.operator_table import analytical_execution_device
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 from TokenSim.latency.operator_table.communication import collective_model_for
-from TokenSim.af.planning.batching import AFIteration
+from TokenSim.deployment.planning.batching import Iteration
 from TokenSim.parallel import ParallelCommunicator
 
 
@@ -139,7 +139,7 @@ class CompletePrefill:
         finished = service.env.now if end is None else end
         node = f"prefill:{iteration}:{len(service.trace.events)}"
         service.trace.record(
-            AFTraceEvent(
+            RankTraceEvent(
                 iteration_id=iteration,
                 block_id=-1,
                 layer_id=-1,
@@ -255,7 +255,7 @@ class CompletePrefill:
                     payload_bytes=size,
                 )
         service.finish_trace(iteration)
-        return AFIteration(
+        return Iteration(
             iteration_id=iteration,
             phase="prefill",
             blocks=(),

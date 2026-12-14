@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
 from .metadata import ConnectorTransferPlan

@@ -35,4 +35,4 @@ from .console import (
 )
 from .export import export_result, _missing_shape_report, write_failure
 
-from .af import get_af_stats
+from .protocol import get_af_stats

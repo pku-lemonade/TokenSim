@@ -1,7 +1,7 @@
 """DMA ownership and asynchronous import/export for grouped KV slots."""
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 from .base import BaseKVConnector
 from .transfer import check_load, release_load, start_load, submit
@@ -32,7 +32,7 @@ class AsyncOffloadConnector(BaseKVConnector):
             or self.scheduler.waiting
             or self.scheduler.loaded_waiting
         ):
-            from TokenSim.llm.llm_engine import Task, WorkerStatus
+            from TokenSim.scheduler.engine import Task, WorkerStatus
 
             if self.worker.status == WorkerStatus.WAITING:
                 self.worker.status = WorkerStatus.RUNNING

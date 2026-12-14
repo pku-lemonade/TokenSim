@@ -3,7 +3,7 @@
 from TokenSim.errors import ConfigurationError
 from TokenSim.deployment.tensors import Copy
 from .lifecycle import EndpointHandoff
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 
 class GroupedPDHandoff(EndpointHandoff):
@@ -61,7 +61,7 @@ class GroupedPDHandoff(EndpointHandoff):
             worker.scheduler.block_manager.pd_handoff = self
 
     def notify(self):
-        from TokenSim.llm.engine.messages import Task, WorkerStatus
+        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
 
         self._signal_change()
         coordinator = self.engine.dp_coordinator

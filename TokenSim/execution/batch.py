@@ -69,7 +69,7 @@ def _submit(executor, worker, phase, requests):
     if executor.runtime_plan is not None:
         iteration = executor.submit(worker.id, requests)
         yield from executor.run_iteration(iteration)
-        worker.engine.record_af_iteration(iteration)
+        worker.engine.record_iteration(iteration)
         return iteration.makespan
     from .operations import execute_operations
 

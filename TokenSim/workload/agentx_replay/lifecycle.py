@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import simpy
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from .records import engine_hashes, TraceTurn
 
 

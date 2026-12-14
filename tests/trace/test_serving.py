@@ -16,15 +16,15 @@ from TokenSim.cli import build_parser, main
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import SimulationStateError
 from TokenSim.config.config import KVTransferConfig, ClusterConfig
-from TokenSim.llm.llm_engine import LLMEngine
+from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.operator_data.workload import work_for_table
 from TokenSim.trace.config import TraceConfig
 from TokenSim.workload.source import LLMSource
-from tests.af.support.config import _cluster, _with_prefill_pool, _cluster_dict
-from tests.af.support.execution import af_test_hardware, _run_request
-from tests.af.support.model import _engine, _moe
+from tests.protocol.support.config import _cluster, _with_prefill_pool, _cluster_dict
+from tests.protocol.support.execution import af_test_hardware, _run_request
+from tests.protocol.support.model import _engine, _moe
 from tests.support.hardware import make_hardware, make_model
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class ServingTraceTest(unittest.TestCase):

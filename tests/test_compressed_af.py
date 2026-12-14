@@ -7,21 +7,21 @@ import unittest
 import simpy
 from pydantic import TypeAdapter
 
-from TokenSim.af.factory import build_model_runtime
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.hardware import HardwareContext
-from TokenSim.af.providers.queries import AFComputeQuery
-from TokenSim.af.providers.operator_table import (
-    OperatorTableAFComputeProvider,
-    build_operator_table_af_providers,
+from TokenSim.latency.rank.queries import ComputeQuery
+from TokenSim.latency.rank.operator_table import (
+    RankComputeProvider,
+    build_rank_providers,
 )
-from TokenSim.af.runtime.admission import ResidentKV, rank_kv_bytes
-from TokenSim.af.runtime.compressed import compressed_layout
+from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
+from TokenSim.deployment.layout.compressed import compressed_layout
 from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.weight_memory import packed_weight_memory
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.package import OperatorDataPackage, SourceRecord
-from tests.af.support.config import _cluster
+from tests.protocol.support.config import _cluster
 
 
 def compressed_runtime(a_tp=1, *, device="b200_sxm", topology="hgx_b200_8x_xdr"):
@@ -46,7 +46,7 @@ class CompressedAFTests(unittest.TestCase):
 
     def provider(self):
         r = self.runtime
-        return build_operator_table_af_providers(
+        return build_rank_providers(
             hardware=r.hardware,
             model=r.model,
             cluster_config=r.cluster,
@@ -57,7 +57,7 @@ class CompressedAFTests(unittest.TestCase):
         )[0]
 
     def query(self, layer=0, stage="attention", operation="attention"):
-        return AFComputeQuery(
+        return ComputeQuery(
             iteration_id=0,
             block_id=0,
             layer_id=layer,
@@ -106,7 +106,7 @@ class CompressedAFTests(unittest.TestCase):
     def test_engine_defaults_to_activation_precision_for_fp8_weights(self):
         from types import SimpleNamespace
         from unittest.mock import patch
-        from TokenSim.llm.engine.workers import initialize_workers
+        from TokenSim.scheduler.engine.workers import initialize_workers
 
         class CompilationReached(Exception):
             pass
@@ -126,7 +126,7 @@ class CompressedAFTests(unittest.TestCase):
             ),
         )
         with patch(
-            "TokenSim.llm.engine.workers.compile_af_runtime_plan",
+            "TokenSim.scheduler.engine.workers.compile_rank_layout",
             side_effect=CompilationReached,
         ) as compile_plan:
             with self.assertRaises(CompilationReached):
@@ -180,11 +180,11 @@ class CompressedAFTests(unittest.TestCase):
         self.assertEqual(sum(memory.reserved.values()), 0)
 
     def test_compressed_pool_does_not_advertise_unconfigured_host_swap(self):
-        from TokenSim.block.hybrid.af_replica import (
+        from TokenSim.block.hybrid.replica import (
             CompressedReplicaKV,
             cache_configuration,
         )
-        from TokenSim.llm.llm_request import Request
+        from TokenSim.workload.request import Request
 
         plan = self.runtime.plan
         original = next(r for r in plan.replicas if r.is_attention)
@@ -371,14 +371,14 @@ class CompressedAFTests(unittest.TestCase):
         )
 
     def test_tp_residual_collective_preserves_all_hyper_channels(self):
-        from TokenSim.af.execution.executor import Executor
-        from TokenSim.af.providers.operator_table import (
-            build_operator_table_af_providers,
+        from TokenSim.execution.executor import Executor
+        from TokenSim.latency.rank.operator_table import (
+            build_rank_providers,
         )
         from types import SimpleNamespace
 
         runtime = compressed_runtime(a_tp=2)
-        compute, transfer = build_operator_table_af_providers(
+        compute, transfer = build_rank_providers(
             hardware=runtime.hardware,
             model=runtime.model,
             cluster_config=runtime.cluster,
@@ -425,7 +425,7 @@ class CompressedAFTests(unittest.TestCase):
             self.assertEqual(event.payload_bytes, 7168 // 2 * 2 * 4)
 
     def test_measured_provenance_clamped_attention_and_dynamic_ffn(self):
-        provider = OperatorTableAFComputeProvider(
+        provider = RankComputeProvider(
             self.runtime.hardware,
             self.runtime.model,
             operator_backend="vllm",
@@ -473,7 +473,7 @@ class CompressedAFTests(unittest.TestCase):
         hw.register_package(
             replace(pkg, meta=meta, tables={**pkg.tables, **norm.tables})
         )
-        providers = build_operator_table_af_providers(
+        providers = build_rank_providers(
             hardware=hw,
             model=model,
             cluster_config=rt.cluster,

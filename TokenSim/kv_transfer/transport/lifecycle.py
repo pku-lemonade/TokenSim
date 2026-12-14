@@ -1,12 +1,12 @@
 """Shared request lifecycle for endpoint-mode P/D handoffs."""
 
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 from .fabric import EndpointFabric, TopologyFabric
 
 
 def uses_decode_coordinates(engine):
-    return getattr(engine, "af_runtime_plan", None) is not None or any(
+    return getattr(engine, "rank_layout", None) is not None or any(
         getattr(worker, "execution_domain", None) is not None
         for worker in getattr(engine, "request_workers", ())
     )

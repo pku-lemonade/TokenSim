@@ -8,7 +8,7 @@ import random
 from typing import Any, Mapping, Sequence
 
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.moe.config import MoEModelConfig, RoutingConfig
 from TokenSim.moe.routing_models import (
     LayerRoutingSnapshot,

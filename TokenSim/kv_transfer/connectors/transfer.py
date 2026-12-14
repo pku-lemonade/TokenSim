@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import simpy
 
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request, RequestStatus
+from TokenSim.workload.request import Request, RequestStatus
 
 
 @dataclass(frozen=True, slots=True)

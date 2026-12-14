@@ -17,7 +17,7 @@ from TokenSim.deployment.compiler import compile_plan
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
 from TokenSim.hardware import HardwareContext
-from TokenSim.llm.llm_engine import LLMEngine
+from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.model import ModelSpec
 from TokenSim.progress import TqdmManager
 from TokenSim.reporting import RunReport, export_result, write_failure
@@ -60,7 +60,7 @@ class Simulation:
         print_summary=False,
     ) -> LLMEngine:
         """Run once and expose the engine to callers that need detailed diagnostics."""
-        from TokenSim.af.providers.queries import resolve_af_latency_providers
+        from TokenSim.latency.rank.queries import resolve_latency_providers
 
         if self.sim_time is not None:
             number(self.sim_time, "sim_time", positive=True)
@@ -78,7 +78,7 @@ class Simulation:
                 raise ConfigurationError(
                     "runtime memory profiles currently require ordinary workers"
                 )
-            compute_provider, transfer_provider = resolve_af_latency_providers(
+            compute_provider, transfer_provider = resolve_latency_providers(
                 cluster.af, compute_provider, transfer_provider
             )
         workload = self.workload

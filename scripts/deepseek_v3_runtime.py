@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from TokenSim.af.factory import build_model_runtime, simulate_decode
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
 from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.device.sourced_value import SourcedValue
 

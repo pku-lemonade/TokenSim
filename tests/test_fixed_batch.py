@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from TokenSim.af.factory import simulate_decode
+from TokenSim.execution.resident import simulate_decode
 from TokenSim.errors import ConfigurationError
 from TokenSim.execution.fixed_batch import run_fixed_batch
 from TokenSim.trace.export import write_chrome_trace

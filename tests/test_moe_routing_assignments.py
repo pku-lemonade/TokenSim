@@ -4,7 +4,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.moe import ExpertRouting
 from TokenSim.moe import LayerRoutingSnapshot
 from TokenSim.moe import RoutingAssignment

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from TokenSim.utils import BoundedCache
 from TokenSim.errors import ConfigurationError
-from TokenSim.llm.forward import (
+from TokenSim.execution.forward import (
     ForwardPass,
     RankShape,
     sp_valid_rows,

@@ -21,8 +21,8 @@ from TokenSim.config.cache_policy import PRESETS
 from TokenSim.kv_transfer.policies.native import NativeCacheController
 from TokenSim.kv_transfer.policies.quota import should_defer
 from TokenSim.kv_transfer.policies.retention import RetentionRegistry
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.paged_scheduling import PagedSchedulingMixin
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.paged_scheduling import PagedSchedulingMixin
 
 ROOT = Path(__file__).resolve().parents[2]
 

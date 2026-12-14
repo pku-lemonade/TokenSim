@@ -10,7 +10,7 @@ from TokenSim.cli.workload_arguments import add_workload_and_cache_arguments
 from TokenSim.config.parallel_config import EXPERT_PARALLEL_SCOPES
 from TokenSim.config.paths import default_data_root
 from TokenSim.latency import FALLBACK_POLICIES
-from TokenSim.llm.llm_scheduler import DEFAULT_MAX_NUM_BATCHED_TOKENS
+from TokenSim.scheduler.core import DEFAULT_MAX_NUM_BATCHED_TOKENS
 
 DATA_ROOT = default_data_root()
 _DEFAULT_CLUSTER = Path("clusters/1_a100/h1.json")

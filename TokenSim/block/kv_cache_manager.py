@@ -6,7 +6,7 @@ from TokenSim.block.block import Device, PhysicalTokenBlock
 from TokenSim.block.pool.free_queue import FreeBlockQueue
 from TokenSim.block.prefix_cache import PrefixCacheKey, build_prefix_keys
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 @dataclass(frozen=True)

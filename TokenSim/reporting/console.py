@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 from TokenSim.results import LLMResult, MetricData
-from TokenSim.llm.llm_request import LLMTime
+from TokenSim.workload.request import LLMTime
 from .stats import analytical_share_by_table
 from .request_metrics import RequestLatencies
 

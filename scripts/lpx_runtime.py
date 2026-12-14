@@ -6,7 +6,7 @@ their physical rank mappings through the production AF runtime factory.
 
 from dataclasses import dataclass
 
-from TokenSim.af.factory import build_model_runtime
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.config.validation import boolean, integer
 from TokenSim.comm.collective_types import ALGORITHMS
 from TokenSim.errors import ConfigurationError

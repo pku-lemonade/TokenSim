@@ -272,9 +272,9 @@ Keep SimPy calls in the run loop, scheduling and resource processes, replay and 
 A future engine can reuse these inputs and the event-order tests.
 This design keeps SimPy as the only event engine and introduces no native extension or engine plugin interface.
 
-- Settle ordinary callbacks at a timestamp before the existing [DP scheduling boundary](../../TokenSim/llm/dp_coordinator.py).
+- Settle ordinary callbacks at a timestamp before the existing [DP scheduling boundary](../../TokenSim/scheduler/dp_coordinator.py).
   Preserve deterministic submission order and seeded random streams.
-- Respect the [run deadline](../../TokenSim/cli/lifecycle.py) as a half-open interval.
+- Respect the [run deadline](../../TokenSim/execution/lifecycle.py) as a half-open interval.
   Work at the cutoff stays unfinished, and cleanup cannot extend the cutoff.
 - Compute queries identify the operation, valid rows, context lengths, tensor shapes, precision, parallel layout and target device.
   Transfer queries identify the participating ranks, tensor slices, wire precision, route and communication algorithm.

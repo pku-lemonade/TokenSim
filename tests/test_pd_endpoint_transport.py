@@ -15,12 +15,12 @@ from TokenSim.errors import SimulationStateError
 from TokenSim.reporting.stats import get_connector_stats
 from TokenSim.kv_transfer.transport.fabric import EndpointFabric, fair_rates
 from TokenSim.kv_transfer.transport.uniform import PDHandoff
-from TokenSim.llm.llm_engine import LLMEngine
-from TokenSim.llm.llm_request import Request
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
-from tests.af.runtime import test_kv as kv_tests
-from tests.af.support.config import _cluster as _af_cluster
-from tests.af.support.model import _engine as _af_engine, _request as _af_request
+from tests.protocol.runtime import test_kv as kv_tests
+from tests.protocol.support.config import _cluster as _af_cluster
+from tests.protocol.support.model import _engine as _af_engine, _request as _af_request
 from tests.support.hardware import make_hardware
 from tests.support.pd import (
     _pd_cluster,
@@ -109,7 +109,7 @@ def setup_transport(capacity=None, requests=None, *, transfer=None):
         },
     )
     with patch(
-        "TokenSim.llm.engine.worker.build_latency_backend",
+        "TokenSim.scheduler.engine.worker.build_latency_backend",
         return_value=_DeterministicBackend(),
     ):
         engine = LLMEngine(

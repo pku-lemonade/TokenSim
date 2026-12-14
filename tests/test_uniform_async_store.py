@@ -7,9 +7,9 @@ import simpy
 
 from TokenSim.config.config import ClusterConfig, WorkerGroupConfig, KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
-from TokenSim.llm.llm_engine import LLMEngine, Task
+from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.kv_transfer.busy_intervals import BusyIndex, append_union
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
 from tests.support.hardware import make_hardware
 from tests.support.pd import _MODEL, _DEVICE, _DeterministicBackend
@@ -42,7 +42,7 @@ def setup(policy=None, annotated=False, **options):
         },
     )
     with patch(
-        "TokenSim.llm.engine.worker.build_latency_backend",
+        "TokenSim.scheduler.engine.worker.build_latency_backend",
         return_value=_DeterministicBackend(),
     ):
         engine = LLMEngine(
@@ -250,7 +250,7 @@ class UniformSourceObservationTest(unittest.TestCase):
             ],
         )
         with patch(
-            "TokenSim.llm.engine.worker.build_latency_backend",
+            "TokenSim.scheduler.engine.worker.build_latency_backend",
             return_value=backend,
         ):
             engine = LLMEngine(

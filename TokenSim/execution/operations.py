@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import count
 from math import ceil
 
-from TokenSim.af.communication.resources import DomainScheduler
+from TokenSim.comm.resources import DomainScheduler
 from TokenSim.comm.collectives import CollectiveQuery
 from TokenSim.deployment.tensors import REDUCE, SHARDED, copies, kv_transfers
 from TokenSim.hardware.device import dtype_bytes

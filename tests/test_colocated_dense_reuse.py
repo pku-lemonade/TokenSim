@@ -8,12 +8,12 @@ from unittest.mock import patch
 import numpy as np
 import simpy
 
-from TokenSim.af.factory import build_model_runtime
-from TokenSim.af.planning.batching import AFBlock
-from TokenSim.af.planning.dag import AFExecutionDAG
-from TokenSim.af.planning.planner import ParallelExecutionPlanner
+from TokenSim.execution.resident import build_model_runtime
+from TokenSim.deployment.planning.batching import Microbatch
+from TokenSim.deployment.planning.dependencies import OperationGroup
+from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
 from TokenSim.workload.cohorts import Cohort
-from TokenSim.config.af.links import AFLinkConfig
+from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.hardware import HardwareContext
 from scripts.lpx_runtime import Layout
@@ -138,7 +138,7 @@ class ColocatedDenseReuseTest(unittest.TestCase):
         binding = runtime.plan.bindings_for_layer(
             a.name, a.logical_instances[owner].name, 0
         )[0]
-        block = AFBlock(
+        block = Microbatch(
             iteration_id=iteration,
             block_id=0,
             request_ids=(1 + iteration * 2, 2 + iteration * 2),
@@ -237,7 +237,7 @@ class ColocatedDenseReuseTest(unittest.TestCase):
             original, tensor_slices=(broken_slice, *original.tensor_slices[1:])
         )
         with self.assertRaisesRegex(ConfigurationError, "slice count|complete local"):
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == original else node for node in dag.nodes)
             )
         collective = next(
@@ -249,14 +249,14 @@ class ColocatedDenseReuseTest(unittest.TestCase):
                 predecessor_ids=collective.predecessor_ids[:1],
                 input_producer_ids=collective.input_producer_ids[:1],
             )
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == collective else node for node in dag.nodes)
             )
         broken = replace(
             collective, operation="reduce_scatter", target_layout="sharded"
         )
         with self.assertRaisesRegex(ConfigurationError, "complete AllReduce"):
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == collective else node for node in dag.nodes)
             )
 

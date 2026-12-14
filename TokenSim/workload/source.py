@@ -1,10 +1,10 @@
 import simpy
 import argparse
 
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.llm_engine import LLMEngine
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.config.workload_config import WorkloadConfig
-from TokenSim.workload import load_workload
+from TokenSim.workload.loaders import load_workload
 
 
 def get_requests(

@@ -19,7 +19,7 @@ from TokenSim.config.weight_memory import packed_weight_memory
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from tests.support.kv import layout as _test_layout
 
 ROOT = Path(__file__).resolve().parents[1]

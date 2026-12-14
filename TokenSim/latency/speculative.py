@@ -10,7 +10,7 @@ from TokenSim.latency.projection import attention_projections
 from TokenSim.latency.output import ResidualOutputEstimator
 from TokenSim.latency.residual import ResidualMixingEstimator
 from TokenSim.latency.moe import MegaMoEEstimator
-from TokenSim.llm.forward import ForwardPass, RankShape, uniform_decode_rows
+from TokenSim.execution.forward import ForwardPass, RankShape, uniform_decode_rows
 
 
 class SpeculativeEstimator:

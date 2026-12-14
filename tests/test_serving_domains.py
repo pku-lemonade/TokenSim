@@ -19,9 +19,12 @@ from TokenSim.config.config import (
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.transport.uniform import PDHandoff
-from TokenSim.llm.llm_engine import LLMEngine
-from TokenSim.llm.llm_request import Request
-from TokenSim.placement.policies import DataParallelWorkerPool, RoundRobinWorkerPool
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.routing.policies import (
+    DataParallelWorkerPool,
+    RoundRobinWorkerPool,
+)
 from TokenSim.workload.source import LLMSource
 from TokenSim.reporting.stats import (
     get_parallel_stats,
@@ -29,7 +32,7 @@ from TokenSim.reporting.stats import (
     get_cache_capacity_stats,
 )
 from TokenSim.reporting import RunReport, export_result
-from tests.af.support.config import _cluster as _af_cluster
+from tests.protocol.support.config import _cluster as _af_cluster
 from tests.support.grouped_handoff import setup as _setup_grouped_handoff
 from tests.support.hardware import make_hardware, moe_test_model
 from tests.support.pd import _DeterministicBackend
@@ -129,7 +132,7 @@ class ServingDomainsTest(unittest.TestCase):
             },
         )
         with patch(
-            "TokenSim.llm.engine.worker.build_latency_backend",
+            "TokenSim.scheduler.engine.worker.build_latency_backend",
             side_effect=lambda *args, **kwargs: _DeterministicBackend(),
         ):
             engine = LLMEngine(
@@ -289,7 +292,7 @@ class ServingDomainsTest(unittest.TestCase):
             )
             handoff = PDHandoff.__new__(PDHandoff)
             handoff.engine = SimpleNamespace(
-                af_runtime_plan=None, request_workers=workers, decode_workers=pool
+                rank_layout=None, request_workers=workers, decode_workers=pool
             )
             return handoff
 

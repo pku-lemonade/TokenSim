@@ -5,7 +5,7 @@ import simpy
 
 from TokenSim.errors import OutOfBlocksError
 from TokenSim.config.cache_policy import PRESETS
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, conversation_id
 
 

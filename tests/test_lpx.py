@@ -13,8 +13,8 @@ import unittest
 import simpy
 import yaml
 
-from TokenSim.af.factory import simulate_decode
-from TokenSim.af.runtime.lpx_memory import (
+from TokenSim.execution.resident import simulate_decode
+from TokenSim.deployment.layout.lpx_memory import (
     LP30Memory,
     validate_queries,
     workspace_components,

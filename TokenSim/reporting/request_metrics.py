@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 def request_tpot(request):

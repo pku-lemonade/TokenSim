@@ -5,7 +5,7 @@ from typing import Any
 
 from TokenSim.errors import WorkloadValidationError, ConfigurationError
 from TokenSim.config.validation import integer, number
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, bind_sessions
 
 

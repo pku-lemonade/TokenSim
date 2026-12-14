@@ -5,7 +5,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from TokenSim.af.factory import simulate_decode
+from TokenSim.execution.resident import simulate_decode
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.lookup import FALLBACK_POLICIES

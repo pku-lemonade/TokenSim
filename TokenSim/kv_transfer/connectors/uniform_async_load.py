@@ -1,6 +1,6 @@
 """Queued restoration of known uniform prefix objects into pinned GPU pages."""
 
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 from .transfer import check_load, release_load, start_load
 

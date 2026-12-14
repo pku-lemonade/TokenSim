@@ -5,13 +5,13 @@ from dataclasses import fields
 import json
 from pathlib import Path
 
-from TokenSim.af.trace.metrics import AFTraceEvent
+from TokenSim.trace.rank_metrics import RankTraceEvent
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 from TokenSim.trace.config import TraceConfig, EVENT_TYPES
 from TokenSim.trace.formats import TRACE_FORMATS, validate_trace_format
 
-EVENT_FIELDS = tuple(field.name for field in fields(AFTraceEvent))
+EVENT_FIELDS = tuple(field.name for field in fields(RankTraceEvent))
 
 
 def add_fixed_batch_arguments(parser, *, batches, context):

@@ -16,7 +16,7 @@ import yaml
 from .selectors import Rule, parse_rules
 
 if TYPE_CHECKING:
-    from TokenSim.config.af.domains import (
+    from TokenSim.config.protocol.domains import (
         DomainExpertParallelView,
         DomainParallelConfig,
     )

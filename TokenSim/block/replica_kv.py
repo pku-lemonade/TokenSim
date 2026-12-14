@@ -6,12 +6,12 @@ import copy
 from dataclasses import replace
 from typing import Any, Mapping
 
-from TokenSim.af.runtime.plan import AFRuntimePlan
-from TokenSim.af.runtime.records import AFReplicaRuntime, RankKey
+from TokenSim.deployment.layout.plan import RankLayout
+from TokenSim.deployment.layout.records import ReplicaLayout, RankKey
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.kv_cache_manager import PrefixReusePlan
 from TokenSim.errors import ConfigurationError, OutOfBlocksError, SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class ReplicaKVBlockManager:
@@ -24,7 +24,7 @@ class ReplicaKVBlockManager:
         *,
         block_size: int,
         model: str,
-        replica: AFReplicaRuntime,
+        replica: ReplicaLayout,
         gpu_blocks_by_rank: Mapping[RankKey, int] | None = None,
         cpu_blocks_by_rank: Mapping[RankKey, int] | None = None,
     ) -> None:
@@ -80,20 +80,20 @@ class ReplicaKVBlockManager:
     @classmethod
     def from_plan(
         cls,
-        plan: AFRuntimePlan,
-        replica: AFReplicaRuntime,
+        plan: RankLayout,
+        replica: ReplicaLayout,
     ) -> "ReplicaKVBlockManager":
         return cls(block_size=plan.block_size, model=plan.model, replica=replica)
 
     def _validate_request_owner(self, req: Request, *, set_if_missing: bool) -> None:
-        current = req.af_a_owners.get(self.domain)
+        current = req.kv_owners.get(self.domain)
         if current is not None and current != self.instance:
             raise SimulationStateError(
                 f"request {req.id} has AF A owner conflict in {self.domain}: "
                 f"expected {self.instance}, got {current}"
             )
         if set_if_missing:
-            req.af_a_owners[self.domain] = self.instance
+            req.kv_owners[self.domain] = self.instance
 
     def _make_view(self, rank_key: RankKey, req: Request) -> Request:
         if rank_key == self.leader_rank_key:

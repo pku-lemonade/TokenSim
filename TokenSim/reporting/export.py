@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 from TokenSim.results import LLMResult, MetricData
 from TokenSim.config.config import ClusterConfig
-from TokenSim.llm.llm_request import LLMTime, Request
+from TokenSim.workload.request import LLMTime, Request
 from .metrics import RunReport, agentx_metrics, slo_report
-from .af import get_af_stats
+from .protocol import get_af_stats
 from .console import print_all_stats
 from .request_metrics import RequestLatencies
 from .stats import (
@@ -26,7 +26,7 @@ from .stats import (
 )
 
 if TYPE_CHECKING:
-    from TokenSim.llm.llm_engine import LLMEngine
+    from TokenSim.scheduler.engine import LLMEngine
 
 
 def export_result(

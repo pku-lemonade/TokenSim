@@ -6,7 +6,7 @@ The AgentX conversation parser, chain classifier and trajectory planning adapt N
 The license is third_party/licenses/AIPerf-Apache-2.0.txt.
 
 vLLM
-The paged-attention scheduler (TokenSim/llm/llm_scheduler.py), the data-parallel step coordinator (TokenSim/llm/dp_coordinator.py) and the grouped KV-cache layout (TokenSim/block/hybrid/kv_layout.py) follow the design of vLLM (https://github.com/vllm-project/vllm) at revision 30f5c01d4ebb, which is licensed under Apache-2.0.
+The paged-attention scheduler (TokenSim/scheduler/core.py), the data-parallel step coordinator (TokenSim/scheduler/dp_coordinator.py) and the grouped KV-cache layout (TokenSim/block/hybrid/kv_layout.py) follow the design of vLLM (https://github.com/vllm-project/vllm) at revision 30f5c01d4ebb, which is licensed under Apache-2.0.
 
 vLLM Router and mcrouter
 The consistent-hash implementation adapts vllm-project/router v0.1.14 under Apache-2.0.
