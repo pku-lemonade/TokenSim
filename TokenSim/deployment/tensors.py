@@ -25,6 +25,9 @@ SHARDED = frozenset(
         "logit_softcap",
     }
 )
+SHARDED_INPUTS = frozenset(
+    {"attention_kernel", "o_proj", "activation", "down_proj", "logit_softcap"}
+)
 REDUCE = frozenset({"o_proj", "down_proj", "embedding", "shared_experts"})
 
 
@@ -272,6 +275,26 @@ def projection_transfers(model, layer, sources, targets, rows, element_bytes):
     per_head = ceil(rows * (kv // heads) * geometry.kv_projections * element_bytes)
     _head_copies(totals, sources, targets, heads, per_head)
     return tuple(Copy(src, dst, size) for (src, dst), size in totals.items())
+
+
+def activation_transfers(model, layer, source, target, producer, consumer, width, rows):
+    """Resolve a single dependency with the same layouts for inspection and execution."""
+    element_bytes = dtype_bytes(model.activation_dtype)
+    if producer == "qkv_proj":
+        return projection_transfers(model, layer, source, target, rows, element_bytes)
+    if producer == "router":
+        # One score and one expert index per selected route.
+        entries = 1 if consumer == "routed_experts" else model.moe.num_experts_per_tok
+        nbytes = rows * entries * 8
+    else:
+        nbytes = ceil(width * rows * element_bytes)
+    return copies(
+        source,
+        target,
+        nbytes,
+        src_sharded=producer in SHARDED,
+        dst_sharded=consumer in SHARDED_INPUTS,
+    )
 
 
 def kv_transfers(plan, model, source_replica, target_replica, tokens):

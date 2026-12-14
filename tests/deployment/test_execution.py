@@ -342,3 +342,27 @@ class ExecutionTest(TestCase):
                 )
                 self.assertEqual(transfer["receiver_reserved_pages"], 0)
                 self.assertEqual(transfer["pinned_source_pages"], 0)
+
+    def test_inspect_transfer_matches_executed_dependency(self):
+        dep = Deployment.load(ROOT / "data/deployments/paf.yaml")
+        plan = compile_plan(self.model, dep, hardware=self.hardware)
+        edges = plan.transfers("decode", 0, "ffn_norm", "gate_proj")
+        self.assertEqual(
+            [(edge.source, edge.target, edge.nbytes) for edge in edges],
+            [(2, 4, 8192), (3, 5, 8192), (2, 6, 8192), (3, 7, 8192)],
+        )
+        self.assertEqual(plan.transfers("prefill", 0, "ffn_norm", "gate_proj"), ())
+        with self.assertRaisesRegex(ConfigurationError, "not an input"):
+            plan.transfers("decode", 0, "embedding", "gate_proj")
+        with self.assertRaisesRegex(ConfigurationError, "replica"):
+            plan.transfers("decode", 0, "ffn_norm", "gate_proj", target_replica=1)
+        _, events = self.simulate(dep)
+        actual = [
+            (*event["details"]["participants"], event["payload_bytes"])
+            for event in events
+            if event["event_type"] == "transfer"
+            and event["layer_id"] == 0
+            and event["phase"] == "decode"
+            and event["worker_id"] in {2, 3}
+        ]
+        self.assertCountEqual(actual, [(e.source, e.target, e.nbytes) for e in edges])

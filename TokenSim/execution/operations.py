@@ -10,10 +10,9 @@ from TokenSim.comm.resources import DomainScheduler
 from TokenSim.comm.collectives import CollectiveQuery
 from TokenSim.deployment.tensors import (
     REDUCE,
-    SHARDED,
-    copies,
+    SHARDED_INPUTS,
+    activation_transfers,
     kv_transfers,
-    projection_transfers,
 )
 from TokenSim.hardware.device import dtype_bytes
 from TokenSim.latency.operations import PlacementCosts
@@ -104,13 +103,7 @@ class Batch:
             replica = self.executor.replicas.get(pool.name, 0)
             self.executor.replicas[pool.name] = (replica + 1) % pool.dp
             self.replicas[pool.name] = replica
-        replica = self.replicas[pool.name]
-        ids = self.plan.worker_ids
-        if binding.experts and pool.ep > 1:
-            group = pool.parallel.expert_parallel_group(replica, 0)
-            return (ids[binding.devices[group]],)
-        start = replica * pool.tp
-        return tuple(ids[d] for d in binding.devices[start : start + pool.tp])
+        return self.plan.worker_group(binding, self.replicas[pool.name])
 
     def interval(
         self,
@@ -210,45 +203,20 @@ class Batch:
             payload_rows = min(rows, value.rows) if name == "lm_head" else value.rows
             if name == "routed_experts":
                 payload_rows = rows
-            nbytes = ceil(value.width * payload_rows * self.bytes)
-            if value.name == "router":
-                nbytes = (
-                    payload_rows
-                    * (
-                        1
-                        if name == "routed_experts"
-                        else self.model.moe.num_experts_per_tok
-                    )
-                    * 8
-                )
-            sharded = name in (
-                "attention_kernel",
-                "o_proj",
-                "activation",
-                "down_proj",
-                "logit_softcap",
-            )
-            key = (value, workers, sharded, nbytes)
-            if key in self.arrivals:
+            key = (value, workers, name in SHARDED_INPUTS, payload_rows)
+            if name != "routed_experts" and key in self.arrivals:
                 dependencies.extend(self.arrivals[key])
                 continue
-            if value.name == "qkv_proj":
-                transfers = projection_transfers(
-                    self.model,
-                    self.layer,
-                    value.workers,
-                    workers,
-                    payload_rows,
-                    self.bytes,
-                )
-            else:
-                transfers = copies(
-                    value.workers,
-                    workers,
-                    nbytes,
-                    src_sharded=value.name in SHARDED,
-                    dst_sharded=sharded,
-                )
+            transfers = activation_transfers(
+                self.model,
+                self.layer,
+                value.workers,
+                workers,
+                value.name,
+                name,
+                value.width,
+                payload_rows,
+            )
             if transfers:
                 completed = transfers_by_value[key] = []
                 jobs.extend(

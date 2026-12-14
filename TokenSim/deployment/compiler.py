@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Mapping, TYPE_CHECKING
 
 from TokenSim.config.cache_config import local_kv_heads
+from TokenSim.config.validation import integer
 from TokenSim.config.cluster_config import (
     ClusterConfig,
     WorkerConfig,
@@ -19,7 +20,14 @@ from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
 from .definition import Deployment
-from .tensors import Budget, Instruction, budgets, instructions
+from .tensors import (
+    Budget,
+    Copy,
+    Instruction,
+    activation_transfers,
+    budgets,
+    instructions,
+)
 from .placement import Placement, LayerBindings
 
 if TYPE_CHECKING:
@@ -38,6 +46,7 @@ class PhasePlan:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionPlan:
+    model: ModelSpec
     deployment: Deployment
     placement: Placement
     cluster: ClusterConfig
@@ -49,6 +58,76 @@ class ExecutionPlan:
     decode: PhasePlan
     budgets: Mapping[int, Budget]
     page_limits: Mapping[tuple[str, int], int]
+
+    def worker_group(self, binding, replica):
+        pool = self.deployment.pools[binding.pool]
+        if binding.experts and pool.ep > 1:
+            group = pool.parallel.expert_parallel_group(replica, 0)
+            return (self.worker_ids[binding.devices[group]],)
+        start = replica * pool.tp
+        return tuple(
+            self.worker_ids[d] for d in binding.devices[start : start + pool.tp]
+        )
+
+    def transfers(
+        self,
+        phase,
+        layer,
+        source,
+        target,
+        *,
+        rows=1,
+        expert=None,
+        source_replica=0,
+        target_replica=0,
+    ) -> tuple[Copy, ...]:
+        """Inspect the physical copies for one intra-layer activation dependency.
+
+        Rows count actual input rows on this edge after routing or logit selection.
+        Protocol deployments express transport through their rank layout.
+        """
+        if self.rank_layout is not None:
+            raise ConfigurationError(
+                "inspect the protocol's configured rank layout and links"
+            )
+        rows = integer(rows, "rows", minimum=1)
+        self.placement.layer(phase, layer)
+        steps = (self.prefill if phase == "prefill" else self.decode).steps[layer]
+
+        def resolve(name, replica):
+            binding = self.placement.lookup(
+                phase, layer, name, expert if name == "routed_experts" else None
+            )
+            if integer(replica, "replica") >= self.deployment.pools[binding.pool].dp:
+                raise ConfigurationError(
+                    f"replica {replica} outside pool {binding.pool!r}"
+                )
+            index = next(
+                i
+                for i, step in enumerate(steps)
+                if name in step.outputs
+                and step.binding.pool == binding.pool
+                and step.binding.experts == binding.experts
+            )
+            return index, self.worker_group(binding, replica)
+
+        src, senders = resolve(source, source_replica)
+        dst, receivers = resolve(target, target_replica)
+        if src not in steps[dst].parents:
+            raise ConfigurationError(
+                f"{source} is not an input to {target} at layer {layer}"
+            )
+        producer = steps[src]
+        return activation_transfers(
+            self.model,
+            layer,
+            senders,
+            receivers,
+            producer.name,
+            steps[dst].name,
+            producer.binding.operation.width * len(producer.outputs),
+            rows,
+        )
 
     @property
     def disaggregated(self):
@@ -228,6 +307,7 @@ def compile_plan(
     ):
         memory, limits = budgets(model, deployment, (prefill, decode), hardware, config)
     plan = ExecutionPlan(
+        model,
         deployment,
         resolved,
         cluster,
