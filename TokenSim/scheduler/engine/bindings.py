@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import simpy
-from TokenSim.deployment.layout.records import RankBinding
+from typing import TYPE_CHECKING
 from TokenSim.config.config import WorkerConfig, ParallelRankInfo
 from .messages import WorkerStatus
+
+if TYPE_CHECKING:
+    from TokenSim.deployment.layout.records import RankBinding
 
 
 class ComputeRank:

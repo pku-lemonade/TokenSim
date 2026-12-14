@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
-from TokenSim.deployment.layout.topology import ReplicaCacheConfig
-from TokenSim.latency.rank.queries import ComputeLatencyProvider
-from TokenSim.latency.rank.queries import TransferLatencyProvider
 from TokenSim.execution.executor import Executor
 from TokenSim.comm.resources import ResourceRegistry
-from TokenSim.block.replica_kv import ReplicaKVBlockManager
 from TokenSim.config.config import WorkerConfig
 from .worker import LLMWorker
 from .replicas import bind_ordinary_replicas
 from .bindings import ComputeRank
+
+if TYPE_CHECKING:
+    from TokenSim.latency.rank.queries import (
+        ComputeLatencyProvider,
+        TransferLatencyProvider,
+    )
 
 
 def initialize_workers(
@@ -67,13 +69,9 @@ def initialize_workers(
                 else None
             )
             if replica is not None:
-                block_manager = ReplicaKVBlockManager.from_plan(
-                    engine.rank_layout, replica
-                )
-                engine.replica_block_managers[replica.replica_key] = block_manager
-                cache_config_override = ReplicaCacheConfig.from_plan(
-                    engine.rank_layout, replica
-                )
+                from TokenSim.block.replica_kv import ReplicaKVBlockManager
+                from TokenSim.deployment.layout.topology import ReplicaCacheConfig
+
                 if engine.rank_layout.compressed_kv_layout is not None:
                     from TokenSim.block.hybrid.replica import (
                         CompressedReplicaKV,
@@ -81,10 +79,17 @@ def initialize_workers(
                     )
 
                     block_manager = CompressedReplicaKV(engine.rank_layout, replica)
-                    engine.replica_block_managers[replica.replica_key] = block_manager
                     cache_config_override = cache_configuration(
                         engine.rank_layout, replica
                     )
+                else:
+                    block_manager = ReplicaKVBlockManager.from_plan(
+                        engine.rank_layout, replica
+                    )
+                    cache_config_override = ReplicaCacheConfig.from_plan(
+                        engine.rank_layout, replica
+                    )
+                engine.replica_block_managers[replica.replica_key] = block_manager
                 worker_parallel_config = engine.rank_layout.domain_runtime(
                     replica.domain
                 ).parallel_config()

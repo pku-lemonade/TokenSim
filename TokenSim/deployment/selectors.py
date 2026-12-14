@@ -106,7 +106,7 @@ def parse_rules(placement, pools) -> tuple[Rule, ...]:
     return tuple(sorted(set(rules), key=lambda r: (r.selector, r.pool)))
 
 
-def select(rules, layers, num_experts, phases=PHASES):
+def select(rules, layers, num_experts, phases, layer_ids):
     """Resolve cells of identical expert membership together, independent of rule order."""
     boundaries = {0, num_experts}
     names = {s for layer in layers for op in layer for s in (op.name, op.group)}
@@ -133,8 +133,8 @@ def select(rules, layers, num_experts, phases=PHASES):
     scopes = {rule: set() for rule in rules}
     cells = []
     for phase in phases:
-        for index, layer in enumerate(layers):
-            for op in layer:
+        for index in layer_ids:
+            for op in layers[index]:
                 for group in groups if op.name == "routed_experts" else (None,):
                     expert = group.start if group is not None else None
                     matches = []

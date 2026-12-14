@@ -22,10 +22,8 @@ from TokenSim.model import ModelSpec
 from TokenSim.progress import TqdmManager
 from TokenSim.reporting import RunReport, export_result, write_failure
 from TokenSim.results import LLMResult
-from TokenSim.workload.agentx_replay import AgentXReplay
-from TokenSim.workload.agentx_support.parser import iter_trace_graphs
-from TokenSim.workload.agentx_support.logs import ReplayLogs
-from TokenSim.workload.source import get_requests, LLMSource
+from TokenSim.workload.loaders import load_workload
+from TokenSim.workload.source import LLMSource, RequestBuffer
 from TokenSim.workload.spec import Workload
 
 
@@ -60,8 +58,6 @@ class Simulation:
         print_summary=False,
     ) -> LLMEngine:
         """Run once and expose the engine to callers that need detailed diagnostics."""
-        from TokenSim.latency.rank.queries import resolve_latency_providers
-
         if self.sim_time is not None:
             number(self.sim_time, "sim_time", positive=True)
         hardware = self.hardware or HardwareContext.load()
@@ -75,6 +71,8 @@ class Simulation:
         )
         cluster = plan.cluster
         if plan.rank_layout is not None:
+            from TokenSim.latency.rank.queries import resolve_latency_providers
+
             compute_provider, transfer_provider = resolve_latency_providers(
                 cluster.af, compute_provider, transfer_provider
             )
@@ -129,8 +127,11 @@ def _execute(
     if engine.cache_controller is not None:
         engine.cache_controller.configure_log(run.results_path)
     replay = logs = None
-    requests = []
     if workload.workload_type == "agentx_weka":
+        from TokenSim.workload.agentx_replay import AgentXReplay
+        from TokenSim.workload.agentx_support.parser import iter_trace_graphs
+        from TokenSim.workload.agentx_support.logs import ReplayLogs
+
         if any(
             getattr(workload, name, None) is not None
             for name in ("trace_timestamp_scale", "trace_target_qps")
@@ -218,20 +219,18 @@ def _execute(
         source = env.process(replay.run())
         env.process(logs.monitor(env, replay))
     else:
-        requests, _, _ = get_requests(
-            workload,
-            workload_config,
+        buffer = RequestBuffer(
+            load_workload(workload, workload_config, num_experts=model.moe.num_experts),
             config.block_size,
-            lambda count: progress.update(count),
-            num_experts=model.moe.num_experts,
+            progress.update,
         )
-        progress.set_total(len(requests))
-        engine.validate_request_capacity(requests)
+        progress.set_total(len(buffer.rows))
+        engine.validate_request_capacity(buffer.rows)
         source = env.process(
             LLMSource(
                 env,
                 engine,
-                requests,
+                buffer,
                 run.qps,
                 workload_config.distribution,
                 random_seed=workload.random_seed,
@@ -267,6 +266,7 @@ def _execute(
         )
         duration = replay.metric_observation_duration or replay.profile_elapsed
     else:
+        requests = buffer.for_report()
         duration = request_observation_duration(requests, env.now)
     unfinished = (
         replay.unfinished_request_ids

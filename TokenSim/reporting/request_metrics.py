@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import RequestSample
 
 
 def request_tpot(request):
@@ -15,7 +16,7 @@ def request_tpot(request):
 class RequestLatencies:
     """Aligned columns for the completed requests in the observation window."""
 
-    completed: list[Request]
+    completed: list[Request | RequestSample]
     end_to_end: list[float]
     first_token: list[float]
     tpot: list[float | None]

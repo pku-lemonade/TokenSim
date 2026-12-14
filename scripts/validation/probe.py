@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from weakref import WeakValueDictionary
 
 import simpy
 
@@ -34,12 +35,26 @@ def run():
         step(env)
 
     if mode == "count":
+        from TokenSim.workload.user_request import Request
+
+        live = WeakValueDictionary()
+        peak = 0
+        initialize = Request.__post_init__
+
+        def counted_init(request):
+            nonlocal peak
+            initialize(request)
+            live[id(request)] = request
+            peak = max(peak, len(live))
+
+        Request.__post_init__ = counted_init
         simpy.Environment.step = counted_step
 
     engine = main(build_parser().parse_args(flags))
     profile = {"peak_rss_kib": peak_rss_kib()}
     if mode == "count":
         profile["events"] = events
+        profile["peak_live_requests"] = peak
         gc.collect()
         counts = {}
         for obj in gc.get_objects():

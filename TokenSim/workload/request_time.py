@@ -3,6 +3,40 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from operator import attrgetter
+from typing import NamedTuple
+
+
+class RequestSample(NamedTuple):
+    """Ordinary result fields in dataset order, independent of live scheduler state."""
+
+    id: int
+    prefill_len: int
+    decode_len: int
+    generation_idx: int = 0
+    completed_at: float | None = None
+    cancelled_at: float | None = None
+    cancel_requested: bool = False
+    is_done: bool = False
+    total_time: float = 0.0
+    prefill_latency: float = 0.0
+    decode_time_sum: float = 0.0
+    decode_time_max: float = 0.0
+    recomputation_count: int = 0
+    recomputed_tokens_total: int = 0
+    recompute_service_time: float = 0.0
+    prefill_chunks: int = 0
+    reuse_hit_blocks: int = 0
+    reuse_miss_blocks: int = 0
+    cached_prefill_tokens: int = 0
+    effective_prefill_tokens: int | None = None
+
+    @classmethod
+    def capture(cls, request):
+        return cls._make(_sample_fields(request))
+
+
+_sample_fields = attrgetter(*RequestSample._fields)
 
 
 @dataclass(slots=True)

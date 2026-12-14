@@ -26,7 +26,6 @@ from TokenSim.config.model_config import ModelSpec
 from .messages import Task, Worker, RequestCompletionDebugPrinter
 from .worker import LLMWorker
 from .workers import initialize_workers
-from TokenSim.trace.rank_metrics import summarize_iteration
 from .replicas import validate_layouts, validate_request_capacity
 
 logger = logging.getLogger(__name__)
@@ -360,6 +359,8 @@ class LLMEngine(Worker):
         else:
             self.af_iteration_count += 1
             if self.executor.trace.enabled:
+                from TokenSim.trace.rank_metrics import summarize_iteration
+
                 self.af_iteration_summaries.append(
                     dict(
                         summarize_iteration(self.executor.trace, iteration),

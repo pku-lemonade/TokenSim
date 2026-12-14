@@ -122,12 +122,13 @@ def _cases(root):
                 decode_mean_len=2,
                 kv_cache_memory_bytes=64 << 20,
             )
-            for n in (32, 512)
+            for n in (32, 512, 5000)
         },
     }
 
 
 CASES = tuple(_cases(Path()))
+DEFAULT_CASES = tuple(name for name in CASES if name != "memory5000")
 
 
 def arguments(name, root, directory, trace):

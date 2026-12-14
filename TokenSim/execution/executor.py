@@ -2,42 +2,24 @@
 
 from __future__ import annotations
 
-import math
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import simpy
 
 from TokenSim.latency.estimates import ConfigurationOwner, FrozenDict, snapshot
-from .profiles import configure_services
-from .boundaries import validate_boundaries
 from TokenSim.comm.resources import ResourceRegistry
-from TokenSim.execution.batching import FFNBatcher
-from TokenSim.execution.rendezvous import NativeRendezvous
-from TokenSim.execution.barrier import PeerLayerBarrier
-from TokenSim.execution.transport_effects import TransportEffects
-from TokenSim.execution.jitter import perturb_service
-from TokenSim.deployment.planning.batching import (
-    Microbatch,
-    MicrobatchBuilder,
-    Iteration,
-)
-from TokenSim.deployment.planning.planner import (
-    ReplicaSelector,
-    ParallelExecutionPlanner,
-)
-from TokenSim.latency.rank.queries import (
-    ComputeLatencyProvider,
-    ServiceEstimate,
-    TransferLatencyProvider,
-    MATCH_TYPES,
-)
-from TokenSim.deployment.layout.plan import RankLayout
-from TokenSim.trace.recorder import TraceRecorder
-from TokenSim.trace.archive import ArchivedTraceRecorder
-from TokenSim.trace.protocol_validation import validate_rank_events
 from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.errors import ConfigurationError
 from TokenSim.moe.routing import ExpertRouting
+
+if TYPE_CHECKING:
+    from TokenSim.deployment.layout.plan import RankLayout
+    from TokenSim.deployment.planning.batching import Microbatch
+    from TokenSim.latency.rank.queries import (
+        ComputeLatencyProvider,
+        TransferLatencyProvider,
+    )
+    from TokenSim.trace.recorder import TraceRecorder
 
 
 class Executor(ConfigurationOwner):
@@ -94,6 +76,21 @@ class Executor(ConfigurationOwner):
         if plan is not None and runtime_plan is None:
             self.cluster_config = cluster_config
             return
+        # Import the protocol machinery only when the plan schedules rank operations.
+        from .profiles import configure_services
+        from .boundaries import validate_boundaries
+        from .batching import FFNBatcher
+        from .rendezvous import NativeRendezvous
+        from .barrier import PeerLayerBarrier
+        from .transport_effects import TransportEffects
+        from TokenSim.deployment.planning.batching import MicrobatchBuilder
+        from TokenSim.deployment.planning.planner import (
+            ReplicaSelector,
+            ParallelExecutionPlanner,
+        )
+        from TokenSim.trace.archive import ArchivedTraceRecorder
+        from TokenSim.trace.protocol_validation import validate_rank_events
+
         cluster_config = snapshot(cluster_config)
         # Compiled RankLayout is already a graph of frozen records/tuples.
         # Share it; copying the entire ownership graph adds startup work only.
@@ -260,67 +257,6 @@ class Executor(ConfigurationOwner):
             raise ConfigurationError(
                 "AF runtime is missing required dependencies: " + ", ".join(missing)
             )
-
-    def _estimate(self, provider, query, block, layer_id, stage) -> ServiceEstimate:
-        try:
-            estimate = provider.estimate(query)
-        except Exception as exc:
-            raise SimulationStateError(
-                f"AF estimate unsupported for iteration={block.iteration_id}, "
-                f"block={block.block_id}, layer={layer_id}, stage={stage}, "
-                f"model={getattr(query, 'model_id', '?')}, "
-                f"domain={getattr(query, 'source_domain', '?')}, "
-                f"rank={getattr(query, 'tp_rank', '?')}, "
-                f"ep_rank={getattr(query, 'ep_rank', '?')}, "
-                f"operation={getattr(query, 'operation', '?')}: {exc}"
-            ) from exc
-        if not isinstance(estimate, ServiceEstimate):
-            raise SimulationStateError(
-                f"AF provider returned {type(estimate).__name__} for "
-                f"iteration={block.iteration_id}, block={block.block_id}, "
-                f"layer={layer_id}, stage={stage}; expected ServiceEstimate"
-            )
-        duration = estimate.service_duration
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
-            valid = False
-        else:
-            valid = math.isfinite(duration) and duration >= 0
-        if not valid:
-            raise SimulationStateError(
-                f"AF provider returned invalid service_duration={duration!r} for "
-                f"iteration={block.iteration_id}, block={block.block_id}, "
-                f"layer={layer_id}, stage={stage}"
-            )
-        if not isinstance(estimate.source_id, str) or not estimate.source_id:
-            raise SimulationStateError(
-                f"AF provider returned an empty source_id for iteration="
-                f"{block.iteration_id}, block={block.block_id}, layer={layer_id}, "
-                f"stage={stage}"
-            )
-        if (
-            not isinstance(estimate.dataset_version, str)
-            or not estimate.dataset_version
-        ):
-            raise SimulationStateError(
-                f"AF provider returned an empty dataset_version for iteration="
-                f"{block.iteration_id}, block={block.block_id}, layer={layer_id}, "
-                f"stage={stage}"
-            )
-        if estimate.match_type not in MATCH_TYPES:
-            raise SimulationStateError(
-                f"AF provider returned invalid match_type={estimate.match_type!r} "
-                f"for iteration={block.iteration_id}, block={block.block_id}, "
-                f"layer={layer_id}, stage={stage}"
-            )
-        return perturb_service(
-            estimate,
-            self.cluster_config.af.jitter_model,
-            block,
-            layer_id,
-            stage,
-            network=provider is self.transfer_provider,
-            query=query,
-        )
 
     def _set_active_stage(
         self,

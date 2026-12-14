@@ -1,36 +1,60 @@
+"""Issue requests in timestamp order while keeping reports in dataset order."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import TYPE_CHECKING
+
 import simpy
-import argparse
 
 from TokenSim.workload.request import Request
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.config.workload_config import WorkloadConfig
-from TokenSim.workload.loaders import load_workload
+from TokenSim.workload.request_time import RequestSample
+from TokenSim.workload.user_request import UserRequest
+
+if TYPE_CHECKING:
+    from TokenSim.scheduler.engine import LLMEngine
 
 
-def get_requests(
-    args: argparse.Namespace,
-    workload_config: WorkloadConfig,
-    block_size: int,
-    tqdm_submit_func=None,
-    *,
-    num_experts: int = 0,
-) -> list[Request]:
-    user_requests = load_workload(
-        args=args, workload_config=workload_config, num_experts=num_experts
-    )
-    requests = user_requests.to_requests(
-        block_size=block_size,
-        tqdm_submit_func=tqdm_submit_func,
-    )
-    prefill_lens = user_requests.prefill_lens()
-    decode_lens = user_requests.decode_lens()
-    return requests, prefill_lens, decode_lens
+class RequestBuffer:
+    """Own one slot per input row from validation through result export."""
+
+    def __init__(self, rows, block_size, progress):
+        self.rows: list[UserRequest | Request | RequestSample] = list(rows)
+        self.block_size = block_size
+        self.progress = progress
+        self.remaining = len(self.rows)
+
+    def arrive(self, env, position):
+        request = self.rows[position].to_request(self.block_size, self.progress)
+        request.arrive(env)
+        self.rows[position] = request
+        self.remaining -= 1
+        request.completion_event.callbacks.append(partial(self._completed, position))
+        return request
+
+    def _completed(self, position, event):
+        # A connector can still own the live request. Drop just the source's
+        # reference without modifying the objects held by other consumers.
+        self.rows[position] = RequestSample.capture(self.rows[position])
+
+    def for_report(self):
+        # Future arrivals at a cutoff contribute lengths and zero counters.
+        if not self.remaining:
+            return self.rows
+        return [
+            (
+                RequestSample(row.id, row.prefill_len, row.decode_len)
+                if isinstance(row, UserRequest)
+                else row
+            )
+            for row in self.rows
+        ]
 
 
 def LLMSource(
     env: simpy.Environment,
     engine: LLMEngine,
-    requests: list[Request],
+    requests: list[Request] | RequestBuffer,
     qps: float,
     distribution: str,
     random_seed: int = 0,
@@ -38,29 +62,37 @@ def LLMSource(
     import numpy as np
 
     rng = np.random.default_rng(random_seed)
-    if any(req.arrival_timestamp is not None for req in requests):
-        requests = sorted(
-            requests,
-            key=lambda req: (
-                req.arrival_timestamp
-                if req.arrival_timestamp is not None
-                else float("inf")
-            ),
-        )
+    buffer = requests if isinstance(requests, RequestBuffer) else None
+    rows = buffer.rows if buffer else requests
+    order = range(len(rows))
+    if any(row.arrival_timestamp is not None for row in rows):
 
-    for index, req in enumerate(requests):
-        if req.arrival_timestamp is not None and distribution != "burst":
-            yield env.timeout(max(0.0, req.arrival_timestamp - env.now))
-        req.arrive(env)
+        def arrival(position):
+            timestamp = rows[position].arrival_timestamp
+            return timestamp if timestamp is not None else float("inf")
+
+        order = sorted(order, key=arrival)
+
+    for index, position in enumerate(order):
+        timestamp = rows[position].arrival_timestamp
+        if timestamp is not None and distribution != "burst":
+            yield env.timeout(max(0.0, timestamp - env.now))
+        if buffer:
+            req = buffer.arrive(env, position)
+        else:
+            req = rows[position]
+            req.arrive(env)
         if distribution == "burst":
             engine.add_requests_burst([req])
         else:
             engine.add_requests([req])
-            if index == len(requests) - 1:
+            if index == len(rows) - 1:
                 break
-            if req.inter_arrival_time is not None:
-                yield env.timeout(req.inter_arrival_time)
-            elif req.arrival_timestamp is None:
+            delay = req.inter_arrival_time
+            del req
+            if delay is not None:
+                yield env.timeout(delay)
+            elif timestamp is None:
                 yield env.timeout(
                     (
                         1.0 / qps

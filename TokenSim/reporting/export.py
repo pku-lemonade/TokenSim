@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 from TokenSim.results import LLMResult, MetricData
 from TokenSim.config.config import ClusterConfig
-from TokenSim.workload.request import LLMTime, Request
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import LLMTime, RequestSample
 from .metrics import RunReport, agentx_metrics, slo_report
 from .protocol import get_af_stats
 from .console import print_all_stats
@@ -37,7 +38,7 @@ def export_result(
     request_count: int,
     prefill_lens: list[int],
     decode_lens: list[int],
-    requests: list[Request],
+    requests: list[Request | RequestSample],
     notdone: list[int],
     duration: float,
     simulator_wall_time: float = 0,

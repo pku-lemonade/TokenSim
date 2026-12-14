@@ -6,7 +6,7 @@ import unittest
 import simpy
 
 from TokenSim.execution.barrier import PeerLayerBarrier
-from TokenSim.execution.jitter import perturb_service, request_multiplier
+from TokenSim.execution.estimates import perturb_service, request_multiplier
 from TokenSim.execution.transport_effects import (
     TransportEffects,
     OrderedArrivalStream,

@@ -153,7 +153,20 @@ def resolve(deployment: Deployment, model: ModelSpec) -> Placement:
         if deployment.cluster is None
         else tuple(dict.fromkeys(r.phase for r in rules))
     )
-    cells = select(rules, layers, model.moe.num_experts, phases)
+    # Equal layer definitions on the same pipeline stage see identical rules
+    # unless a rule explicitly selects layer numbers.
+    first, indices = [], []
+    if any(rule.layers is not None for rule in rules):
+        first = indices = range(len(layers))
+    else:
+        representatives = {}
+        for i, layer in enumerate(layers):
+            key = (id(layer), tuple(stage[i] for stage in stages.values()))
+            if key not in representatives:
+                representatives[key] = len(first)
+                first.append(i)
+            indices.append(representatives[key])
+    cells = select(rules, layers, model.moe.num_experts, phases, first)
     templates = {}
     result = {phase: [] for phase in PHASES}
     alternatives = {}
@@ -178,10 +191,14 @@ def resolve(deployment: Deployment, model: ModelSpec) -> Placement:
                 (op, alternate, stages[name][i], group) for op, _, _, group in key
             )
             alternatives.setdefault((phase, name), []).append(bind(row))
+
+    def expand(rows):
+        return tuple(rows[index] for index in indices) if rows else ()
+
     return Placement(
-        tuple(result["prefill"]),
-        tuple(result["decode"]),
+        expand(result["prefill"]),
+        expand(result["decode"]),
         tuple(
-            (phase, name, tuple(rows)) for (phase, name), rows in alternatives.items()
+            (phase, name, expand(rows)) for (phase, name), rows in alternatives.items()
         ),
     )

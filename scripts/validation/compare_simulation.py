@@ -13,7 +13,7 @@ import sys
 import sysconfig
 import time
 
-from cases import CASES, arguments
+from cases import CASES, DEFAULT_CASES, arguments
 
 
 HERE = Path(__file__).resolve().parent
@@ -216,7 +216,7 @@ def main():
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, help="Default: repeat the reference.")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--cases", nargs="+", choices=CASES, default=DEFAULT_CASES)
     parser.add_argument(
         "--pairs", type=int, default=0, help="Benchmark pairs after warmup."
     )

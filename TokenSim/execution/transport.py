@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from .estimates import estimate_service, perturb_service
 from . import services
-from TokenSim.execution.jitter import perturb_service
 
 import simpy
 from dataclasses import replace
@@ -316,8 +316,8 @@ def run_communication_reorder(
             "reorder_bytes": phase.local_work_bytes,
         },
     )
-    estimate = executor._estimate(
-        executor.compute_provider, query, block, layer_id, node_id
+    estimate = estimate_service(
+        executor, executor.compute_provider, query, block, layer_id, node_id
     )
     ready, start, end, _ = yield from services.run_resources_stage(
         executor,

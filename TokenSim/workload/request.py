@@ -13,6 +13,14 @@ if TYPE_CHECKING:
     from TokenSim.workload.session import Session
 
 
+def validate_prompt_length(request_id, prefill_len, limit):
+    if limit is not None and prefill_len >= limit:
+        raise ConfigurationError(
+            f"request {request_id} prompt must leave room for an output token "
+            f"within max_model_len={limit}"
+        )
+
+
 class RequestStatus(Enum):
     """Status of a sequence."""
 
@@ -355,11 +363,7 @@ class Request:
         return self.arrival_at
 
     def validate_prompt_length(self, limit):
-        if limit is not None and self.prefill_len >= limit:
-            raise ConfigurationError(
-                f"request {self.id} prompt must leave room for an output token "
-                f"within max_model_len={limit}"
-            )
+        validate_prompt_length(self.id, self.prefill_len, limit)
 
     def arrive(self, env: simpy.Environment):
         if self.cancel_requested:

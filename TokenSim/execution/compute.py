@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from .estimates import estimate_service
 from . import services
 from TokenSim.latency.estimates import prepare_query
 from TokenSim.deployment.planning.batching import Microbatch
@@ -200,8 +201,13 @@ def run_planned_compute(
                     },
                 )
                 if fused is not None
-                else executor._estimate(
-                    executor.compute_provider, query, block, layer_id, stage_name
+                else estimate_service(
+                    executor,
+                    executor.compute_provider,
+                    query,
+                    block,
+                    layer_id,
+                    stage_name,
                 )
             ),
         )

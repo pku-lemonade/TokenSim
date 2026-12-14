@@ -7,6 +7,7 @@ from dataclasses import dataclass, fields, replace
 
 import simpy
 
+from .estimates import estimate_service
 from . import services
 from .events import StepBoundary
 from TokenSim.errors import ConfigurationError
@@ -267,7 +268,8 @@ class FFNBatcher:
                     device_ready_at = self.env.now
                     requests = [resource.request() for _, resource in resources]
                     yield self.env.all_of(requests)
-                    estimate = self.executor._estimate(
+                    estimate = estimate_service(
+                        self.executor,
                         self.executor.compute_provider,
                         query,
                         first.block,

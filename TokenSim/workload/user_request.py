@@ -5,7 +5,7 @@ from typing import Any
 
 from TokenSim.errors import WorkloadValidationError, ConfigurationError
 from TokenSim.config.validation import integer, number
-from TokenSim.workload.request import Request
+from TokenSim.workload.request import Request, validate_prompt_length
 from TokenSim.workload.session import Session, bind_sessions
 
 
@@ -57,6 +57,17 @@ class UserRequest:
                 raise WorkloadValidationError(
                     "output_hash_ids must be a list when provided"
                 )
+
+    @property
+    def id(self):
+        return self.request_id
+
+    @property
+    def arrival_timestamp(self):
+        return self.arrival_time
+
+    def validate_prompt_length(self, limit):
+        validate_prompt_length(self.request_id, self.prefill_len, limit)
 
     def to_request(self, block_size: int, tqdm_submit_func=None) -> Request:
         request = Request(

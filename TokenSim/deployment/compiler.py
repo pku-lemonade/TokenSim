@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, TYPE_CHECKING
 
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.config.cluster_config import (
@@ -19,10 +19,11 @@ from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
 from .definition import Deployment
-from .layout.compiler import compile_rank_layout
-from .layout.plan import RankLayout
 from .tensors import Budget, Instruction, budgets, instructions
 from .placement import Placement, LayerBindings
+
+if TYPE_CHECKING:
+    from .layout.plan import RankLayout
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +162,8 @@ def bind_devices(model, cluster, hardware, config, parallel=None, dtype=None):
         hardware.device(worker.hardware)
     layout = None
     if cluster.af.enabled:
+        from .layout.compiler import compile_rank_layout
+
         layout = compile_rank_layout(
             cluster_config=cluster,
             worker_configs=workers,

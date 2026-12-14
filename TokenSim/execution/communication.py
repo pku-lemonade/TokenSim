@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .estimates import estimate_service
 from . import services
 from . import transport
 from TokenSim.execution.readiness import TransferReadiness
@@ -158,8 +159,8 @@ def run_planned_communication(
         routing_edges=step.routing_edges,
     )
     timing = executor.cluster_config.af.communication_timing
-    estimate = executor._estimate(
-        executor.transfer_provider, query, block, layer_id, step.operation
+    estimate = estimate_service(
+        executor, executor.transfer_provider, query, block, layer_id, step.operation
     )
     if timing.enabled and estimate.details.get("timing_scope") != "transport_service":
         raise SimulationStateError(

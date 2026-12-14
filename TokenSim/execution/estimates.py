@@ -1,9 +1,12 @@
-"""Mean-one lognormal disturbances keyed by request work, without global RNG."""
+"""Validate provider costs and apply seeded timing variation after lookup."""
 
 from dataclasses import replace
 import hashlib
 import math
 import random
+
+from TokenSim.errors import SimulationStateError
+from TokenSim.latency.rank.queries import MATCH_TYPES, ServiceEstimate
 
 
 def request_multiplier(seed, identity, request_id, cv):
@@ -102,4 +105,65 @@ def perturb_service(
                 "model": "mean_one_request_lognormal_average",
             },
         },
+    )
+
+
+def estimate_service(
+    executor, provider, query, block, layer_id, stage
+) -> ServiceEstimate:
+    try:
+        estimate = provider.estimate(query)
+    except Exception as exc:
+        raise SimulationStateError(
+            f"AF estimate unsupported for iteration={block.iteration_id}, "
+            f"block={block.block_id}, layer={layer_id}, stage={stage}, "
+            f"model={getattr(query, 'model_id', '?')}, "
+            f"domain={getattr(query, 'source_domain', '?')}, "
+            f"rank={getattr(query, 'tp_rank', '?')}, "
+            f"ep_rank={getattr(query, 'ep_rank', '?')}, "
+            f"operation={getattr(query, 'operation', '?')}: {exc}"
+        ) from exc
+    if not isinstance(estimate, ServiceEstimate):
+        raise SimulationStateError(
+            f"AF provider returned {type(estimate).__name__} for "
+            f"iteration={block.iteration_id}, block={block.block_id}, "
+            f"layer={layer_id}, stage={stage}; expected ServiceEstimate"
+        )
+    duration = estimate.service_duration
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        valid = False
+    else:
+        valid = math.isfinite(duration) and duration >= 0
+    if not valid:
+        raise SimulationStateError(
+            f"AF provider returned invalid service_duration={duration!r} for "
+            f"iteration={block.iteration_id}, block={block.block_id}, "
+            f"layer={layer_id}, stage={stage}"
+        )
+    if not isinstance(estimate.source_id, str) or not estimate.source_id:
+        raise SimulationStateError(
+            f"AF provider returned an empty source_id for iteration="
+            f"{block.iteration_id}, block={block.block_id}, layer={layer_id}, "
+            f"stage={stage}"
+        )
+    if not isinstance(estimate.dataset_version, str) or not estimate.dataset_version:
+        raise SimulationStateError(
+            f"AF provider returned an empty dataset_version for iteration="
+            f"{block.iteration_id}, block={block.block_id}, layer={layer_id}, "
+            f"stage={stage}"
+        )
+    if estimate.match_type not in MATCH_TYPES:
+        raise SimulationStateError(
+            f"AF provider returned invalid match_type={estimate.match_type!r} "
+            f"for iteration={block.iteration_id}, block={block.block_id}, "
+            f"layer={layer_id}, stage={stage}"
+        )
+    return perturb_service(
+        estimate,
+        executor.cluster_config.af.jitter_model,
+        block,
+        layer_id,
+        stage,
+        network=provider is executor.transfer_provider,
+        query=query,
     )

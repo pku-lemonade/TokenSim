@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
 from typing import Any
 from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import RequestSample
 from TokenSim.moe.stats import MoEStats
 from TokenSim.mooncake.metrics import MooncakeStats
 
@@ -14,13 +15,15 @@ if TYPE_CHECKING:
     from TokenSim.scheduler.engine import LLMEngine
 
 
-def get_prefix_reuse_stats(requests: list[Request]) -> dict[str, float | int]:
+def get_prefix_reuse_stats(
+    requests: list[Request | RequestSample],
+) -> dict[str, float | int]:
     reuse_hit_blocks = sum(req.reuse_hit_blocks for req in requests)
     reuse_miss_blocks = sum(req.reuse_miss_blocks for req in requests)
     reuse_hit_tokens = sum(req.cached_prefill_tokens for req in requests)
     effective_prefill_tokens = sum(
         (
-            req.prefill_compute_len
+            req.effective_prefill_tokens
             if req.effective_prefill_tokens is not None
             else req.prefill_len
         )
