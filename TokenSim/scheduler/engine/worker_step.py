@@ -21,6 +21,7 @@ def has_ready_work(worker):
         scheduler.running
         or scheduler.waiting
         or getattr(scheduler, "loaded_waiting", ())
+        or getattr(worker, "pending_handoffs", ())
     )
 
 
@@ -64,6 +65,8 @@ def wait_for_external_work(worker):
 
 
 def execute_worker_step(worker):
+    if getattr(worker, "pending_handoffs", None):
+        yield from worker.engine.pd_handoff.receive(worker)
     prior_preemptions = worker.preempted_cnt
     running, load_latency = worker.prepare_step()
     if load_latency:

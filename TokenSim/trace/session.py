@@ -11,7 +11,7 @@ from TokenSim.trace.iterations import IterationObserver
 from TokenSim.trace.pd_scope import EndpointTransferObserver
 from TokenSim.latency.operator_table.segments import Segment
 from TokenSim.latency.operator_table.forward_capture import ForwardCapture
-from TokenSim.trace.events import TraceEvent
+from TokenSim.trace.events import TraceEvent, forward_metadata
 from TokenSim.trace.formats import write_trace
 from TokenSim.trace.transient import ValidationTraceRecorder
 from TokenSim.trace.transfers import TransferObserver
@@ -85,12 +85,13 @@ class TraceSession:
     def estimate_forward(self, worker, requests):
         # Import completed handoffs before the receiving forward captures its tail.
         self.endpoint_transfers.sync()
-        phases = {"prefill" if req.is_context_build else "decode" for req in requests}
+        phase, work_details = forward_metadata(requests)
         info = dict(
             ready=worker.env.now,
             requests=tuple(req.id for req in requests),
             tokens=sum(req.query_tokens for req in requests),
-            phase=next(iter(phases)) if len(phases) == 1 else "mixed",
+            phase=phase,
+            work_details=work_details,
             run_phase=self.run_phase,
             iteration=self.iteration,
         )
@@ -109,7 +110,7 @@ class TraceSession:
             if plans:
                 self._record_load(worker, plans, save_duration, kind="save")
         for request in requests:
-            if request.is_done:
+            if request.is_done or request.cancel_requested:
                 self.request_tails.pop(request.id, None)
 
     def record_connector_load(self, worker, duration):
@@ -198,6 +199,7 @@ class TraceSession:
                 node = f"forward:{worker_id}:{info['iteration']}:rank:{physical_worker}:{index}"
                 details = dict(
                     segment.details,
+                    **info["work_details"],
                     device_id=worker.device.device_id,
                     request_ids=requests,
                     run_phase=info["run_phase"],

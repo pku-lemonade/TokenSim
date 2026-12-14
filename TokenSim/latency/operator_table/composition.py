@@ -201,10 +201,18 @@ class StepComposition:
                 # The unfused collector pre does not own the output RMSNorm.
                 moe_residual_us = self.elementwise("residual_add", forward_rows, h)
                 moe_elem_us += moe_residual_us
-            moe_us = self._moe_layers(T, requests_list)
-            if self.ep_enabled and not self.native_moe:
+            if not self.defer_experts:
+                moe_us = self._moe_layers(T, requests_list)
+            if self.ep_enabled and not self.native_moe and not self.defer_experts:
                 moe_comm_bytes = int(
-                    T * model.moe.num_experts_per_tok * h * self.activation_bytes
+                    (
+                        T
+                        if self.moe_step is None
+                        else self.moe_step.ranks[self.rank_info.dp_rank].routed_tokens
+                    )
+                    * model.moe.num_experts_per_tok
+                    * h
+                    * self.activation_bytes
                 )
 
         layer_gemm_us = (

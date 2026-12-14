@@ -191,9 +191,7 @@ def initialize_workers(
         trace_recorder=recorder,
     )
 
-    if engine.plan.deployment.cluster is None and (
-        engine.plan.disaggregated or engine.plan.uses_operations
-    ):
+    if engine.plan.queued:
         from TokenSim.execution.queues import bind_operations
 
         bind_operations(engine.executor, engine)

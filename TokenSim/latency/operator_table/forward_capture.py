@@ -48,17 +48,21 @@ class ForwardCapture:
             )
             self._configure(child)
 
-    def estimate(self, requests):
+    def estimate(self, requests, *, defer_experts=False):
         self.captured.clear()
         self.communications.clear()
         if self.backend.native_attention:
             self.backend.native_attention.trace_layer_costs.clear()
+        for backend in self.backends:
+            backend.defer_experts = defer_experts
         observer = self.communicator.collective_observer
         self.communicator.collective_observer = self._record_collective
         try:
             duration = self.backend.estimate_step_latency(requests)
         finally:
             self.communicator.collective_observer = observer
+            for backend in self.backends:
+                backend.defer_experts = False
         return duration, sorted(self.captured, key=_segment_order)
 
     def close(self):

@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import count
-from math import ceil
 
-from TokenSim.comm.collectives import CollectiveQuery
 from TokenSim.deployment.tensors import (
-    REDUCE,
     SHARDED_INPUTS,
     activation_transfers,
     kv_transfers,
 )
 from TokenSim.hardware.device import dtype_bytes
-from .queues import network_resources, transfer_cost
-from TokenSim.trace.events import TraceEvent
+from TokenSim.trace.events import TraceEvent, forward_metadata
 from .batch import join
+from .launch import run_kernel
+from .queues import transfer_cost
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -37,6 +36,7 @@ class Batch:
         self.env = worker.env
         self.plan = executor.plan
         self.model = worker.model_spec
+        self.owner_pool = phase.owner
         self.costs = executor.costs
         self.requests = requests
         self.request_ids = tuple(r.id for r in requests)
@@ -45,7 +45,7 @@ class Batch:
             self.by_phase.setdefault(
                 "prefill" if request.is_prefill else "decode", []
             ).append(request)
-        self.phase = next(iter(self.by_phase)) if len(self.by_phase) == 1 else "mixed"
+        self.phase, self.work_details = forward_metadata(requests)
         self.bytes = dtype_bytes(self.model.activation_dtype)
         self.replicas = dict.fromkeys(phase.kv_pools, worker.dp_rank)
         self.trace = self.engine.trace_session
@@ -66,6 +66,10 @@ class Batch:
                 for r in self.request_ids
                 if r in self.trace.request_tails
             )
+
+    @property
+    def cancelled(self):
+        return all(req.cancel_requested for req in self.requests)
 
     def workers(self, binding):
         pool = self.plan.deployment.pools[binding.pool]
@@ -89,56 +93,79 @@ class Batch:
         category="compute",
         nbytes=None,
         details=None,
+        members=None,
     ):
         identity = next(self.executor.submissions)
         if self.trace is None:
             yield from self.executor.queue.run(resources, duration, (identity,))
             return ()
-        node = f"step:{self.iteration}:{next(self.serial)}"
+        participants = [(m.batch, m) for m in members] if members else [(self, None)]
+        shared = len(participants) > 1
+        nodes = []
 
         def begin(ready, start):
-            end = start + duration
-            self.trace.active_operations[node] = TraceEvent(
-                iteration_id=self.iteration,
-                block_id=self.worker.id,
-                layer_id=self.layer,
-                phase=self.phase,
-                event_type=category,
-                operation=operation,
-                worker_id=workers[0],
-                resource_id=resources[0],
-                resource_ids=resources,
-                node_id=node,
-                predecessor_ids=parents,
-                ready_at=ready,
-                start_at=start,
-                end_at=end,
-                queue_duration=start - ready,
-                service_duration=end - start,
-                request_count=len(self.requests),
-                token_count=rows,
-                payload_bytes=nbytes,
-                source_id=source,
-                match_type=match,
-                run_phase=self.trace.run_phase,
-                details=dict(
+            group = f"service:{identity}" if shared else None
+            for batch, member in participants:
+                node = f"step:{batch.iteration}:{next(batch.serial)}"
+                nodes.append(node)
+                arrival = member.ready if member else ready
+                info = dict(
                     details or {},
-                    request_ids=self.request_ids,
+                    request_ids=batch.request_ids,
                     participants=workers,
                     device_id=self.engine.workers[workers[0]].hardware,
-                ),
-            )
+                    **batch.work_details,
+                )
+                if shared:
+                    info.update(
+                        batch_tokens=rows,
+                        member_tokens=member.tokens,
+                        owners=tuple(m.owner for m in members),
+                    )
+                self.trace.active_operations[node] = TraceEvent(
+                    iteration_id=batch.iteration,
+                    block_id=batch.worker.id,
+                    layer_id=batch.layer,
+                    phase=batch.phase,
+                    event_type=category,
+                    operation=operation,
+                    worker_id=workers[0],
+                    resource_id=resources[0],
+                    resource_ids=resources,
+                    node_id=node,
+                    predecessor_ids=member.parents if member else parents,
+                    ready_at=arrival,
+                    start_at=start,
+                    end_at=start + duration,
+                    queue_duration=start - arrival,
+                    service_duration=duration,
+                    request_count=len(batch.requests),
+                    token_count=rows,
+                    payload_bytes=nbytes,
+                    source_id=source,
+                    match_type=match,
+                    run_phase=self.trace.run_phase,
+                    execution_group_id=group,
+                    input_ready_at=arrival if shared else None,
+                    resource_queue_intervals=((ready, start),) if shared else None,
+                    details=info,
+                )
+                if member:
+                    member.parents = (node,)
+                    member.ready = start + duration
 
         try:
             ready, start, end = yield from self.executor.queue.run(
                 resources, duration, (identity,), on_start=begin
             )
-            if node not in self.trace.active_operations:
+            if not nodes:
                 begin(ready, start)
-            self.trace.recorder.record(self.trace.active_operations[node])
+            for node in nodes:
+                self.trace.recorder.record(self.trace.active_operations[node])
         finally:
-            self.trace.active_operations.pop(node, None)
-        return (node,)
+            for node in nodes:
+                self.trace.active_operations.pop(node, None)
+        return tuple(nodes)
 
     def transfer(self, copy, parents, rows, completed, operation="activation"):
         group = (copy.source, copy.target)
@@ -209,6 +236,8 @@ class Batch:
         return tuple(dict.fromkeys(dependencies))
 
     def run_one(self, step, inputs):
+        if self.cancelled:
+            return None
         b = step.binding
         name = step.name
         rows = (
@@ -221,73 +250,21 @@ class Batch:
         if not rows:
             return None
         workers = self.workers(b)
-        parents = yield from self.route(inputs, workers, step.consumer, rows)
-        estimate, components = max(
-            (
-                self.costs.for_rank(w, len(workers), self.layer).estimate(
-                    step, rows, self.shape, self.experts
-                )
-                for w in workers
-            ),
-            key=lambda item: item[0].latency_us,
-        )
-        # A synchronous launch completes at its slowest rank. Preserve lookup
-        # provenance for every rank but account the elapsed components once.
-        for component, us in components:
-            self.worker.latency_backend.stats.record_component(component, us * 1e-6)
-        if b.experts:
-            self.expert_load[workers[0]] = self.expert_load.get(workers[0], 0) + sum(
-                self.experts.get(e, 0) for e in b.experts
-            )
-            self.expert_costs.append(estimate.latency_us * 1e-6)
-        resources = tuple(f"worker:{i}" for i in workers)
-        parents = yield from self.interval(
-            "+".join(step.outputs),
-            workers,
-            resources,
-            estimate.latency_us * 1e-6,
-            estimate.source_id,
-            estimate.match_type,
-            parents,
-            rows,
-        )
-        gather = name in ("lm_head", "logit_softcap") and (
-            name == "logit_softcap" or not self.model.block_layout.logit_softcap
-        )
-        if (name in REDUCE or gather or b.experts) and len(workers) > 1:
-            operation = "all_gather" if gather else "all_reduce"
-            width = b.operation.width
-            if gather:
-                width = ceil(width / len(workers)) * len(workers)
-            nbytes = ceil(rows * width * self.bytes)
-            query = CollectiveQuery(
-                operation,
-                nbytes,
-                self.plan.topology.layout(workers),
-                self.model.activation_dtype,
-            )
-            reduction = self.costs.links[workers[0]].estimate(query)
-            resources += network_resources(
-                self.executor, query.layout, workers, workers, collective=True
-            )
-            self.record("tp_collective", workers, nbytes, reduction)
-            parents = yield from self.interval(
-                operation,
-                workers,
-                resources,
-                reduction.latency_s,
-                reduction.source_id,
-                reduction.match_type,
-                parents,
-                rows,
-                category="collective",
-                nbytes=nbytes,
-            )
+        credit = self.executor.credits.get(b.pool)
+        with credit.request() if credit else nullcontext() as permit:
+            if permit is not None:
+                yield permit
+            if self.cancelled:
+                return None
+            parents = yield from self.route(inputs, workers, step.consumer, rows)
+            if self.cancelled:
+                return None
+            parents = yield from run_kernel(self, step, workers, parents, rows)
         return Output(
             workers,
             step.width,
             rows,
-            "logits" if gather else name,
+            "logits" if step.gathers_logits(self.model) else name,
             parents,
         )
 
@@ -319,50 +296,33 @@ class Batch:
 
             yield from wait_all(self.env, tuple(tasks.values()))
         return next(
-            outputs[i] for i in reversed(range(len(steps))) if outputs[i] is not None
+            (outputs[i] for i in reversed(range(len(steps))) if outputs[i] is not None),
+            previous,
         )
 
     def move_context(self, requests):
-        # A prefill hit proves only the original layout. The first decode
-        # materializes the other layout on the same pinned logical pages.
+        from TokenSim.block.ranges import LocalCopies
+
         manager = getattr(self.worker.scheduler, "block_manager", None)
-        layout = self.plan.decode
-        pending = {}
+        copies = LocalCopies(self.model, self.plan.decode, manager)
         jobs = []
         tails = []
         for request in requests:
             if request.cancel_requested:
                 continue
-            count = request.num_computed_tokens
-            if manager is not None:
-                blocks = manager.block_table.get_blocks(request.id)
-                for block in blocks[: count // manager.block_size]:
-                    if not block.cached:
-                        continue
-                    if block.decode_layout is layout:
-                        count -= manager.block_size
-                    else:
-                        # Requests sharing the same physical page await one copy.
-                        readers = pending.setdefault((block, block.content_epoch), [])
-                        if readers:
-                            count -= manager.block_size
-                        readers.append(request)
-            if not count:
+            missing = copies.prepare(request)
+            if not missing.tokens:
                 continue
-            transfers = kv_transfers(
-                self.plan, self.model, self.worker.dp_rank, self.worker.dp_rank, count
-            )
-            jobs.extend(
-                self.transfer(copy, tuple(self.external), count, tails, "kv_handoff")
-                for copy in transfers
-            )
+            rank = self.worker.dp_rank
+            for copy in kv_transfers(self.plan, self.model, rank, rank, missing):
+                jobs.append(
+                    self.transfer(
+                        copy, tuple(self.external), missing.tokens, tails, "kv_handoff"
+                    )
+                )
         if jobs:
             yield from join(self.env, jobs)
-            for (block, epoch), readers in pending.items():
-                if block.content_epoch == epoch and any(
-                    not reader.cancel_requested for reader in readers
-                ):
-                    block.decode_layout = layout
+            copies.commit()
         return tuple(tails) or tuple(self.external)
 
 
@@ -372,7 +332,14 @@ def execute_operations(executor, worker, phase, requests):
     tails = tuple(batch.external)
     if phase is batch.plan.decode and batch.plan.local_handoff:
         handoffs = [
-            r for r in requests if r.generation_idx == 1 and not r.needs_recompute
+            r
+            for r in requests
+            if r.num_computed_tokens
+            and (
+                r.recompute_tokens == r.remaining_context_tokens
+                if r.needs_recompute
+                else r.generation_idx == 1
+            )
         ]
         if handoffs:
             tails = yield from batch.move_context(handoffs)
@@ -384,8 +351,11 @@ def execute_operations(executor, worker, phase, requests):
         tails = yield from run_placed(batch, phase, tails)
     if batch.trace is not None:
         batch.trace._complete(batch.iteration, batch.external)
-        for request_id in batch.request_ids:
-            batch.trace.request_tails[request_id] = (tails[0], batch.env.now)
+        for request in requests:
+            if request.cancel_requested:
+                batch.trace.request_tails.pop(request.id, None)
+            else:
+                batch.trace.request_tails[request.id] = (tails[0], batch.env.now)
     return batch.env.now - start
 
 
@@ -413,6 +383,8 @@ def run_placed(batch, phase, tails):
     counted = False
     fused_histogram = None
     for layer, steps in enumerate(phase.steps):
+        if batch.cancelled:
+            break
         batch.layer = layer
         routed = any(step.binding.experts for step in steps)
         if routed:

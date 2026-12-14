@@ -38,6 +38,7 @@ class CacheConfig:
         placement_budget=None,
         pipeline_layer_counts=None,
         page_limit=None,
+        workspace_bytes=0,
     ):
         self.block_size: int = block_size
         self.device = device
@@ -245,6 +246,8 @@ class CacheConfig:
             )
             if placement_budget is not None:
                 capacity = placement_budget.weights + placement_budget.available
+            else:
+                capacity -= workspace_bytes
             self.usable_memory_bytes = capacity
             if capacity <= self.model_param_size:
                 raise ConfigurationError(
@@ -267,16 +270,25 @@ class CacheConfig:
             )
             self.physical_slot_bytes = int(self.size_per_token * self.block_size)
             if page_limit is not None:
-                self.num_gpu_blocks = page_limit
+                # The owner may have a smaller remote shard. A compute-only
+                # stage has no local KV stride and follows its logical owner.
+                self.num_gpu_blocks = (
+                    min(self.num_gpu_blocks, page_limit)
+                    if self.physical_slot_bytes
+                    else page_limit
+                )
         if kv_cache_capacity_tokens_per_dp_rank is not None:
             if kv_cache_capacity_tokens_per_dp_rank <= 0:
                 raise ConfigurationError("KV cache capacity override must be positive")
+            if (
+                kv_cache_capacity_tokens_per_dp_rank
+                > self.num_gpu_blocks * self.block_size
+            ):
+                raise ConfigurationError("KV capacity exceeds physical page limit")
             self.num_gpu_blocks = (
                 kv_cache_capacity_tokens_per_dp_rank // self.block_size
             )
 
-        if page_limit is not None and self.num_gpu_blocks > page_limit:
-            raise ConfigurationError("KV capacity exceeds physical page limit")
         if kv_cache_memory_bytes is not None and self.physical_slot_bytes:
             from TokenSim.config.validation import integer
 

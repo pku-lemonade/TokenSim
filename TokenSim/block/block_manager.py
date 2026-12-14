@@ -191,15 +191,20 @@ class BlockManager:
                 continue
             block = blocks[index]
             block.block_hash = key
-            block.is_full = True
+            block.is_full = False
             block.cached = False
 
     def commit_input_cache(self, req: Request) -> None:
-        if req.input_cache_committed:
+        if req.cancel_requested or req.input_cache_committed:
             return
-        blocks = self.block_table.get_blocks(req.id)
-        if req.input_cache_keys:
-            self.kv_cache_manager.register_blocks(
-                blocks[: len(req.input_cache_keys)], req.input_cache_keys
-            )
-        req.input_cache_committed = True
+        keys = req.input_cache_keys
+        # A reserved page can still contain rows for a future recompute chunk.
+        # Only the contiguous, completed prefix is safe to publish.
+        end = min(len(keys), req.num_computed_tokens // self.block_size)
+        if end:
+            blocks = self.block_table.get_blocks(req.id)
+            start = end
+            while start and not blocks[start - 1].cached:
+                start -= 1
+            self.kv_cache_manager.register_blocks(blocks[start:end], keys[start:end])
+        req.input_cache_committed = end == len(keys)

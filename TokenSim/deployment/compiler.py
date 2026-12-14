@@ -20,7 +20,7 @@ from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
 from TokenSim.parallel import RankGroups, parallel_groups
-from .definition import Deployment
+from .definition import Batching, Deployment
 from .tensors import (
     Budget,
     Copy,
@@ -64,6 +64,13 @@ class ExecutionPlan:
     cache_configs: Mapping[int, CacheConfig]
     shared_batch: bool
     local_handoff: bool
+    batching: Mapping[str, Batching]
+    queued: bool
+
+    def physical_group(self, logical):
+        if self.deployment.cluster is not None:
+            return logical
+        return tuple(self.worker_ids[self.topology.device_index(w)] for w in logical)
 
     def worker_group(self, binding, replica):
         pool = self.deployment.pools[binding.pool]
@@ -145,6 +152,10 @@ class ExecutionPlan:
         )
 
     @property
+    def shared_devices(self):
+        return len(self.worker_ids) < len(self.workers)
+
+    @property
     def disaggregated(self):
         return self.prefill.owner != self.decode.owner
 
@@ -210,10 +221,6 @@ def _inventory(deployment, prefill, decode, hardware):
 
     def bind(pool, role, *, shared=False):
         indices = list(pool.devices)
-        if used.intersection(indices):
-            raise ConfigurationError(
-                "prefill and decode scheduler pools overlap; use one shared pool for shared KV owners"
-            )
         used.update(indices)
         groups.append(
             WorkerGroupConfig(
@@ -258,10 +265,14 @@ def _inventory(deployment, prefill, decode, hardware):
     )
 
 
-def bind_devices(model, cluster, hardware, config, parallel=None, dtype=None):
+def bind_devices(
+    model, cluster, hardware, config, parallel=None, dtype=None, *, allow_shared=False
+):
     """Resolve physical ranks once for both serving and resident decode."""
     workers = tuple(cluster.workers(parallel))
-    topology = build_topology_placement(cluster, workers, hardware)
+    topology = build_topology_placement(
+        cluster, workers, hardware, allow_shared=allow_shared
+    )
     for worker in workers:
         hardware.device(worker.hardware)
     layout = None
@@ -341,14 +352,43 @@ def compile_plan(
     )
     cluster = original_cluster or _inventory(deployment, prefill, decode, hardware)
     workers, topology, layout = bind_devices(
-        model, cluster, hardware, config, parallel, dtype
+        model,
+        cluster,
+        hardware,
+        config,
+        parallel,
+        dtype,
+        allow_shared=original_cluster is None,
     )
-    ids = {
-        i if deployment.cluster is not None else worker.device_index: i
-        for i, worker in enumerate(workers)
-    }
+    ids = {}
+    for i, worker in enumerate(workers):
+        ids.setdefault(i if original_cluster is not None else worker.device_index, i)
+    if len(ids) < len(workers) and (model.components or model.attention_type == "mla"):
+        raise ConfigurationError("overlapping scheduler pools require uniform paged KV")
     effective = cluster.effective_parallel_config(parallel)
     connector = cluster.effective_kv_transfer(kv_transfer)
+    pools = deployment.pools
+    policies = {name: p.batching for name, p in pools.items() if p.batching}
+    for phase in (prefill, decode):
+        for layer in phase.layers:
+            for b in layer:
+                if (
+                    b.pool not in phase.kv_pools
+                    and pools[b.pool].dp < pools[phase.owner].dp
+                ):
+                    policies.setdefault(b.pool, Batching())
+    shared_experts = (
+        layout is None
+        and not config.dp_lockstep
+        and any(p.ep > p.tp for p in pools.values())
+    )
+    queued = shared_experts or (
+        original_cluster is None
+        and (
+            prefill.owner != decode.owner
+            or not (prefill.whole_forward and decode.whole_forward)
+        )
+    )
     empty = MappingProxyType({})
     plan = ExecutionPlan(
         model,
@@ -367,6 +407,8 @@ def compile_plan(
         cache_configs=empty,
         shared_batch=shared_batch,
         local_handoff=local_handoff,
+        batching=MappingProxyType(policies),
+        queued=queued,
     )
     if deployment.cluster is None:
         _validate_operations(plan, model, config)

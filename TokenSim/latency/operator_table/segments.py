@@ -248,6 +248,10 @@ def expand_composition(backend, values, communications):
         if layer in moe_layers:
             scalar("ffn_norm", "moe_norm_us", layer)
             scalar("router", "router_us", layer)
+            if backend.defer_experts:
+                segments.append(
+                    Segment("moe_module", 0, layer, details={"deferred": True})
+                )
             collective(
                 "ep_all2all", "dispatch", layer, backend.moe_layers_local, "dispatch"
             )

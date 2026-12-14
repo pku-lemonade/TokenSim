@@ -66,17 +66,24 @@ class AFEngineIntegrationTest(unittest.TestCase):
         self.assertEqual(compute.validated_contracts[0][0], "TestModel")
 
         decode_manager = engine.decode_workers.workers[0].scheduler.block_manager
-        with patch.object(
-            decode_manager,
-            "commit_input_cache",
-            wraps=decode_manager.commit_input_cache,
-        ) as commit_input_cache:
+        commits = []
+        commit = decode_manager.commit_input_cache
+
+        def observe(req):
+            commits.append(
+                (req.generation_idx, req.num_computed_tokens, req.input_cache_committed)
+            )
+            commit(req)
+
+        with patch.object(decode_manager, "commit_input_cache", observe):
             request = _run_request(env, engine)
 
         self.assertTrue(request.is_done)
         self.assertEqual(request.generation_idx, 3)
         self.assertEqual(request.step_calls, 3)
-        self.assertEqual(commit_input_cache.call_count, 2)
+        # Wire completion publishes the four prompt rows. Each decode step
+        # sees that same committed prefix, before its sampled token has KV.
+        self.assertEqual(commits, [(1, 4, False), (2, 5, True), (3, 6, True)])
         self.assertEqual(engine.af_iteration_count, 2)
         self.assertEqual({query.phase for query in compute.queries}, {"decode"})
         self.assertEqual({query.phase for query in transfer.queries}, {"decode"})
@@ -198,12 +205,10 @@ class AFServingCorrectnessTest(unittest.TestCase):
             self.assertEqual(limited.capacity_bytes, original.capacity_bytes // 2)
 
     def test_kv_limit_cannot_manufacture_physical_memory(self):
-        full = self.make_engine()
-        capped = self.make_engine(capacity=10**12)
-        self.assertEqual(
-            full.request_workers[0].cache_config.num_gpu_blocks,
-            capped.request_workers[0].cache_config.num_gpu_blocks,
-        )
+        with self.assertRaisesRegex(ConfigurationError, "physical page limit"):
+            self.make_engine(capacity=10**12)
+        capped = self.make_engine(capacity=32)
+        self.assertEqual(capped.request_workers[0].cache_config.num_gpu_blocks, 8)
 
     def test_lockstep_is_rejected_before_starting_workers(self):
         for ranks in (1, 2):

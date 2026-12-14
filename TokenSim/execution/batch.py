@@ -32,9 +32,35 @@ def execute_synchronized(executor, workers, batches, dummies):
         )
     moe_step = ForwardPass(shapes)
     for worker in workers:
+        backend = worker.latency_backend
+        if getattr(backend, "ep_enabled", False) and not backend.native_moe:
+            # Sample routing exactly once per real owner. Padding and dummy
+            # ranks have compute shapes but no valid expert assignments.
+            moe_step.histograms[worker.dp_rank] = (
+                backend.expert_routing.histogram_for_step(batches[worker.id])
+            )
+    for worker in workers:
         worker.dp_step_token_counts = token_counts
         if hasattr(worker.latency_backend, "set_moe_step"):
             worker.latency_backend.set_moe_step(moe_step)
+    if executor.plan.shared_devices:
+        # Dedicated P/D domains can run separate synchronized waves. Their
+        # shared ranks must still serialize against the other domain.
+        def run_rank(worker):
+            requests = batches[worker.id] or [dummies[worker.id]]
+            phase = (
+                executor.plan.prefill
+                if worker.role == "prefill"
+                else executor.plan.decode
+            )
+            estimates[worker.id] = yield from _submit(executor, worker, phase, requests)
+            if trace is not None and not batches[worker.id]:
+                trace.request_tails.pop(dummies[worker.id].id, None)
+
+        start = executor.env.now
+        yield from join(executor.env, [run_rank(worker) for worker in workers])
+        return executor.env.now - start, estimates
+    for worker in workers:
         batch = batches[worker.id]
         estimates[worker.id] = worker.dynamic_batch(batch or [dummies[worker.id]])
     duration = max(estimates.values())
@@ -49,6 +75,8 @@ def execute_synchronized(executor, workers, batches, dummies):
     if trace is not None:
         for worker in workers:
             trace.finish(worker.id, executor.env.now - duration, duration)
+            if not batches[worker.id]:
+                trace.request_tails.pop(dummies[worker.id].id, None)
     return duration, estimates
 
 
@@ -100,11 +128,34 @@ def queued_forward(batch, tails):
     for stage in batch.worker.forward_stages:
         if stage.id not in captures:
             captures[stage.id] = ForwardCapture(stage)
-        _, segments = captures[stage.id].estimate(batch.requests)
-        ranks = stage.parallel_communicator.tp_group()
+        backend = stage.latency_backend
+        defer = (
+            backend.ep_enabled
+            and not backend.native_moe
+            and backend.moe_step is None
+            and stage.parallel_config.expert_parallel_replicas_per_group > 1
+        )
+        _, segments = captures[stage.id].estimate(batch.requests, defer_experts=defer)
+        if defer:
+            batch.experts = None
+            batch.expert_counted = False
+            batch.expert_backend = backend
+        ranks = batch.plan.physical_group(stage.parallel_communicator.tp_group())
         for segment in segments:
+            if batch.cancelled:
+                return tails
             details = segment.details
-            workers = details.get("participants", ranks)
+            if details.get("deferred"):
+                from .expert_service import submit_experts
+
+                batch.layer = segment.layer
+                tails = yield from submit_experts(batch, stage, tails)
+                continue
+            workers = (
+                batch.plan.physical_group(details["participants"])
+                if "participants" in details
+                else ranks
+            )
             keys = tuple(f"worker:{w}" for w in ranks)
             category = segment.category
             if category == "collective":
@@ -138,6 +189,7 @@ def _submit(executor, worker, phase, requests):
         executor.costs is None
         or (
             not executor.plan.uses_operations
+            and not executor.plan.shared_devices
             and worker.parallel_config.tensor_parallel_size == 1
             and worker.parallel_config.pipeline_parallel_size == 1
             and not worker.parallel_config.enable_expert_parallel

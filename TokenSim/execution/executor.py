@@ -75,6 +75,10 @@ class Executor(ConfigurationOwner):
         self.hidden_size = hidden_size
         self.costs = None
         if plan is not None and runtime_plan is None:
+            if plan.queued:
+                from .service_queue import OperationQueue
+
+                self.operation_queue = OperationQueue(env)
             self.cluster_config = cluster_config
             return
         # Import the protocol machinery only when the plan schedules rank operations.

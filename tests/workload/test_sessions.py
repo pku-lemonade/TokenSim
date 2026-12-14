@@ -166,6 +166,7 @@ class SessionTest(unittest.TestCase):
                 n, 32, 1, 16, session=session, cache_salt=salt, hash_ids=hashes
             )
             manager.allocate(req)
+            req.num_computed_tokens = req.prefill_len
             manager.commit_input_cache(req)
             manager.free(req)
             return req.reuse_hit_blocks

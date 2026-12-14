@@ -321,6 +321,9 @@ class LLMEngine(Worker):
                 req.acknowledge_cancel(self.env)
             for worker_id in sorted(req.cancel_pending_worker_ids):
                 self.send_task(self.workers[worker_id], Task.CANCEL, [req])
+        queue = getattr(self.executor, "operation_queue", None)
+        if queue is not None:
+            queue.cancel_pending()
         return events
 
     def _broadcast_stop(self) -> None:
@@ -334,12 +337,11 @@ class LLMEngine(Worker):
     ) -> None:
         if not requests:
             return
-        if self.pd_handoff is not None:
-            self.pd_handoff.dispatch(sender, requests)
-            return
-        from TokenSim.kv_transfer.transport.legacy import dispatch_legacy_handoff
-
-        dispatch_legacy_handoff(self, sender, requests)
+        if self.pd_handoff is None:
+            raise SimulationStateError(
+                "P/D handoff requires a dedicated prefill worker"
+            )
+        self.pd_handoff.dispatch(sender, requests)
 
     def attach_trace(self, session):
         if self.rank_layout is not None:

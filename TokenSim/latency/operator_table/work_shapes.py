@@ -36,5 +36,5 @@ def moe_key(backend, tokens):
         num_experts=model.moe.num_experts,
         tp_size=backend.moe_tp,
         ep_size=backend.moe_ep,
-        num_tokens=max(1, int(round(tokens * backend.moe_token_multiplier))),
+        num_tokens=backend.routed_rows(tokens, backend.moe_step),
     )

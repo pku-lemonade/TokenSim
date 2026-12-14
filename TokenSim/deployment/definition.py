@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from TokenSim.config.parallel_config import ParallelConfig
-from TokenSim.config.validation import integer
+from TokenSim.config.validation import integer, number
 from TokenSim.errors import ConfigurationError
 import yaml
 from .selectors import Rule, parse_rules
@@ -90,6 +90,22 @@ class Hardware:
 
 
 @dataclass(frozen=True, slots=True)
+class Batching:
+    """Limits applied after an input arrives at the operation's device pool."""
+
+    wait_us: float = 0
+    max_tokens: int | None = None
+    max_inflight: int | None = None
+
+    def __post_init__(self):
+        number(self.wait_us, "batching.wait_us")
+        for name in ("max_tokens", "max_inflight"):
+            value = getattr(self, name)
+            if value is not None:
+                integer(value, f"batching.{name}", minimum=1)
+
+
+@dataclass(frozen=True, slots=True)
 class Pool:
     """Device identifiers are ordered with tensor ranks varying fastest."""
 
@@ -106,8 +122,16 @@ class Pool:
     parallel: ParallelConfig | DomainParallelConfig | None = None
     simulation_overrides: Mapping[str, Any] = field(default_factory=dict)
     kv_transfer: KVTransferConfig | None = None
+    batching: Batching | None = None
 
     def __post_init__(self):
+        if self.batching is not None and not isinstance(self.batching, Batching):
+            values = _fields(
+                self.batching,
+                "batching",
+                allowed={"max_tokens", "wait_us", "max_inflight"},
+            )
+            object.__setattr__(self, "batching", Batching(**values))
         for axis in ("tp", "pp", "dp", "ep"):
             integer(getattr(self, axis), f"pool {self.name}.{axis}", minimum=1)
         if not isinstance(self.devices, (list, tuple)):
@@ -236,6 +260,7 @@ class Deployment:
                             "ep",
                             "layer_counts",
                             "expert_placement_strategy",
+                            "batching",
                         },
                     ),
                 )

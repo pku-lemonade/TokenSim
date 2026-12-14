@@ -64,6 +64,20 @@ class KVCacheManager:
                 break
             hit_blocks.append(block)
 
+        # A P/D receiver may have accepted just the sliding tail of each layer.
+        # It can top up a shorter handoff, but a local rebuild must already have
+        # every row its first query needs. Clipping a hit can expose earlier gaps.
+        if req.is_context_build:
+            for i in range(len(hit_blocks) - 1, -1, -1):
+                copy = hit_blocks[i].decode_copy
+                if copy is None or copy.layout is not None:
+                    continue
+                start = i * self.block_size
+                if not copy.covers(
+                    start, start + self.block_size, len(hit_blocks) * self.block_size
+                ):
+                    del hit_blocks[i:]
+
         hit_tokens = len(hit_blocks) * self.block_size
         return PrefixReusePlan(
             request_id=req.id,
@@ -81,7 +95,13 @@ class KVCacheManager:
         if req.is_context_build:
             self.apply_reuse_metrics(req, plan)
         req.input_cache_keys = list(plan.input_keys)
-        req.input_cache_committed = False
+        # A decode-side rebuild in a different layout cannot populate
+        # the prefill index, even after the final recompute chunk.
+        req.input_cache_committed = (
+            req.needs_recompute
+            and not req.is_prefill
+            and not self.output_prefix_compatible
+        )
 
     @staticmethod
     def apply_reuse_metrics(req: Request, plan: PrefixReusePlan) -> None:

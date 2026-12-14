@@ -226,12 +226,7 @@ class OperatorTableLatencyBackend(
         self.ep_enabled = bool(ep_enabled)
         self.moe_tp = 1 if ep_enabled else tp
         self.moe_ep = self.expert_placement.ep_rank_count if ep_enabled else 1
-        # Every DP replica inside this rank's expert-parallel group dispatches
-        # into the same expert ranks; assume lockstep steps, so the group sees
-        # ``replicas_per_group`` times this rank's tokens (1 with per-DP EP).
-        self.moe_token_multiplier = (
-            self.parallel_config.expert_parallel_replicas_per_group if ep_enabled else 1
-        )
+        self.defer_experts = False
         self.bind_expert_costs(model)
 
     def forward_shape(self, requests) -> ForwardShape:
@@ -293,7 +288,7 @@ class OperatorTableLatencyBackend(
         if self._layer_backends:
             steps = self.stats.step_count
             for child in self._layer_backends:
-                child.moe_token_multiplier = self.moe_token_multiplier
+                child.moe_step = self.moe_step
             latency = sum(
                 child.estimate_step_latency(requests) for child in self._layer_backends
             )

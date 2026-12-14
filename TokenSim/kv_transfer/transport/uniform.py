@@ -1,13 +1,13 @@
 """Pinned P/D handoff with receiver reservations and shared endpoint transfers."""
 
-import math
-
+from TokenSim.deployment.kv import kv_transfers, payload_bytes
+from TokenSim.deployment.tensors import Copy
 from TokenSim.errors import ConfigurationError
-from .lifecycle import EndpointHandoff
-from TokenSim.deployment.tensors import Copy, kv_transfers
+
+from .pages import UniformHandoff
 
 
-class PDHandoff(EndpointHandoff):
+class PDHandoff(UniformHandoff):
     def __init__(self, engine, specification):
         if (
             engine.parallel_config.tensor_parallel_size != 1
@@ -40,49 +40,16 @@ class PDHandoff(EndpointHandoff):
         ):
             raise ConfigurationError("Endpoint P/D transport requires uniform GPU KV")
         super().__init__(engine, specification)
-        for worker in workers:
-            worker.scheduler.block_manager.pd_handoff = self
-
-    def notify(self):
-        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
-
-        self._signal_change()
-        for worker_id in list(self.blocked_workers):
-            worker = self.engine.workers[worker_id]
-            self.blocked_workers.discard(worker_id)
-            if worker.status == WorkerStatus.WAITING and worker.scheduler.waiting:
-                worker.status = WorkerStatus.RUNNING
-                self.engine.send_task(worker, Task.STEP)
 
     def dispatch(self, sender, requests):
-        manager = sender.scheduler.block_manager
         for req in requests:
-            target = self._select_decode_target(req)
-            destination = target.scheduler.block_manager
-            count = math.ceil(req.context_len / target.block_size)
-            if count + destination.watermark_blocks > destination.num_total_gpu_blocks:
-                raise ConfigurationError(
-                    "P/D handoff cannot fit one request at its receiver"
-                )
-            pinned = []
-            try:
-                for block in manager.block_table.get_blocks(req.id):
-                    manager.gpu_allocator.acquire(block)
-                    pinned.append(block)
-                manager.commit_finished_cache(req)
-                manager.release_request_blocks(req)
-                sender.connector.on_request_released(req)
-                self._start(req, sender, target, blocks=pinned, reserved=0, count=count)
-            except Exception:
-                for block in pinned:
-                    manager.gpu_allocator.free(block)
-                raise
+            self._begin(req, sender, self._select_decode_target(req))
 
     def _payloads(self, job):
         target = job["target"]
         source = job["sender"]
-        tokens = job["missing_tokens"]
-        if not tokens:
+        missing = job["missing"]
+        if not missing.tokens:
             return ()
         if _mapped(self.engine):
             return kv_transfers(
@@ -90,11 +57,11 @@ class PDHandoff(EndpointHandoff):
                 self.engine.model_spec,
                 source.dp_rank,
                 target.dp_rank,
-                tokens,
+                missing,
             )
         manager = target.scheduler.block_manager
         if not hasattr(manager, "rank_keys"):
-            size = math.ceil(tokens * target.cache_config.size_per_token)
+            size = payload_bytes(target.cache_config, missing)
             return [Copy(source.id, target.id, size)]
         workers = {
             w.physical_worker_ref.identity: w.id
@@ -104,35 +71,24 @@ class PDHandoff(EndpointHandoff):
         payloads = []
         for key in manager.rank_keys:
             binding = self.engine.rank_layout.binding(*key)
-            size = tokens * binding.kv_partition.bytes_per_token
+            if len(missing.by_window) == 1:
+                size = missing.tokens * binding.kv_partition.bytes_per_token
+            else:
+                from TokenSim.deployment.layout.admission import rank_layer_kv_bytes
+
+                plan = self.engine.rank_layout
+                size = sum(
+                    size * missing.by_window[plan.layer_plan(layer).attention_window]
+                    for layer, size in rank_layer_kv_bytes(plan, binding, 1).items()
+                )
             payloads.append(
                 Copy(source.id, workers[binding.physical_identity], int(size))
             )
         return payloads
 
     def _transfer(self, job):
-        req = job["request"]
-        destination = job["target"].scheduler.block_manager
-        self._record(job, "receiver_wait")
-        while not req.cancel_requested and not destination.can_allocate(req):
-            yield self.changed
-        if req.cancel_requested:
-            self._finish_cancel(job)
+        if not (yield from self._reserve(job)):
             return
-
-        # The allocation pins the resident prefix before taking free pages.
-        # It also owns the sampled token's slot, which has no KV to transmit yet.
-        reused = destination.allocate(req)
-        job["reserved"] = job["count"]
-        job["missing_tokens"] = req.num_computed_tokens - reused
-        if reused:
-            sender = job["sender"].scheduler.block_manager
-            prefix = reused // sender.block_size
-            for block in job["blocks"][:prefix]:
-                sender.gpu_allocator.free(block)
-            del job["blocks"][:prefix]
-            if self.blocked_workers:
-                self.notify()
         payloads = self._payloads(job)
         bytes_ = sum(item.nbytes for item in payloads)
         self._record(
@@ -140,42 +96,17 @@ class PDHandoff(EndpointHandoff):
             "transfer_start",
             bytes=bytes_,
             receiver_reserved_blocks=job["count"],
-            receiver_reused_pages=reused // destination.block_size,
-            transferred_tokens=job["missing_tokens"],
+            receiver_reused_pages=job["reused"],
+            transferred_tokens=job["missing"].tokens,
         )
         if payloads:
             yield from self._copy(payloads)
-        self._unpin(job)
-        if req.cancel_requested:
-            self._finish_cancel(job)
-            return
-        destination.commit_input_cache(req)
-        self._deliver(job, bytes_)
+        self._complete(job, bytes_)
 
     def _enqueue_decode(self, job):
         from TokenSim.scheduler.engine.messages import Task
 
         self.engine.send_task(job["target"], Task.ADD, [job["request"]])
-
-    def _unpin(self, job):
-        source = job["sender"].scheduler.block_manager
-        for block in job["blocks"]:
-            source.gpu_allocator.free(block)
-        job["blocks"] = []
-
-    def _release_destination(self, job):
-        req = job["request"]
-        scheduler = job["target"].scheduler
-        destination = scheduler.block_manager
-        reserved = job["reserved"]
-        if reserved:
-            destination.release_request_blocks(req)
-        else:
-            destination.forget_request(req.id)
-        scheduler.loaded_waiting = [
-            r for r in scheduler.loaded_waiting if r.id != req.id
-        ]
-        return {"receiver_reserved_blocks": reserved}
 
     def report(self):
         return dict(
@@ -209,10 +140,11 @@ def build_pd_handoff(engine, kv_config):
         # Use physical links unless the user configured a bandwidth-sharing fabric.
         return PDHandoff(engine, None)
     if specification is None:
-        from .legacy import validate_legacy_handoff
+        if not any(w.role == "prefill" for w in engine.prefill_workers.workers):
+            return None
+        from .legacy import BlockingHandoff
 
-        validate_legacy_handoff(engine)
-        return None
+        return BlockingHandoff(engine)
     if any(w.scheduler.block_manager.grouped_cache for w in engine.request_workers):
         from .grouped import GroupedPDHandoff
 

@@ -2,6 +2,8 @@
 
 from itertools import chain, count
 
+import simpy
+
 from TokenSim.comm.resources import DomainScheduler
 from TokenSim.latency.operations import PlacementCosts
 
@@ -13,11 +15,11 @@ def bind_operations(executor, engine):
     executor.queue = DomainScheduler(
         engine.env,
         chain(
-            (f"worker:{worker.id}" for worker in engine.workers),
+            (f"worker:{worker}" for worker in engine.plan.worker_ids.values()),
             (
-                f"{level.link}:{lane}:{worker.id}"
+                f"{level.link}:{lane}:{worker}"
                 for level in engine.placement.topology.levels
-                for worker in engine.workers
+                for worker in engine.plan.worker_ids.values()
                 for lane in ("send", "receive", "link")
             ),
         ),
@@ -25,6 +27,18 @@ def bind_operations(executor, engine):
     executor.submissions = count()
     executor.replicas = {}
     executor.captures = {}
+    pools = engine.plan.deployment.pools
+    owners = max(pools[p.owner].dp for p in (engine.plan.prefill, engine.plan.decode))
+    executor.max_rows = owners * (
+        engine.config.max_num_batched_tokens
+        or engine.config.max_num_seqs * engine.model_spec.max_position_embeddings
+    )
+    executor.policies = engine.plan.batching
+    executor.credits = {
+        name: simpy.Resource(engine.env, capacity=policy.max_inflight)
+        for name, policy in executor.policies.items()
+        if policy.max_inflight
+    }
 
 
 def network_resources(executor, layout, senders, receivers, *, collective=False):

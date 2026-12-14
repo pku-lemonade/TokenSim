@@ -1,18 +1,18 @@
 """Blocking P/D timing for deployments without a shared endpoint fabric."""
 
-from dataclasses import replace
+from itertools import groupby
 from math import ceil
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
 from TokenSim.kv_transfer.connectors.metadata import KVConnectorMetadata
 from TokenSim.kv_transfer.connectors.mooncake import MooncakeConnector
-from TokenSim.kv_transfer.connectors.multi import MultiConnector
 from TokenSim.kv_transfer.connectors.noop import NoopConnector
 from TokenSim.kv_transfer.connectors.p2p import P2PConnector
-from TokenSim.workload.request import RequestStatus
+from TokenSim.deployment.kv import payload_bytes
 
-from .lifecycle import assign_decode_coordinate, select_decode_target
+from .lifecycle import select_decode_target
+from .pages import UniformHandoff
 
 
 def validate_legacy_handoff(engine):
@@ -44,125 +44,153 @@ def _direct_sender(connector):
     return None
 
 
-def _receiver_path(connector, transport):
-    if isinstance(connector, MultiConnector):
-        for index, child in enumerate(connector.children):
-            path = _receiver_path(child, transport)
-            if path is not None:
-                return (index, *path)
-        return None
-    if isinstance(connector, (type(transport), NoopConnector)):
-        return ()
-    return None
-
-
-def _arrive_after_copy(engine, worker, requests, plan):
-    from TokenSim.scheduler.engine.messages import Task
-
-    trace = getattr(engine, "trace_session", None)
-    if trace is not None and plan.latency:
-        trace._record_load(worker, (plan,), plan.latency)
-    yield engine.env.timeout(plan.latency)
-    if plan.bytes:
+def _account(worker, connector, plan, kind):
+    """Keep the active scheduler step's connector metadata intact."""
+    if connector is None:
+        # A storage connector only knows prefix objects, not direct P/D loads.
         worker.connector.stats.record_transfer(
-            blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind="load"
+            blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind=kind
         )
-    ready = []
-    manager = getattr(worker.scheduler, "block_manager", None)
-    for request in requests:
-        if not request.cancel_requested:
-            ready.append(request)
-        elif manager is not None:
-            if manager.block_table.get_num_blocks(request.id):
-                manager.release_request_blocks(request)
-            else:
-                manager.forget_request(request.id)
-    if ready:
-        for req in ready:
-            assign_decode_coordinate(engine, req, worker)
-        engine.send_task(worker, Task.ADD, ready)
+        return plan.latency
+    previous = connector._metadata
+    metadata = KVConnectorMetadata(connector_name=connector.name)
+    try:
+        if kind == "save":
+            metadata.saves.append(plan)
+            connector.bind_connector_metadata(metadata)
+            return connector.wait_for_save()
+        metadata.loads.append(plan)
+        connector.bind_connector_metadata(metadata)
+        return connector.start_load_kv()
+    finally:
+        connector.bind_connector_metadata(previous)
 
 
-def _release_and_measure(sender, target, requests):
-    manager = getattr(sender.scheduler, "block_manager", None)
-    destination = getattr(target.scheduler, "block_manager", None)
-    counts = {}
-    tokens = 0
-    for req in requests:
-        if manager is not None:
-            manager.commit_finished_cache(req)
-            manager.release_request_blocks(req)
-        sender.connector.on_request_released(req)
-        req.status = RequestStatus.WAITING_FOR_KV
-        missing = req.num_computed_tokens
-        # Blocking transports can reuse a prefix only after securing the
-        # receiver pages. A busy receiver can still accept a full payload.
-        if (
-            destination is not None
-            and req.hash_ids
-            and destination.plan_reuse(req).hit_tokens
-            and destination.can_allocate(req)
-        ):
-            missing -= destination.allocate(req)
-        tokens += missing
-        counts[req.id] = ceil(missing / sender.block_size)
-    return counts, ceil(tokens * sender.cache_config.size_per_token)
-
-
-def dispatch_legacy_handoff(engine, sender, requests):
-    from TokenSim.scheduler.engine.messages import Task
-
-    num_per_worker = ceil(len(requests) / len(engine.decode_workers))
-    for i in range(0, len(requests), num_per_worker):
-        batch = requests[i : i + num_per_worker]
-        target = select_decode_target(engine, batch)
-        if _requires_shard_reshaping(sender, target):
-            raise ConfigurationError(
-                "Independent legacy P/D requires TP1/PP1 on both sides"
-            )
-        block_counts, payload_bytes = _release_and_measure(sender, target, batch)
-        source = _direct_sender(sender.connector)
-        transport = source or P2PConnector(
-            sender.kv_transfer_config, sender.cache_config
+def _plan(sender, target, jobs):
+    source = _direct_sender(sender.connector)
+    transport = source or P2PConnector(sender.kv_transfer_config, sender.cache_config)
+    receiver = next(
+        (
+            leaf
+            for leaf in flatten_connectors(target.connector)
+            if isinstance(leaf, (type(transport), NoopConnector))
+        ),
+        None,
+    )
+    size = sum(payload_bytes(sender.cache_config, job["missing"]) for job in jobs)
+    if not size:
+        return None, 0
+    latency = (
+        sender.estimate_transfer_latency(target.id, payload_bytes=size)
+        if isinstance(transport, P2PConnector)
+        else None
+    )
+    indices = {job["request"].id: job["indices"] for job in jobs}
+    layout = (
+        dict(request_block_indices=indices)
+        if isinstance(transport, MooncakeConnector)
+        else dict(
+            request_block_counts={key: len(value) for key, value in indices.items()}
         )
-        latency = (
-            sender.estimate_transfer_latency(target.id, payload_bytes=payload_bytes)
-            if isinstance(transport, P2PConnector)
-            else None
-        )
-        plan = transport.build_transfer_plan(
-            requests=batch,
-            source_worker_id=sender.id,
-            target_worker_id=target.id,
-            kind="local" if sender is target else "load",
-            latency=latency,
-            request_block_counts=block_counts,
-            payload_bytes=payload_bytes,
-        )
-        if plan.bytes and source is None:
-            sender.connector.stats.record_transfer(
-                blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind="save"
-            )
-        elif plan.bytes:
-            source.bind_connector_metadata(
-                KVConnectorMetadata(connector_name=source.name, saves=[plan])
-            )
-            source.wait_for_save()
+    )
+    plan = transport.build_transfer_plan(
+        requests=[job["request"] for job in jobs],
+        source_worker_id=sender.id,
+        target_worker_id=target.id,
+        kind="load",
+        latency=latency,
+        payload_bytes=size,
+        **layout,
+    )
+    _account(sender, source, plan, "save")
+    return plan, _account(target, receiver, plan, "load")
 
-        path = _receiver_path(target.connector, transport)
-        if target is sender or path is not None:
-            if path:
-                plan = replace(plan, extra={**plan.extra, "connector_path": path})
-            metadata = KVConnectorMetadata(
-                connector_name=transport.name,
-                loads=[] if sender is target or not plan.bytes else [plan],
-            )
+
+class BlockingHandoff(UniformHandoff):
+    """Run each connector batch at its decode worker's next step boundary."""
+
+    def __init__(self, engine):
+        validate_legacy_handoff(engine)
+        super().__init__(engine, None)
+        for worker in engine.decode_workers.workers:
+            worker.pending_handoffs = []
+
+    def _record(self, job, kind, **fields):
+        # The connector trace records one interval for the entire batch.
+        pass
+
+    def report(self):
+        # Blocking transfers are exported with connector statistics.
+        return None
+
+    def dispatch(self, sender, requests):
+        width = ceil(len(requests) / len(self.engine.decode_workers))
+        for i in range(0, len(requests), width):
+            batch = requests[i : i + width]
+            target = select_decode_target(self.engine, batch)
+            if _requires_shard_reshaping(sender, target):
+                raise ConfigurationError(
+                    "Independent legacy P/D requires TP1/PP1 on both sides"
+                )
+            group = object()
             for req in batch:
-                assign_decode_coordinate(engine, req, target)
-            engine.send_task(target, Task.ADD, batch, metadata)
-        else:
-            # The receiver's store only handles prefix objects. Deliver the
-            # request on the P/D timeline without feeding it a storage lookup.
-            for req in batch:
-                req.owner_worker_ids.discard(sender.id)
-            engine.env.process(_arrive_after_copy(engine, target, batch, plan))
+                self._begin(req, sender, target, batch=group)
+
+    def _transfer(self, job):
+        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
+
+        if not (yield from self._reserve(job)):
+            return
+        target = job["target"]
+        target.pending_handoffs.append(job)
+        target.pending_admissions += 1
+        job["queued"] = True
+        if target.status == WorkerStatus.WAITING:
+            target.status = WorkerStatus.RUNNING
+            self.engine.send_task(target, Task.STEP)
+
+    def cancel(self, req):
+        job = self.jobs.get(req.id)
+        if job and job.get("queued"):
+            target = job["target"]
+            target.pending_handoffs.remove(job)
+            target.pending_admissions -= 1
+            self._finish_cancel(job)
+            return True
+        return super().cancel(req)
+
+    def receive(self, target):
+        # Later arrivals wait for the next boundary; no copy overlaps a
+        # running decode step at this worker.
+        jobs, target.pending_handoffs = target.pending_handoffs, []
+        target.pending_admissions -= len(jobs)
+        for job in jobs:
+            job["queued"] = False
+        try:
+            for _, group in groupby(jobs, key=lambda job: job["batch"]):
+                batch = []
+                for job in group:
+                    if job["request"].cancel_requested:
+                        self._finish_cancel(job)
+                    else:
+                        batch.append(job)
+                if not batch:
+                    continue
+                plan, delay = _plan(batch[0]["sender"], target, batch)
+                if delay:
+                    if self.engine.trace_session is not None:
+                        self.engine.trace_session._record_load(target, (plan,), delay)
+                    yield self.env.timeout(delay)
+                for job in batch:
+                    self._complete(job, 0)
+        except Exception:
+            for job in jobs:
+                if job["request"].id in self.jobs:
+                    self._finish(job, "transfer_failed")
+            raise
+
+    def _enqueue_decode(self, job):
+        req = job["request"]
+        job["target"].scheduler.add_requests([req])
+        if not job["reserved"]:
+            self.admitted(req)

@@ -22,7 +22,7 @@ from TokenSim.errors import (
     SimulationStateError,
     WorkloadValidationError,
 )
-from TokenSim.scheduler.engine import LLMWorker, Message, Task, Worker
+from TokenSim.scheduler.engine import Message, Task
 from TokenSim.workload.request import Request
 from TokenSim.scheduler.core import LLMDynamicScheduler, LLMStaticScheduler
 from TokenSim.workload.loaders import (
@@ -258,18 +258,21 @@ class RuntimeTest(unittest.TestCase):
             )
 
     def test_pd_dynamic_batching_charges_every_transfer_plan(self):
+        from TokenSim.kv_transfer.connectors.p2p import P2PConnector
+        from TokenSim.kv_transfer.transport.legacy import BlockingHandoff
+
         issued, charged = [], []
-        original_send, original_prepare = Worker.send_task, LLMWorker.prepare_step
+        build, receive = P2PConnector.build_transfer_plan, BlockingHandoff.receive
 
-        def send(worker, target, task, requests=None, metadata=None):
-            if task == Task.ADD and metadata is not None:
-                issued.extend(plan.latency for plan in metadata.loads)
-            return original_send(worker, target, task, requests, metadata)
+        def plan(connector, **kwargs):
+            transfer = build(connector, **kwargs)
+            issued.append(transfer)
+            return transfer
 
-        def prepare(worker):
-            running, latency = original_prepare(worker)
-            charged.append(latency)
-            return running, latency
+        def observe(handoff, worker):
+            start = handoff.env.now
+            yield from receive(handoff, worker)
+            charged.append(handoff.env.now - start)
 
         with tempfile.TemporaryDirectory() as directory:
             args = self.args(
@@ -282,12 +285,17 @@ class RuntimeTest(unittest.TestCase):
                 str(ROOT / "data/clusters/8_a100/p2d5.json"),
             )
             with (
-                patch.object(Worker, "send_task", send),
-                patch.object(LLMWorker, "prepare_step", prepare),
+                patch.object(P2PConnector, "build_transfer_plan", plan),
+                patch.object(BlockingHandoff, "receive", observe),
             ):
                 engine = self.run_main(args)
-            self.assertGreater(sum(issued), 0)
-            self.assertAlmostEqual(sum(issued), sum(charged))
+            requests = [rid for transfer in issued for rid in transfer.request_ids]
+            self.assertEqual(len(requests), 48)
+            self.assertEqual(len(set(requests)), 48)
+            planned = sum(transfer.latency for transfer in issued)
+            self.assertGreater(planned, 0)
+            self.assertAlmostEqual(planned, sum(charged), delta=1e-12)
+            self.assertFalse(engine.pd_handoff.jobs)
             self.assertEqual(len(engine.timing_recorder.timing.time), 48)
 
     def test_latency_targets_are_reported_only_when_configured(self):

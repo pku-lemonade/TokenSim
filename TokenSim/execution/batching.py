@@ -9,7 +9,8 @@ import simpy
 
 from .estimates import estimate_service
 from . import services
-from .events import StepBoundary
+from .events import StepBoundary, withdraw_timeout
+from .service_queue import OperationQueue
 from TokenSim.errors import ConfigurationError
 
 from TokenSim.latency.rank.queries import ComputeQuery
@@ -74,16 +75,19 @@ class BatchMember:
     group: list[BatchMember] | None = None
     released: simpy.Event | None = None
 
+    @property
+    def owner(self):
+        return self.block.placement.a_domain, self.block.placement.a_dp_rank
 
-class FFNBatcher:
+    @property
+    def tokens(self):
+        return self.query.original_token_count or self.block.token_count
+
+
+class FFNBatcher(OperationQueue):
     def __init__(self, executor):
+        super().__init__(executor.env)
         self.executor = executor
-        self.env = executor.env
-        self.pending = {}
-        self.tasks = {}
-        self.current = {}
-        self.serial = 0
-        self.changed = {}
 
     def eligible(self, step):
         config = self.executor.cluster_config
@@ -143,242 +147,171 @@ class FFNBatcher:
             step.local_work.target_layout,
         )
         member = BatchMember(block, layer, step, query, self.env.event(), self.env.now)
-        self.pending.setdefault(key, []).append(member)
-        changed = self.changed.get(key)
-        if changed is not None and not changed.triggered:
-            changed.succeed()
-        self.changed[key] = self.env.event()
         self.executor._set_active_stage(block, layer, step.node_id, member.ready)
-        if key not in self.tasks:
-            self.tasks[key] = self.env.process(self._drain(key, resources, submit_us))
+        config = self.executor.cluster_config
+        wait = (
+            config.af.ffn_batch_wait_us
+            if config.af_domains[0].parallel.data_parallel_size > 1
+            else 0
+        )
         try:
-            result, error = yield member.done
-            if error is not None:
-                raise error
-            return result
+            return (
+                yield from self.submit(
+                    key, member, limit, wait, self._serve, resources, submit_us
+                )
+            )
         finally:
-            member.cancelled = True
             self.executor.active_stages.pop(
                 (block.iteration_id, block.block_id, step.node_id), None
             )
-            if member.group is not None and all(m.cancelled for m in member.group):
-                task = self.tasks.get(key)
-                if (
-                    task is not None
-                    and task.is_alive
-                    and self.env.active_process is not task
-                ):
-                    task.interrupt("F batch has no remaining consumers")
-                    yield member.released
-            elif member.group is None and self.current.get(key) is None:
-                if not any(not m.cancelled for m in self.pending.get(key, ())):
-                    task = self.tasks.get(key)
-                    if task is not None and task.is_alive:
-                        task.interrupt("F queue has no remaining consumers")
-                        yield task
 
-    def _select(self, key):
+    def select(self, key, limit, deadline):
         if self.executor.native_batches.enabled:
-            selected = [m for m in self.pending[key] if not m.cancelled]
+            members = [m for m in self.pending[key] if not m.cancelled]
             self.pending[key] = []
-            return selected
-        limit = self._limit()
-        selected, retained, owners, tokens = [], [], set(), 0
-        for member in self.pending[key]:
-            if member.cancelled:
-                continue
-            owner = (member.block.placement.a_domain, member.block.placement.a_dp_rank)
-            count = member.query.original_token_count or member.block.token_count
-            if owner in owners or tokens + count > limit:
-                retained.append(member)
-            else:
-                selected.append(member)
-                owners.add(owner)
-                tokens += count
-        self.pending[key] = retained
-        return selected
+            return members
+        return super().select(key, limit, deadline)
 
-    def _drain(self, key, resources, submit_us):
+    def collect(self, key, limit, wait_us):
+        if self.executor.native_batches.enabled:
+            first_pending = next(m for m in self.pending[key] if not m.cancelled)
+            yield from self.executor.native_batches.wait_turn(
+                first_pending.block,
+                first_pending.layer,
+                first_pending.step.stage,
+            )
+            while (
+                len(
+                    {
+                        m.block.placement.a_dp_rank
+                        for m in self.pending[key]
+                        if not m.cancelled
+                    }
+                )
+                < self.executor.native_batches.peers
+            ):
+                yield self.changed[key]
+        elif wait_us:
+            timer = self.env.timeout(wait_us / 1e6)
+            try:
+                yield timer
+            finally:
+                withdraw_timeout(timer)
+        yield StepBoundary(self.env)
+        return self.env.now
+
+    def _serve(self, members, resources, submit_us):
+        first = members[0]
+        collected_at = self.env.now
+        collection_started_at = min(m.ready for m in members)
+        requests = []
         try:
-            while any(not m.cancelled for m in self.pending[key]):
-                a_domain = self.executor.cluster_config.af_domains[0]
-                if self.executor.native_batches.enabled:
-                    first_pending = next(
-                        m for m in self.pending[key] if not m.cancelled
+            query = merge_queries(members) if len(members) > 1 else first.query
+            config = self.executor.cluster_config
+            if self.executor.native_batches.enabled:
+                limit = (
+                    config.af.ffn_batch_max_tokens
+                    or config.af.af_block_size * self.executor.native_batches.peers
+                )
+                if sum(m.block.token_count for m in members) > limit:
+                    raise ConfigurationError(
+                        "native AF peer batch exceeds ffn_batch_max_tokens workspace budget"
                     )
-                    yield from self.executor.native_batches.wait_turn(
-                        first_pending.block,
-                        first_pending.layer,
-                        first_pending.step.stage,
-                    )
-                    while (
-                        len(
-                            {
-                                m.block.placement.a_dp_rank
-                                for m in self.pending[key]
-                                if not m.cancelled
-                            }
-                        )
-                        < self.executor.native_batches.peers
-                    ):
-                        yield self.changed[key]
-                elif a_domain.parallel.data_parallel_size > 1:
-                    yield self.env.timeout(
-                        self.executor.cluster_config.af.ffn_batch_wait_us / 1e6
-                    )
-                yield StepBoundary(self.env)
-                members = self._select(key)
-                if not members:
+            submit_id = None
+            if submit_us:
+                submit_id = first.step.node_id + ":batch_submit"
+                yield from services.run_communication_host_stage(
+                    self.executor,
+                    first.block,
+                    first.layer,
+                    first.step,
+                    submit_id,
+                    first.step.predecessor_ids,
+                    first.step.physical_workers,
+                    submit_us / 1e6,
+                    "host_submit",
+                    details={
+                        "cost_field": "compute_submit_us",
+                        "cost_scope": "per_ffn_batch",
+                        "readiness_mode": "invocation_events",
+                        "readiness_wait_started_at": collection_started_at,
+                    },
+                )
+            device_ready_at = self.env.now
+            requests = [resource.request() for _, resource in resources]
+            yield self.env.all_of(requests)
+            estimate = estimate_service(
+                self.executor,
+                self.executor.compute_provider,
+                query,
+                first.block,
+                first.layer,
+                first.step.stage,
+            )
+            start = self.env.now
+            for member in members:
+                if member.cancelled:
                     continue
-                released = self.env.event()
-                self.current[key] = members
-                first = members[0]
-                collected_at = self.env.now
-                collection_started_at = min(m.ready for m in members)
-                for member in members:
-                    member.group, member.released = members, released
-                requests = []
-                try:
-                    query = merge_queries(members) if len(members) > 1 else first.query
-                    config = self.executor.cluster_config
-                    if self.executor.native_batches.enabled:
-                        limit = (
-                            config.af.ffn_batch_max_tokens
-                            or config.af.af_block_size
-                            * self.executor.native_batches.peers
-                        )
-                        if sum(m.block.token_count for m in members) > limit:
-                            raise ConfigurationError(
-                                "native AF peer batch exceeds ffn_batch_max_tokens workspace budget"
-                            )
-                    submit_id = None
-                    if submit_us:
-                        submit_id = first.step.node_id + ":batch_submit"
-                        yield from services.run_communication_host_stage(
-                            self.executor,
-                            first.block,
-                            first.layer,
-                            first.step,
-                            submit_id,
-                            first.step.predecessor_ids,
-                            first.step.physical_workers,
-                            submit_us / 1e6,
-                            "host_submit",
-                            details={
-                                "cost_field": "compute_submit_us",
-                                "cost_scope": "per_ffn_batch",
-                                "readiness_mode": "invocation_events",
-                                "readiness_wait_started_at": collection_started_at,
-                            },
-                        )
-                    device_ready_at = self.env.now
-                    requests = [resource.request() for _, resource in resources]
-                    yield self.env.all_of(requests)
-                    estimate = estimate_service(
-                        self.executor,
-                        self.executor.compute_provider,
-                        query,
-                        first.block,
-                        first.layer,
-                        first.step.stage,
-                    )
-                    start = self.env.now
-                    for member in members:
-                        if member.cancelled:
-                            continue
-                        self.executor._set_active_stage(
-                            member.block,
-                            member.layer,
-                            member.step.node_id,
-                            member.ready,
-                            start,
-                        )
-                    yield self.env.timeout(estimate.service_duration)
-                    queue_intervals = (
-                        (collection_started_at, collected_at),
-                        (device_ready_at, start),
-                    )
-                    group_id = None
-                    if len(members) > 1:
-                        group_id = f"{first.step.node_id}:ffn_batch:{self.serial}"
-                        self.serial += 1
-                        estimate = replace(
-                            estimate,
-                            details={
-                                **estimate.details,
-                                "ffn_batch_members": tuple(
-                                    m.step.node_id for m in members
-                                ),
-                                "ffn_batch_original_tokens": query.original_token_count,
-                                "ffn_batch_assignments": query.assignment_count,
-                                "ffn_batch_expert_workload": query.expert_workload,
-                            },
-                        )
-                    for member in members:
-                        if not member.cancelled:
-                            member.done.succeed(
-                                (
-                                    (
-                                        (
-                                            device_ready_at
-                                            if member is first and submit_id
-                                            else member.ready
-                                        ),
-                                        start,
-                                        self.env.now,
-                                        estimate,
-                                        group_id,
-                                        submit_id if member is first else None,
-                                        member.ready,
-                                        queue_intervals,
-                                    ),
-                                    None,
-                                )
-                            )
-                except simpy.Interrupt:
-                    if any(not m.cancelled for m in members):
-                        raise
-                except Exception as error:
-                    for member in members:
-                        if not member.cancelled and not member.done.triggered:
-                            member.done.succeed((None, error))
-                finally:
-                    for (_, resource), request in zip(resources, requests):
-                        if request.triggered:
-                            resource.release(request)
-                        else:
-                            request.cancel()
-                    for member in members:
-                        member.group = None
-                        self.executor.active_stages.pop(
+                self.executor._set_active_stage(
+                    member.block,
+                    member.layer,
+                    member.step.node_id,
+                    member.ready,
+                    start,
+                )
+            yield self.env.timeout(estimate.service_duration)
+            queue_intervals = (
+                (collection_started_at, collected_at),
+                (device_ready_at, start),
+            )
+            group_id = None
+            if len(members) > 1:
+                group_id = f"{first.step.node_id}:ffn_batch:{self.serial}"
+                self.serial += 1
+                estimate = replace(
+                    estimate,
+                    details={
+                        **estimate.details,
+                        "ffn_batch_members": tuple(m.step.node_id for m in members),
+                        "ffn_batch_original_tokens": query.original_token_count,
+                        "ffn_batch_assignments": query.assignment_count,
+                        "ffn_batch_expert_workload": query.expert_workload,
+                    },
+                )
+            for member in members:
+                if not member.cancelled:
+                    member.done.succeed(
+                        (
                             (
-                                member.block.iteration_id,
-                                member.block.block_id,
-                                member.step.node_id,
+                                (
+                                    device_ready_at
+                                    if member is first and submit_id
+                                    else member.ready
+                                ),
+                                start,
+                                self.env.now,
+                                estimate,
+                                group_id,
+                                submit_id if member is first else None,
+                                member.ready,
+                                queue_intervals,
                             ),
                             None,
                         )
-                    self.current.pop(key, None)
-                    released.succeed()
-        except simpy.Interrupt:
-            pass
-        except Exception as error:
-            for member in self.pending.get(key, ()):
-                if not member.cancelled and not member.done.triggered:
-                    member.done.succeed((None, error))
+                    )
         finally:
-            self.tasks.pop(key, None)
-            self.changed.pop(key, None)
-            # An arrival can be enqueued after an empty queue was interrupted
-            # and before that cancellation is delivered by SimPy.
-            remaining = [
-                m
-                for m in self.pending.pop(key, ())
-                if not m.cancelled and not m.done.triggered
-            ]
-            if remaining:
-                self.pending[key] = remaining
-                self.changed[key] = self.env.event()
-                self.tasks[key] = self.env.process(
-                    self._drain(key, resources, submit_us)
+            for (_, resource), request in zip(resources, requests):
+                if request.triggered:
+                    resource.release(request)
+                else:
+                    request.cancel()
+            for member in members:
+                member.group = None
+                self.executor.active_stages.pop(
+                    (
+                        member.block.iteration_id,
+                        member.block.block_id,
+                        member.step.node_id,
+                    ),
+                    None,
                 )

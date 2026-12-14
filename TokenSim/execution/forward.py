@@ -41,6 +41,18 @@ class ForwardPass:
     ranks: dict[int, RankShape]
     cache: dict = field(default_factory=dict)
 
+    histograms: dict = field(default_factory=dict)
+
+    def expert_group(self, parallel, rank):
+        if not parallel.enable_expert_parallel:
+            return (rank.dp_rank,)
+        group = parallel.expert_parallel_group(rank.dp_rank, rank.tp_rank)
+        return tuple(
+            dp
+            for dp in self.ranks
+            if parallel.expert_parallel_group(dp, rank.tp_rank) == group
+        )
+
     def derived(self, ranks: dict[int, RankShape]) -> "ForwardPass":
         """Reuse an identical derived forward across ranks of this step."""
         identity = ("derived_forward", tuple(ranks.items()))

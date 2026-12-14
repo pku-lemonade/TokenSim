@@ -9,6 +9,7 @@ from math import ceil
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import dtype_bytes
+from .kv import kv_transfers as kv_transfers
 from .placement import Binding
 from TokenSim.model import Operation
 
@@ -74,6 +75,11 @@ class Instruction:
     @property
     def fused_experts(self):
         return self.name == "routed_experts" and "combine" in self.outputs
+
+    def gathers_logits(self, model):
+        return self.name == "logit_softcap" or (
+            self.name == "lm_head" and not model.block_layout.logit_softcap
+        )
 
     @property
     def consumer(self):
@@ -205,17 +211,12 @@ def _union_size(extents):
     return size
 
 
-def budgets(model, deployment, phases, hardware, config):
+def budgets(model, deployment, phases, hardware, config, scratch):
     """Count physical allocations once across phases and cap every owner by its shards."""
     weights = defaultdict(dict)
-    scratch = defaultdict(int)
     caches = defaultdict(lambda: defaultdict(set))
     # The scheduler reserves a common page number on every participating rank.
     members = defaultdict(set)
-    rows = (
-        config.max_num_batched_tokens
-        or config.max_num_seqs * model.max_position_embeddings
-    )
     for phase in phases:
         for layer, group in enumerate(phase.layers):
             for b in group:
@@ -227,31 +228,12 @@ def budgets(model, deployment, phases, hardware, config):
                     q, kv = projection_widths(model, geometry, pool.tp)
                     width = q + geometry.kv_projections * kv
                 tensors = tuple(_weights(b, pool, width))
-                if op.name == "gate_proj" and any(
-                    x.operation.name == "up_proj" and x.pool == b.pool for x in group
-                ):
-                    width *= 2
-                if op.name == "routed_experts":
-                    width *= model.moe.num_experts_per_tok
-                if op.name == "lm_head":
-                    tokens = min(rows, config.max_num_seqs)
-                else:
-                    tokens = rows
                 for rank, device in zip(b.ranks, b.devices):
                     for name, partitions, amount in tensors:
                         index = None if name in ("embedding", "lm_head") else layer
                         for expert in b.experts or (None,):
                             key = (index, name, expert, partitions, rank % partitions)
                             weights[device][key] = amount
-                    # Input and output buffers coexist until dependent data is consumed.
-                    scratch[device] = max(
-                        scratch[device],
-                        ceil(
-                            tokens
-                            * (model.hidden_size + width)
-                            * dtype_bytes(model.activation_dtype)
-                        ),
-                    )
                     if op.kv is not None:
                         replica = rank // (pool.tp * pool.pp)
                         key = (phase.owner, replica, layer)
@@ -262,6 +244,7 @@ def budgets(model, deployment, phases, hardware, config):
                         )
                         members[phase.owner, replica].add(device)
     result = {}
+    strides = defaultdict(int)
     for device in scratch:
         spec = hardware.device(deployment.hardware.device_at(device))
         capacity = int(
@@ -270,32 +253,44 @@ def budgets(model, deployment, phases, hardware, config):
         )
         allocated = sum(weights[device].values())
         available = capacity - allocated - scratch[device]
-        row = sum(
-            ceil(
-                _union_size(heads)
-                * 2
-                * dtype_bytes(model.kv_cache_dtype)
-                * (
-                    1
-                    if model.kv_cache_dim is not None
-                    else model.attention_geometry(layer).head_dim
-                )
+        row = 0
+        for (owner, replica, layer), heads in caches[device].items():
+            width = (
+                1
+                if model.kv_cache_dim is not None
+                else model.attention_geometry(layer).head_dim
             )
-            for (_, _, layer), heads in caches[device].items()
-        )
+            size = ceil(
+                _union_size(heads) * 2 * dtype_bytes(model.kv_cache_dtype) * width
+            )
+            strides[device, (owner, replica)] += size
+            row += size
         if available < row * config.block_size:
             raise ConfigurationError(
                 f"device {device} cannot fit weights={allocated}, workspace={scratch[device]} and KV bytes per block={row*config.block_size} in {capacity} bytes"
             )
         result[device] = Budget(allocated, scratch[device], row, available)
+
+    def capacity(device):
+        budget = result[device]
+        available = budget.available
+        if config.kv_cache_memory_bytes is not None:
+            if config.kv_cache_memory_bytes > available:
+                raise ConfigurationError(
+                    "Physical KV byte budget exceeds available KV memory"
+                )
+            available = config.kv_cache_memory_bytes
+        pages = available // (budget.kv_per_token * config.block_size)
+        if config.kv_cache_memory_bytes is not None and pages < 2:
+            raise ConfigurationError(
+                "Physical KV byte budget needs a null slot and usable slots"
+            )
+        return pages
+
     limits = {
-        key: min(
-            result[d].available // (result[d].kv_per_token * config.block_size)
-            for d in devices
-        )
-        for key, devices in members.items()
+        key: min(capacity(d) for d in devices) for key, devices in members.items()
     }
-    return result, limits
+    return result, limits, strides
 
 
 def _head_copies(totals, sources, targets, heads, per_head):
@@ -351,43 +346,3 @@ def activation_transfers(model, layer, source, target, producer, consumer, width
         src_sharded=producer in SHARDED,
         dst_sharded=consumer in SHARDED_INPUTS,
     )
-
-
-def kv_transfers(plan, model, source_replica, target_replica, tokens):
-    """Group KV head copies by physical endpoints, across pipeline stages."""
-    totals = defaultdict(int)
-    for layer in range(model.num_layers):
-
-        def ranks(phase, replica):
-            binding = plan.placement.lookup(phase, layer, "attention_kernel")
-            pool = plan.deployment.pools[binding.pool]
-            start = replica * pool.tp
-            return tuple(
-                plan.worker_ids[i] for i in binding.devices[start : start + pool.tp]
-            )
-
-        sources = ranks("prefill", source_replica)
-        targets = ranks("decode", target_replica)
-        geometry = model.attention_geometry(layer)
-        heads = geometry.num_key_value_heads
-        if model.kv_cache_dim is not None or model.attention_type == "mla":
-            replicated = model.attention_type == "mla"
-            size = ceil(
-                tokens
-                * model.kv_elements_per_token()
-                * dtype_bytes(model.kv_cache_dtype)
-            )
-            for copy in copies(
-                sources,
-                targets,
-                size,
-                src_sharded=not replicated,
-                dst_sharded=not replicated,
-            ):
-                totals[copy.source, copy.target] += copy.nbytes
-            continue
-        per_head = ceil(
-            tokens * 2 * geometry.head_dim * dtype_bytes(model.kv_cache_dtype)
-        )
-        _head_copies(totals, sources, targets, heads, per_head)
-    return tuple(Copy(src, dst, size) for (src, dst), size in totals.items())

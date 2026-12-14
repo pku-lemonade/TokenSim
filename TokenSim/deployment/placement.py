@@ -218,6 +218,7 @@ def physical_layers(deployment, placement):
             pool.dp,
             pool.ep,
             pool.expert_placement_strategy,
+            pool.batching,
             _stage_table(pool, count),
         )
         names[name] = layouts.setdefault(key, name)

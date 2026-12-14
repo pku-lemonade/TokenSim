@@ -1,5 +1,6 @@
 """A resident prompt page acquires a decode layout only after a successful copy."""
 
+from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase
 
@@ -172,3 +173,46 @@ class LocalHandoffTest(TestCase):
         cold = self.issue(2)
         self.assertEqual(cold.reuse_hit_blocks, 0)
         self.assertEqual(self.moves, [32 * BYTES_PER_TOKEN] * 3)
+
+    def test_preempted_second_request_copies_only_its_resident_prompt_page(self):
+        self.setup_engine(pages=3)
+        first = Request(1, 16, 2, 16)
+        second = Request(2, 17, 3, 16, hash_ids=[9])
+        for req in (first, second):
+            req.arrive(self.env)
+        self.engine.add_requests([first, second])
+        self.env.run()
+        self.engine.raise_if_failed()
+        self.assertTrue(first.is_done and second.is_done)
+        self.assertEqual(second.recomputation_count, 1)
+        self.assertEqual(second.recomputed_tokens_total, 2)
+        self.assertEqual(second.cached_prefill_tokens, 16)
+        self.assertEqual(self.moves, [16 * BYTES_PER_TOKEN] * 2)
+
+    def test_sliding_copy_after_a_longer_prompt_and_partial_page(self):
+        self.model = replace(self.model, attention_windows=(0, 20) + (0,) * 30)
+        self.setup_engine()
+        self.issue(0, prompt=48, hashes=(9, 8, 7))
+        self.issue(1, cancel=True)
+        self.issue(2)
+        self.issue(3)
+        self.issue(4, prompt=40)
+        # [28,48) then [12,32) lacks only [12,28). A cancelled copy
+        # does not fill this gap. The partial final page adds [32,40).
+        self.assertEqual(self.moves, [n * BYTES_PER_TOKEN for n in (20, 16, 16, 8)])
+
+    def test_gemma_mixed_windows_restore_only_the_missing_older_rows(self):
+        self.model = self.hardware.model("gemma-4-31b-text")
+        self.setup_engine(pages=1000, placement=dict(default="local", decode="remote"))
+        for at, length in enumerate((2048, 1536, 2048)):
+            self.issue(at, prompt=length, hashes=tuple(range(length // 16)))
+        transfers = [
+            event
+            for event in self.engine.pd_handoff.events
+            if event["kind"] == "transfer_start"
+        ]
+        # 50 windowed layers transfer 1024 rows (800 MiB), 10 full
+        # layers transfer 2048 rows (160 MiB). The next prompt starts
+        # its window 512 tokens earlier. The third needs no top-up.
+        self.assertEqual([e["bytes"] for e in transfers], [960 << 20, 400 << 20, 0])
+        self.assertEqual([e["transferred_tokens"] for e in transfers], [2048, 512, 0])

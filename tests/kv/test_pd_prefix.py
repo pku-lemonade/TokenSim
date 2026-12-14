@@ -59,23 +59,13 @@ class ReceiverTest(unittest.TestCase):
         self.assertLess(req.completed_at, waiting.completed_at)
         self.assertEqual(manager.get_num_free_blocks(), 2)
 
-    def test_lockstep_decode_releases_capacity_for_the_next_wave(self):
+    def run_lockstep(self, transfer):
         candidate = cluster()
         candidate.worker_groups[0].parallel_config = ParallelConfig(
             data_parallel_size=2
         )
         candidate.kv_cache_capacity_tokens_per_dp_rank = 32
         env = simpy.Environment()
-        transfer = KVTransferConfig(
-            kv_connector="P2PConnector",
-            kv_connector_extra_config={
-                "pd_endpoint_limits": dict(
-                    send_bytes_per_second=1e9,
-                    receive_bytes_per_second=1e9,
-                    fabric_bytes_per_second=2e9,
-                )
-            },
-        )
         with patch(
             "TokenSim.scheduler.engine.worker.build_latency_backend",
             return_value=_DeterministicBackend(),
@@ -96,7 +86,30 @@ class ReceiverTest(unittest.TestCase):
         engine.raise_if_failed()
         self.assertTrue(all(req.is_done for req in requests))
         self.assertFalse(engine.pd_handoff.jobs)
+        return engine
+
+    def test_lockstep_decode_releases_capacity_for_the_next_wave(self):
+        transfer = KVTransferConfig(
+            kv_connector="P2PConnector",
+            kv_connector_extra_config={
+                "pd_endpoint_limits": dict(
+                    send_bytes_per_second=1e9,
+                    receive_bytes_per_second=1e9,
+                    fabric_bytes_per_second=2e9,
+                )
+            },
+        )
+        engine = self.run_lockstep(transfer)
         self.assertGreater(transfers(engine)[4]["time"], transfers(engine)[0]["time"])
+
+    def test_blocking_copy_wakes_each_lockstep_receiver(self):
+        engine = self.run_lockstep(KVTransferConfig(kv_connector="P2PConnector"))
+        for worker in engine.decode_workers.workers:
+            self.assertEqual(worker.connector.stats.transfer_count, 2)
+            self.assertEqual(worker.pending_admissions, 0)
+            self.assertEqual(
+                worker.scheduler.block_manager.get_num_allocated_blocks(), 0
+            )
 
     def test_receiver_rechecks_prefix_when_capacity_returns(self):
         req = Request(1, 32, 2, 16, hash_ids=[11, 22])

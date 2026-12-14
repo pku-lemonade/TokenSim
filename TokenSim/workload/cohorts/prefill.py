@@ -116,8 +116,6 @@ class CompletePrefill:
             random_seed=self.seed,
             pipeline_layer_counts=a_domain.parallel.pipeline_layer_counts,
         )
-        # One admitted cohort supplies the expert tokens in this forward.
-        backend.moe_token_multiplier = 1
         self.backends[binding.rank_key] = backend
         return backend
 

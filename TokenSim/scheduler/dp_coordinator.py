@@ -79,6 +79,7 @@ class DPStepCoordinator:
             or w.scheduler.waiting
             or getattr(w.scheduler, "loading", {})
             or getattr(w.scheduler, "loaded_waiting", [])
+            or getattr(w, "pending_handoffs", ())
             for w in self.workers
         )
 
@@ -136,6 +137,13 @@ class DPStepCoordinator:
             self.busy = True
             batches = {}
             try:
+                receives = [
+                    self.env.process(self.engine.pd_handoff.receive(worker))
+                    for worker in self.workers
+                    if getattr(worker, "pending_handoffs", None)
+                ]
+                if receives:
+                    yield self.env.all_of(receives)
                 save_latencies = []
                 load_latencies = []
                 for worker in self.workers:

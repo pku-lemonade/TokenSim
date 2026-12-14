@@ -11,6 +11,7 @@ from TokenSim.config.speculative_execution import resolve_mtp_tokens
 from TokenSim.errors import ConfigurationError
 from TokenSim.moe import build_expert_placement
 from .tensors import Budget, budgets
+from .workspace import workspace
 
 
 def compile_capacity(plan, hardware, settings, global_parallel, connector):
@@ -18,16 +19,21 @@ def compile_capacity(plan, hardware, settings, global_parallel, connector):
     mapped = plan.deployment.cluster is None
     memory, physical, limits, caches = {}, {}, {}, {}
     placements = {}
+    strides = {}
     owners = {
         worker: (pool.name, rank // (pool.pp * pool.tp))
         for pool in plan.deployment.pools.values()
         if not mapped and pool.expert_parallel is None
         for rank, worker in enumerate(pool.devices)
     }
-    if mapped and not (model.components or model.attention_type == "mla"):
-        memory, physical = budgets(
-            model, plan.deployment, (plan.prefill, plan.decode), hardware, settings
-        )
+    scratch = {}
+    if not (model.components or model.attention_type == "mla" or plan.rank_layout):
+        phases = (plan.prefill, plan.decode)
+        scratch = workspace(model, plan.deployment, phases, settings)
+        if mapped:
+            memory, physical, strides = budgets(
+                model, plan.deployment, phases, hardware, settings, scratch
+            )
     layout = plan.rank_layout
     states = {s.physical_identity: s for s in layout.physical_states} if layout else {}
     if layout:
@@ -68,6 +74,9 @@ def compile_capacity(plan, hardware, settings, global_parallel, connector):
                 model.moe, parallel, total_layers=model.num_layers
             )
         experts = placements[worker_config.name]
+        budget = memory.get(index)
+        if budget is not None and (index, key) in strides:
+            budget = replace(budget, kv_per_token=strides[index, key])
         cache = CacheConfig(
             config.block_size,
             device,
@@ -76,8 +85,13 @@ def compile_capacity(plan, hardware, settings, global_parallel, connector):
             rank_info=rank,
             expert_placement=experts,
             usable_memory_fraction=config.gpu_memory_utilization,
-            kv_cache_memory_bytes=config.kv_cache_memory_bytes,
-            placement_budget=memory.get(index),
+            # Uniform mapped limits already split the physical byte budget
+            # among every owner that can simultaneously hold KV on this GPU.
+            kv_cache_memory_bytes=(
+                None if key in physical else config.kv_cache_memory_bytes
+            ),
+            placement_budget=budget,
+            workspace_bytes=scratch.get(index, 0),
             pipeline_layer_counts=(
                 plan.deployment.pools[worker_config.name].layer_counts
                 if mapped
@@ -120,7 +134,8 @@ def compile_capacity(plan, hardware, settings, global_parallel, connector):
                 ceil(cache.model_param_size),
                 max(
                     0,
-                    int(cache.usable_memory_bytes - cache.model_param_size - available),
+                    int(cache.usable_memory_bytes - cache.model_param_size - available)
+                    + scratch.get(index, 0),
                 ),
                 cache.size_per_token,
                 available,

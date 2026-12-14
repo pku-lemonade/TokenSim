@@ -127,8 +127,9 @@ def export_result(
     results_path = Path(run.results_path)
     results_path.mkdir(parents=True, exist_ok=True)
 
-    if getattr(engine, "pd_handoff", None) is not None:
-        result.pd_transport = engine.pd_handoff.report()
+    handoff = getattr(engine, "pd_handoff", None)
+    if handoff is not None and (report := handoff.report()) is not None:
+        result.pd_transport = report
         (results_path / "pd_transport.json").write_text(
             json.dumps(result.pd_transport, indent=2, allow_nan=False) + "\n"
         )

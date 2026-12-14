@@ -150,8 +150,8 @@ class ParallelConfig:
     def expert_parallel_replicas_per_group(self) -> int:
         """Data-parallel replicas whose tokens meet in one expert-parallel group.
 
-        TP ranks of a replica see the same tokens, so a MoE layer inside a
-        group receives ``replicas_per_group`` times one replica's tokens.
+        TP ranks of a replica see the same tokens. Each active replica
+        contributes its own valid query rows once.
         """
         return self.expert_parallel_group_size // self.tensor_parallel_size
 
