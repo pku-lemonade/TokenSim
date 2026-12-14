@@ -13,6 +13,11 @@ _CATALOG_ENTRY = _DATA_DIRECTORY / "topologies/links.yaml"
 def _installed_data_root():
     # Wheel data may live outside sys.prefix, for example with a user install.
     module = Path(__file__).resolve()
+    # pip --target places the data beside the package. The wheel's RECORD
+    # can still contain paths relative to a conventional site-packages tree.
+    bundled = module.parents[2] / _CATALOG_ENTRY
+    if bundled.is_file():
+        return bundled.parents[1]
     for installed in distributions(name="tokensim"):
         if Path(installed.locate_file("TokenSim/config/paths.py")).resolve() != module:
             continue

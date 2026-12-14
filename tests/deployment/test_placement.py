@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from TokenSim.deployment import Deployment
 from TokenSim.errors import ConfigurationError
@@ -27,6 +28,26 @@ class PlacementTest(TestCase):
     def setUpClass(cls):
         cls.dense = Model.load(ROOT / "data/models/llama-3-8b.yaml")
         cls.moe = Model.load(ROOT / "data/models/moe-toy.yaml")
+
+    def test_target_install_uses_its_own_bundled_catalog(self):
+        from TokenSim.config import paths
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"TOKENSIM_DATA_ROOT": ""}),
+        ):
+            root = Path(directory).resolve()
+            target = root / "share/tokensim/data"
+            (target / "topologies").mkdir(parents=True)
+            (target / "topologies/links.yaml").touch()
+            with patch.object(
+                paths, "__file__", str(root / "TokenSim/config/paths.py")
+            ):
+                self.assertEqual(paths.default_data_root(), target)
+                with patch.dict(
+                    "os.environ", {"TOKENSIM_DATA_ROOT": str(root / "custom")}
+                ):
+                    self.assertEqual(paths.default_data_root(), root / "custom")
 
     def test_three_pools_and_projection_override(self):
         sample = Deployment.load(ROOT / "data/deployments/paf.yaml")
