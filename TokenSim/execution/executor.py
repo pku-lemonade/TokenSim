@@ -11,6 +11,7 @@ from TokenSim.comm.resources import ResourceRegistry
 from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.moe.routing import ExpertRouting
+from . import batch
 
 if TYPE_CHECKING:
     from TokenSim.deployment.layout.plan import RankLayout
@@ -161,15 +162,11 @@ class Executor(ConfigurationOwner):
 
     def execute(self, worker, requests):
         """Submit one scheduler batch with the phase bindings compiled for this run."""
-        from TokenSim.execution.batch import execute_batch
-
-        return execute_batch(self, worker, requests)
+        return batch.execute_batch(self, worker, requests)
 
     def execute_synchronized(self, workers, batches, dummies):
         """Time a lockstep pass across all ranks, including idle participants."""
-        from .batch import execute_synchronized
-
-        return execute_synchronized(self, workers, batches, dummies)
+        return batch.execute_synchronized(self, workers, batches, dummies)
 
     def _effective_dtypes(self, link_name: str) -> dict[str, str]:
         cached = self._effective_dtype_bindings.get(link_name)

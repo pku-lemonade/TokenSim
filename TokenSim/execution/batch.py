@@ -1,11 +1,12 @@
 """Execute a scheduler batch on its compiled phase and resources."""
 
 from TokenSim.errors import SimulationStateError
-from .forward import ForwardPass, RankShape
 
 
 def execute_synchronized(executor, workers, batches, dummies):
     """Share one global MoE shape and one completion time across a DP wave."""
+    from .forward import ForwardPass, RankShape
+
     trace = workers[0].engine.trace_session
     estimates = {}
     token_counts = {
