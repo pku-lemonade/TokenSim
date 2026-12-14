@@ -11,6 +11,7 @@ from TokenSim.placement.policies import replica_key
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.config.router_config import validate_router_mapping
+from TokenSim.workload.session import conversation_id
 
 MASK = (1 << 64) - 1
 M = 0xC6A4A7935BD1E995
@@ -98,6 +99,7 @@ class ConsistentHashRouter:
         self.positions = sorted(ring)
         self.ranks = [ring[position] for position in self.positions]
         self.sessions = {}
+        self.completed_sessions = 0
         self.request_counts = Counter()
         self.session_counts = Counter()
         self.backend_url = backend_url
@@ -107,7 +109,7 @@ class ConsistentHashRouter:
         return self.ranks[index % len(self.ranks)]
 
     def select(self, request):
-        session = request.chat_id
+        session = conversation_id(request)
         if not session:
             raise ConfigurationError(
                 "consistent-hash routing requires a conversation/session ID"
@@ -122,6 +124,13 @@ class ConsistentHashRouter:
         self.request_counts[rank] += 1
         return worker
 
+    def release_sessions(self, ids):
+        # Replay UUIDs include the pass and lane, so they can never be reused.
+        # Keep the historical count reported across warmup and measurement.
+        for key in ids:
+            if self.sessions.pop(key, None) is not None:
+                self.completed_sessions += 1
+
     def reset_stats(self):
         self.request_counts.clear()
         self.session_counts.clear()
@@ -135,7 +144,7 @@ class ConsistentHashRouter:
             "backend_url": self.backend_url,
             "requests_per_rank": dict(self.request_counts),
             "new_sessions_per_rank": dict(self.session_counts),
-            "affinity_sessions_retained": len(self.sessions),
+            "affinity_sessions_retained": len(self.sessions) + self.completed_sessions,
         }
 
 
@@ -167,7 +176,9 @@ class FixedWorkerRouter:
 
     def select(self, request):
         # Trace replays map their original conversation; others their session.
-        key = getattr(request.source, "conversation_id", None) or request.chat_id
+        key = getattr(
+            getattr(request, "source", None), "conversation_id", None
+        ) or conversation_id(request)
         rank = self.mapping.get(str(key))
         if rank is None:
             self.missing_keys[str(key)] += 1
@@ -181,6 +192,9 @@ class FixedWorkerRouter:
         self.request_counts[rank] += 1
         self.session_counts[rank] += 1
         return worker
+
+    def release_sessions(self, ids):
+        self.fallback.release_sessions(ids)
 
     def reset_stats(self):
         self.request_counts.clear()

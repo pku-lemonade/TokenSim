@@ -2,11 +2,15 @@ from TokenSim.llm.request_time import RequestTime, LLMTime, TimingRecorder
 
 import simpy
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 from enum import Enum, auto
 
 from TokenSim.block.block import PhysicalTokenBlock
 from TokenSim.errors import ConfigurationError, SimulationStateError
+
+
+if TYPE_CHECKING:
+    from TokenSim.workload.session import Session
 
 
 class RequestStatus(Enum):
@@ -87,6 +91,7 @@ class Request:
     af_a_owners: dict[str, str] = field(default_factory=dict, repr=False)
     cache_salt: str | None = None
     reuse_group: str | None = None
+    session: "Session | None" = field(default=None, kw_only=True)
     session_key: Any = field(default=None, repr=False)
     cache_one_shot: bool = field(default=False, repr=False)
     control_prefetch: bool = field(default=False, repr=False)
@@ -151,6 +156,16 @@ class Request:
     tqdm_submit_func = None
 
     def __post_init__(self):
+        if self.session is not None or self.chat_id:
+            from TokenSim.workload.session import Session
+
+            if self.session is None:
+                parent = (
+                    self.parent_chat_id if self.parent_chat_id != self.chat_id else None
+                )
+                self.session = Session(self.chat_id, parent)
+            elif not isinstance(self.session, Session):
+                raise ConfigurationError("request.session must be a Session")
         self._physical_token_blocks: list[PhysicalTokenBlock] = []
         self._logical_tokens = 0
         self._append_tokens(self.prefill_len)

@@ -6,6 +6,7 @@ import simpy
 from TokenSim.errors import OutOfBlocksError
 from TokenSim.config.cache_policy import PRESETS
 from TokenSim.llm.llm_request import Request
+from TokenSim.workload.session import Session, conversation_id
 
 
 @dataclass(frozen=True)
@@ -21,12 +22,14 @@ class PrefixSnapshot:
     cache_salt: str | None
     reuse_group: str | None
     blocks: tuple
+    session: Session | None
+    session_key: object
 
     @classmethod
     def capture(cls, req, manager, connector):
         fine = getattr(req, "trace_hash_ids", None)
         return cls(
-            req.chat_id or f"request:{req.id}",
+            conversation_id(req) or f"request:{req.id}",
             manager,
             connector,
             req.prefill_len,
@@ -41,6 +44,8 @@ class PrefixSnapshot:
                 for block in manager.block_table.get_blocks(req.id)
                 if block.block_hash is not None
             ),
+            getattr(req, "session", None),
+            getattr(req, "session_key", None),
         )
 
     def compatible(self, req):
@@ -179,6 +184,8 @@ class MovementRuntime:
             1,
             snapshot.block_size,
             chat_id=snapshot.owner,
+            session=snapshot.session,
+            session_key=snapshot.session_key,
             hash_ids=list(snapshot.hashes),
             cache_salt=snapshot.cache_salt,
             reuse_group=snapshot.reuse_group,

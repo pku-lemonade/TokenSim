@@ -5,9 +5,11 @@ from __future__ import annotations
 from array import array
 import hashlib
 import sys
+import uuid
 from dataclasses import dataclass, field
 from TokenSim.errors import WorkloadValidationError
 from TokenSim.llm.llm_request import Request
+from TokenSim.workload.session import Session
 from TokenSim.workload.agentx_support.models import Conversation, TraceGraph, TurnKey
 
 
@@ -61,6 +63,7 @@ class StreamCursor:
     in_flight: Request | None = None
     terminal: bool = False
     ordinal: int = 0
+    session: Session | None = None
 
 
 @dataclass
@@ -89,6 +92,38 @@ class TreePlay:
             cid: c for cid, c in self.streams.items() if c.active and not c.terminal
         }
         self.unfinished_streams = sum(not c.terminal for c in self.streams.values())
+
+    @property
+    def session_key(self):
+        return (self.graph.trace_id, self.pass_index, self.lane)
+
+    def session_for(self, conversation_id, seed) -> Session:
+        """Bind one conversation per stream, even when a primer starts at a child."""
+        pending = {}
+        current = conversation_id
+        while current is not None:
+            if current in pending or current not in self.streams:
+                raise WorkloadValidationError(
+                    f"invalid replay session ancestry at {current!r}"
+                )
+            cursor = self.streams[current]
+            if cursor.session is not None:
+                break
+            pending[current] = cursor
+            current = cursor.conversation.parent_conversation_id
+        for cid, cursor in reversed(pending.items()):
+            name = f"agentx:{seed}:{self.graph.trace_id}:{self.pass_index}:{self.lane}:{cid}"
+            identity = str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+            if cursor.conversation is self.graph.root:
+                cursor.session = Session(identity)
+            else:
+                parent = self.streams.get(cursor.conversation.parent_conversation_id)
+                if parent is None or parent.session is None:
+                    raise WorkloadValidationError(f"missing parent session for {cid!r}")
+                cursor.session = Session(
+                    identity, parent.session.id, parent.session.root_id
+                )
+        return self.streams[conversation_id].session
 
     def set_terminal(self, cursor: StreamCursor) -> None:
         if not cursor.terminal:

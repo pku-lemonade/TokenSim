@@ -6,6 +6,10 @@ from math import ceil
 def session_id(req):
     if getattr(req, "session_key", None) is not None:
         return f"session:{req.session_key}"
+    session = getattr(req, "session", None)
+    if session is not None and not getattr(req, "chat_id", None):
+        return ("root", session.root_id)
+    # Legacy trace quotas preserve the explicit salt-first grouping.
     return req.cache_salt or req.chat_id or f"request:{req.id}"
 
 

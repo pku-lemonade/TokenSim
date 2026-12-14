@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from TokenSim.errors import WorkloadValidationError, ConfigurationError
 from TokenSim.config.validation import integer, number
 from TokenSim.llm.llm_request import Request
+from TokenSim.workload.session import Session, bind_sessions
 
 
 @dataclass
@@ -28,6 +29,7 @@ class UserRequest:
     decode_routing_assignments: list[dict[str, Any]] | None = None
     cache_salt: str | None = None
     reuse_group: str | None = None
+    session: Session | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         self.request_id = nonnegative_int(self.request_id, "request_id")
@@ -63,6 +65,7 @@ class UserRequest:
             arrival_timestamp=self.arrival_time,
             inter_arrival_time=self.inter_arrival_time,
             chat_id=self.chat_id,
+            session=self.session,
             parent_chat_id=self.parent_chat_id,
             turn=self.turn,
             hash_ids=self.hash_ids,
@@ -82,6 +85,8 @@ class UserRequest:
 
 class UserRequestList(list[UserRequest]):
     def to_requests(self, block_size: int, tqdm_submit_func=None) -> list[Request]:
+        if any(req.chat_id and req.session is None for req in self):
+            bind_sessions(self, (vars(req) for req in self))
         return [
             user_request.to_request(
                 block_size=block_size,

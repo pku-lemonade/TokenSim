@@ -6,6 +6,7 @@ from typing import Generic, TypeVar
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.utils import BoundedCache
+from TokenSim.workload.session import conversation_id
 
 
 WorkerT = TypeVar("WorkerT")
@@ -50,6 +51,9 @@ class WorkerPool(Generic[WorkerT]):
     def record_placement(self, worker):
         self.placement_decision_count += 1
         self.placements[replica_key(worker)] += 1
+
+    def release_sessions(self, ids):
+        """Release conversation affinity after a replay finishes."""
 
     def reset_stats(self):
         self.placement_decision_count = 0
@@ -119,9 +123,7 @@ class DataParallelWorkerPool(WorkerPool[WorkerT]):
     ) -> WorkerT:
         rank = getattr(request, "dp_rank", None) if preserve_dp_rank else None
         domain = getattr(request, "dp_domain", None)
-        affinity_key = (
-            getattr(request, "chat_id", None) if self.sticky_sessions else None
-        )
+        affinity_key = conversation_id(request) if self.sticky_sessions else None
         affinity_key = str(affinity_key) if affinity_key else None
         preferred = (domain, rank)
         if preferred not in self.group_pools and affinity_key is not None:
@@ -135,6 +137,10 @@ class DataParallelWorkerPool(WorkerPool[WorkerT]):
         if affinity_key is not None:
             self.affinity_to_rank[affinity_key] = selected
         return worker
+
+    def release_sessions(self, ids):
+        for key in ids:
+            self.affinity_to_rank.pop(key, None)
 
     def _next_group_pool(self) -> WorkerPool[WorkerT]:
         key = self.replica_keys[self.cur_dp_idx]

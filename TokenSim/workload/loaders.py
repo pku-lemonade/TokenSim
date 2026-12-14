@@ -13,6 +13,7 @@ from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import WorkloadValidationError
 from TokenSim.moe.routing import normalize_expert_histogram
 from TokenSim.utils import get_decode_lens, get_prefill_lens
+from TokenSim.workload.session import bind_sessions
 from TokenSim.workload.user_request import (
     _timestamp,
     UserRequest,
@@ -202,6 +203,10 @@ def load_json_pairs_workload(
             )
         )
 
+    bind_sessions(
+        user_requests,
+        (row[2] if len(row) > 2 and row[2] is not None else {} for row in data),
+    )
     _print_dataset_summary(path, user_requests)
     return user_requests
 
@@ -281,6 +286,7 @@ def load_qwen_jsonl_workload(
             )
         )
 
+    bind_sessions(user_requests, rows)
     _print_dataset_summary(path, user_requests)
     return user_requests
 
