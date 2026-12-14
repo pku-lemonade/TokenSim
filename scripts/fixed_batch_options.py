@@ -23,7 +23,7 @@ def add_fixed_batch_arguments(parser, *, batches, context):
     group.add_argument(
         "--trace-format",
         choices=TRACE_FORMATS,
-        default="json",
+        default=None,
         help="saved trace representation; binary traces can be converted to JSON later",
     )
     group.add_argument(
@@ -95,12 +95,15 @@ def validate_fixed_batch_arguments(args) -> TraceConfig:
         TraceConfig.from_mapping(values)
     names = {"mode": "trace", "validate": "trace_validation"}
     for field in fields(TraceConfig):
-        if field.name in ("format", "output"):
-            # The scripts choose the output directory and trace format.
+        if field.name == "output":
             continue
         value = getattr(args, names.get(field.name, "trace_" + field.name), None)
         if value is not None:
             values[field.name] = value
     options = TraceConfig.from_mapping(values)
-    validate_trace_format(args.trace_format, require_dependency=options.mode == "full")
+    if options.output is not None:
+        raise ConfigurationError(
+            "fixed-batch traces use --output and a per-batch filename"
+        )
+    validate_trace_format(options.format, require_dependency=options.mode == "full")
     return options

@@ -89,7 +89,6 @@ def run(args):
             fallback="analytical_only",
             seed=args.seed,
             trace_config=trace_config,
-            trace_format=args.trace_format,
         )
         results.append(result["summary"])
     summary = dict(

@@ -82,7 +82,6 @@ def run(args):
             seed=args.seed,
             fallback=args.fallback,
             trace_config=trace_config,
-            trace_format=args.trace_format,
             profile_metadata=metadata,
         )
         rows.append(result["summary"])
@@ -98,8 +97,8 @@ def run(args):
             "fallback": args.fallback,
             **({"seed": args.seed} if args.seed != 42 else {}),
             **(
-                {"trace_format": args.trace_format}
-                if args.trace_format != "json"
+                {"trace_format": trace_config.format}
+                if trace_config.format != "json"
                 else {}
             ),
             **(

@@ -59,6 +59,7 @@ class FixedBatchTest(unittest.TestCase):
             dict(steps=True),
             dict(fallback="bad"),
             dict(trace_format="unknown"),
+            dict(trace_config={"output": "conflicting-file.json"}),
             dict(trace_config={"fields": ["bad"]}),
         ):
             with self.subTest(case=case), self.assertRaises(ConfigurationError):
@@ -86,6 +87,7 @@ class FixedBatchTest(unittest.TestCase):
         binary = self.run_case(trace_config=selection, trace_format="archive")
         path = self.output / binary["summary"]["profile"]
         self.assertEqual(path.suffix, ".sqlite3")
+        self.assertEqual(binary["trace_config"]["format"], "archive")
         converted = convert_trace_to_json(path, self.output / "converted.json")
         reference = self.output / full["summary"]["profile"]
         events = json.loads(reference.read_text())

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 from TokenSim.af.factory import simulate_decode
@@ -42,6 +43,11 @@ def run_fixed_batch(
         trace_config.format if trace_format is None else trace_format,
         require_dependency=trace_config.mode == "full",
     )
+    if trace_config.output is not None:
+        raise ConfigurationError(
+            "fixed-batch traces use the output directory and a per-batch filename"
+        )
+    trace_config = replace(trace_config, format=trace_format)
     path = None
     if trace_config.mode == "full":
         name = f"decode-layers{runtime.plan.total_layers}-b{batch_size}.trace"
