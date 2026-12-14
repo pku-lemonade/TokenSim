@@ -37,7 +37,7 @@ class RuntimePlannerAndSummaryTest(unittest.TestCase):
         manager.allocate(req)
         summary = plan.summary({replica.replica_key: manager})
 
-        self.assertEqual(summary["schema"], "tokensim.physical_state")
+        self.assertEqual(summary["schema"], "tokensim.af_runtime_state")
         self.assertEqual(summary["version"], "3.0")
         self.assertGreater(summary["replicas"][0]["logical_gpu_usage"]["used"], 0)
         self.assertEqual(summary["replicas"][0]["logical_cpu_usage"]["used"], 0)
@@ -143,7 +143,7 @@ class RuntimePlannerAndSummaryTest(unittest.TestCase):
             }
             self.assertEqual(len(stages), 4)
         runtime = get_af_stats(engine)["af_runtime_state"]
-        self.assertEqual(runtime["schema"], "tokensim.physical_state")
+        self.assertEqual(runtime["schema"], "tokensim.af_runtime_state")
 
 
 class AFRuntimePlanTest(unittest.TestCase):

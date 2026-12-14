@@ -357,7 +357,7 @@ class RankLayout(RuntimeGeometryMixin, RuntimeValidationMixin):
                 }
             replicas.append(data)
         return {
-            "schema": "tokensim.physical_state",
+            "schema": "tokensim.af_runtime_state",
             "version": self.schema_version,
             "model": self.model,
             "block_size": self.block_size,
