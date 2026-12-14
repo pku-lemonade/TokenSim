@@ -2,9 +2,9 @@
 
 from TokenSim.deployment.planning.dependencies import OperationGroup
 from TokenSim.deployment.planning.nodes import ExecutionNode
-from TokenSim.latency.rank.queries import RankEndpoint, TensorSlice
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import RankEndpoint, TensorSlice
 
 
 def pipeline_handoff(executor, block, layer_id):

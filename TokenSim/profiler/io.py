@@ -1,10 +1,10 @@
 """Validated Chrome event input and collection manifests."""
 
-from collections import defaultdict
 import gzip
 import hashlib
 import json
 import math
+from collections import defaultdict
 from pathlib import Path
 
 from TokenSim.errors import ConfigurationError

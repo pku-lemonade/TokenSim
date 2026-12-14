@@ -8,6 +8,7 @@ from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.links import LinkCatalog
+
 from .test_execution import ExecutionFixture, layout
 
 

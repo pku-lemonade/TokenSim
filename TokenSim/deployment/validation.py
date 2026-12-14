@@ -5,6 +5,8 @@ from collections import defaultdict
 from TokenSim.config.serving_domains import resolve_worker_config
 from TokenSim.errors import ConfigurationError
 
+from .tensors import REDUCE
+
 
 def validate_layouts(plan, model, parallel, config, kv_transfer):
     if parallel.enable_expert_parallel and not model.is_moe:
@@ -64,8 +66,6 @@ def validate_layouts(plan, model, parallel, config, kv_transfer):
 
 
 def _required_tables(plan, phase, phase_name, step, config):
-    from .tensors import REDUCE
-
     b = step.binding
     name = step.name
     pool = plan.deployment.pools[b.pool]

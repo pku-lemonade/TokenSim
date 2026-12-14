@@ -1,27 +1,33 @@
 """Compressed AF tensor ownership, native module scope and admission contracts."""
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
-import unittest
+from types import SimpleNamespace
 
 import simpy
 from pydantic import TypeAdapter
 
-from TokenSim.execution.resident import build_model_runtime
+from tests.protocol.support.config import _cluster
+from TokenSim.block.hybrid.replica import CompressedReplicaKV, cache_configuration
 from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.config.weight_memory import packed_weight_memory
+from TokenSim.deployment.compiler import bind_devices
+from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
+from TokenSim.deployment.layout.compressed import compressed_layout
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.hardware import HardwareContext
-from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.latency.rank.operator_table import (
     RankComputeProvider,
     build_rank_providers,
 )
-from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
-from TokenSim.deployment.layout.compressed import compressed_layout
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.config.weight_memory import packed_weight_memory
-from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.operator_data.package import OperatorDataPackage, SourceRecord
-from tests.protocol.support.config import _cluster
+from TokenSim.workload.cohorts import Cohort
+from TokenSim.workload.request import Request
 
 
 def compressed_runtime(a_tp=1, *, device="b200_sxm", topology="hgx_b200_8x_xdr"):
@@ -104,9 +110,6 @@ class CompressedAFTests(unittest.TestCase):
         self.assertNotIn("routed_expert", actual)
 
     def test_engine_defaults_to_activation_precision_for_fp8_weights(self):
-        from TokenSim.config.simulation import SimulationConfig
-        from TokenSim.deployment.compiler import bind_devices
-
         r = self.runtime
         workers, _, layout = bind_devices(
             r.model, r.cluster, r.hardware, SimulationConfig(block_size=256)
@@ -154,12 +157,6 @@ class CompressedAFTests(unittest.TestCase):
         self.assertEqual(sum(memory.reserved.values()), 0)
 
     def test_compressed_pool_does_not_advertise_unconfigured_host_swap(self):
-        from TokenSim.block.hybrid.replica import (
-            CompressedReplicaKV,
-            cache_configuration,
-        )
-        from TokenSim.workload.request import Request
-
         plan = self.runtime.plan
         original = next(r for r in plan.replicas if r.is_attention)
         self.assertEqual(original.logical_cpu_blocks, 0)
@@ -345,12 +342,6 @@ class CompressedAFTests(unittest.TestCase):
         )
 
     def test_tp_residual_collective_preserves_all_hyper_channels(self):
-        from TokenSim.execution.executor import Executor
-        from TokenSim.latency.rank.operator_table import (
-            build_rank_providers,
-        )
-        from types import SimpleNamespace
-
         runtime = compressed_runtime(a_tp=2)
         compute, transfer = build_rank_providers(
             hardware=runtime.hardware,

@@ -9,9 +9,11 @@ from math import ceil
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import dtype_bytes
+from TokenSim.model import Operation
+
+from .copies import Copy as Copy, _head_copies, copies as copies
 from .kv import kv_transfers as kv_transfers
 from .placement import Binding
-from TokenSim.model import Operation
 
 # Column-parallel projections and intermediate activations own disjoint columns.
 # Row-parallel projections produce replicas after their reduction.
@@ -30,39 +32,6 @@ SHARDED_INPUTS = frozenset(
     {"attention_kernel", "o_proj", "activation", "down_proj", "logit_softcap"}
 )
 REDUCE = frozenset({"o_proj", "down_proj", "embedding", "shared_experts"})
-
-
-@dataclass(frozen=True, slots=True)
-class Copy:
-    source: int
-    target: int
-    nbytes: int
-
-
-def copies(source, target, nbytes, *, src_sharded, dst_sharded):
-    """Intersect consecutive tensor ranges, preferring a local replica."""
-    if source == target and src_sharded == dst_sharded:
-        return ()
-    result = []
-    for j, dst in enumerate(target):
-        start, end = (
-            (nbytes * j // len(target), nbytes * (j + 1) // len(target))
-            if dst_sharded
-            else (0, nbytes)
-        )
-        if not src_sharded:
-            if dst not in source and start < end:
-                result.append(Copy(source[j % len(source)], dst, end - start))
-            continue
-        for i, src in enumerate(source):
-            if src == dst:
-                continue
-            overlap = min(end, nbytes * (i + 1) // len(source)) - max(
-                start, nbytes * i // len(source)
-            )
-            if overlap > 0:
-                result.append(Copy(src, dst, overlap))
-    return tuple(result)
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,20 +260,6 @@ def budgets(model, deployment, phases, hardware, config, scratch):
         key: min(capacity(d) for d in devices) for key, devices in members.items()
     }
     return result, limits, strides
-
-
-def _head_copies(totals, sources, targets, heads, per_head):
-    """Copy each missing head from one replica and reuse local replicas."""
-    local = local_kv_heads(heads, len(targets))
-    replicas = max(1, len(sources) // heads)
-    for i, target in enumerate(targets):
-        begin = i * heads // len(targets)
-        for head in range(begin, begin + local):
-            start = head * len(sources) // heads
-            if target in sources[start : start + replicas]:
-                continue
-            source = sources[start + i % replicas]
-            totals[source, target] += per_head
 
 
 def projection_transfers(model, layer, sources, targets, rows, element_bytes):

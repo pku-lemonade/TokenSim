@@ -1,23 +1,23 @@
 """Numerical tensor flow and native execution checks for colocated dense reuse."""
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
-import unittest
 from unittest.mock import patch
 
 import numpy as np
 import simpy
 
-from TokenSim.execution.resident import build_model_runtime
+from scripts.lpx_runtime import Layout, configuration
+from tests.support.lpx import tiny_moe
+from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.dependencies import OperationGroup
 from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.hardware import HardwareContext
-from scripts.lpx_runtime import Layout
-from scripts.lpx_runtime import configuration
+from TokenSim.workload.cohorts import Cohort
 
 
 def tensor_oracle(dag, seed=123):
@@ -348,8 +348,6 @@ class ColocatedDenseReuseTest(unittest.TestCase):
         self.assertEqual(reference.trace.events, local.trace.events)
 
     def test_interleaved_moe_reserves_dense_residual_storage(self):
-        from tests.support.lpx import tiny_moe
-
         model = tiny_moe(self.hardware)
         model = replace(
             model,

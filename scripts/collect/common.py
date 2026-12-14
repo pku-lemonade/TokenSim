@@ -1,17 +1,19 @@
-"""Shared helpers for the TokenSim collection scripts (torch is imported lazily)."""
+"""Shared helpers for GPU measurements and shape manifests."""
 
 from __future__ import annotations
 
 import platform
 import statistics
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT))
+import torch
 
-from TokenSim.operator_data.manifest import ShapeManifest  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from TokenSim.operator_data.manifest import ShapeManifest
 
 TORCH_DTYPES = {
     "fp16": "float16",
@@ -23,15 +25,11 @@ TORCH_DTYPES = {
 
 
 def torch_dtype(name: str):
-    import torch
-
     return getattr(torch, TORCH_DTYPES[name])
 
 
 def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> float:
     """Median wall time of ``fn`` in microseconds, measured with CUDA events."""
-    import torch
-
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
@@ -48,8 +46,6 @@ def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> f
 
 
 def environment_record() -> dict[str, str]:
-    import torch
-
     record = {
         "device_name": torch.cuda.get_device_name(0),
         "torch": torch.__version__,
@@ -57,8 +53,6 @@ def environment_record() -> dict[str, str]:
         "python": platform.python_version(),
     }
     try:
-        import subprocess
-
         record["driver"] = subprocess.check_output(
             [
                 "nvidia-smi",

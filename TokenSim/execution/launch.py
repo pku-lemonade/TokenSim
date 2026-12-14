@@ -4,8 +4,9 @@ from collections import Counter
 from dataclasses import dataclass
 from math import ceil
 
-from TokenSim.comm.collectives import CollectiveQuery
+from TokenSim.comm.collective_types import CollectiveQuery
 from TokenSim.deployment.tensors import REDUCE
+
 from .queues import network_resources
 
 

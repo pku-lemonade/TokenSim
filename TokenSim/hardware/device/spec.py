@@ -6,13 +6,13 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, Iterable, Mapping
 
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware._yaml import require
 from TokenSim.dtypes import (
     COMPUTE_PIPE_FALLBACKS,
     compute_dtype,
     normalize_dtype,
 )
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware._yaml import require
 from TokenSim.hardware.device.lpx import LP30Memory, LP30Pipeline, read_lpx_policy
 from TokenSim.hardware.device.sourced_value import EVIDENCE_GRADES, SourcedValue
 

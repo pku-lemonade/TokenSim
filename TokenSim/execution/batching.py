@@ -7,16 +7,16 @@ from dataclasses import dataclass, fields, replace
 
 import simpy
 
-from .estimates import estimate_service
-from . import services
-from .events import StepBoundary, withdraw_timeout
-from .service_queue import OperationQueue
-from TokenSim.errors import ConfigurationError
-
-from TokenSim.latency.rank.queries import ComputeQuery
-from TokenSim.latency.estimates import PreparedQuery
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.nodes import ExecutionNode
+from TokenSim.errors import ConfigurationError
+from TokenSim.latency.estimates import PreparedQuery
+from TokenSim.latency.rank.queries import ComputeQuery
+
+from . import services
+from .estimates import estimate_service
+from .events import StepBoundary, withdraw_timeout
+from .service_queue import OperationQueue
 
 
 def merge_queries(members):

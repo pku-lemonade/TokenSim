@@ -1,19 +1,19 @@
 """Fixed-batch timings, statistics and trace outputs for one deployment."""
 
-from contextlib import closing
 import json
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from TokenSim.execution.resident import simulate_decode
+from scripts.deepseek_v3_runtime import configuration
 from TokenSim.errors import ConfigurationError
 from TokenSim.execution.fixed_batch import run_fixed_batch
+from TokenSim.execution.resident import simulate_decode
 from TokenSim.trace.export import write_chrome_trace
 from TokenSim.trace.formats import convert_trace_to_json
-from scripts.deepseek_v3_runtime import configuration
 
 
 class FixedBatchTest(unittest.TestCase):

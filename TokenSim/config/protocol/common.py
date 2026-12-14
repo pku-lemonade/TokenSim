@@ -9,7 +9,6 @@ from pydantic_core import ArgsKwargs
 from TokenSim.dtypes import canonicalize_dtype
 from TokenSim.errors import ConfigurationError
 
-
 _AF_CONFIG_DTYPE_FIELDS = frozenset(
     {"af_dtype", "weight_dtype", "activation_dtype", "kv_cache_dtype"}
 )

@@ -6,8 +6,8 @@ from functools import lru_cache
 from TokenSim.comm.collective_types import (
     CollectiveEstimate,
     LevelEstimate,
-    endpoint_bandwidth,
     _rounds,
+    endpoint_bandwidth,
 )
 
 

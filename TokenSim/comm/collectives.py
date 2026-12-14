@@ -31,25 +31,27 @@ and tree per level, matching what NCCL's tuner does in practice."""
 from __future__ import annotations
 
 from typing import Any, Mapping
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.links import LinkCatalog, LinkClass
-from TokenSim.hardware.topology import GroupLayout, TopologySpec
-from TokenSim.comm.scoped_measurements import ScopedCollectiveMeasurements
-from TokenSim.operator_data.coverage import MissingShapeReport
-from TokenSim.operator_data.lookup import FALLBACK_POLICIES, MissingOperatorDataError
+
 from TokenSim.comm.collective_types import (
-    OPERATIONS,
-    ALGORITHMS,
-    EP_ALL2ALL_MODE_SCALE,
+    ALGORITHMS as ALGORITHMS,
     DEFAULT_LAUNCH_US,
-    ring_traffic_factor,
+    EP_ALL2ALL_MODE_SCALE,
+    OPERATIONS as OPERATIONS,
+    CollectiveEstimate,
     CollectiveQuery,
     EPAllToAllQuery,
     LevelEstimate,
-    CollectiveEstimate,
-    endpoint_bandwidth,
     _rounds,
+    endpoint_bandwidth,
+    ring_traffic_factor as ring_traffic_factor,
 )
+from TokenSim.comm.global_ring import estimate_global_ring
+from TokenSim.comm.scoped_measurements import ScopedCollectiveMeasurements
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.links import LinkCatalog, LinkClass
+from TokenSim.hardware.topology import GroupLayout, TopologySpec
+from TokenSim.operator_data.coverage import MissingShapeReport
+from TokenSim.operator_data.lookup import FALLBACK_POLICIES, MissingOperatorDataError
 
 
 class CollectiveModel:
@@ -116,8 +118,6 @@ class CollectiveModel:
 
     def analytical(self, query: CollectiveQuery) -> CollectiveEstimate:
         if query.schedule == "global_ring":
-            from TokenSim.comm.global_ring import estimate_global_ring
-
             return estimate_global_ring(
                 query, self.topology, self.links, self.launch_us
             )

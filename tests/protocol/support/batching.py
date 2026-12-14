@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.execution.executor import Executor
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
     FixedComputeProvider,
@@ -14,6 +13,7 @@ from tests.protocol.support.execution import (
     execution_plan,
 )
 from tests.protocol.support.model import _moe
+from TokenSim.execution.executor import Executor
 
 
 def batch_runtime(

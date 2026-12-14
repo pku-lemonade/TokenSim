@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from array import array
 import hashlib
 import sys
 import uuid
+from array import array
 from dataclasses import dataclass, field
+
 from TokenSim.errors import WorkloadValidationError
+from TokenSim.workload.agentx_support.models import Conversation, TraceGraph, TurnKey
 from TokenSim.workload.request import PrefillSourceStats, Request
 from TokenSim.workload.request_time import RequestSample
 from TokenSim.workload.session import Session
-from TokenSim.workload.agentx_support.models import Conversation, TraceGraph, TurnKey
-
 
 REPLAY_PROTOCOL = "aiperf-49634d1c-native"
 

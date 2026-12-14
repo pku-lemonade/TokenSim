@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.profiler.records import canonical, union_duration, intervals_for
+from TokenSim.profiler.records import canonical, intervals_for, union_duration
 
 EXCLUDED_OPERATIONS = {
     "step_overhead",

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from TokenSim.config.simulation import SimulationConfig
-
 import json
 import tempfile
 import unittest
@@ -10,28 +8,28 @@ from unittest.mock import patch
 
 import simpy
 
-from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
-from TokenSim.scheduler.engine import LLMEngine, Task
-from TokenSim.workload.request import Request, RequestStatus
 from tests.support.hardware import make_hardware
-from TokenSim.workload.source import LLMSource
+from tests.support.pd import (
+    _DEVICE,
+    _MODEL,
+    DECODE_LATENCY,
+    PREFILL_LATENCY,
+    _DeterministicBackend,
+    _expected_transfer_latency,
+    _pd_cluster,
+    _workload_config,
+)
+from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
+from TokenSim.config.simulation import SimulationConfig
 from TokenSim.reporting import (
     RunReport,
     export_result,
     get_connector_stats,
     get_mooncake_stats,
 )
-
-from tests.support.pd import (
-    DECODE_LATENCY,
-    PREFILL_LATENCY,
-    _DeterministicBackend,
-    _DEVICE,
-    _MODEL,
-    _expected_transfer_latency,
-    _pd_cluster,
-    _workload_config,
-)
+from TokenSim.scheduler.engine import LLMEngine, Task
+from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.workload.source import LLMSource
 
 
 def _run_single_request_p2p() -> (

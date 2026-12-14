@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 from TokenSim.deployment.planning.dependencies import OperationGroup
-from TokenSim.latency.rank.queries import TensorSlice
 from TokenSim.dtypes import dtype_size_bytes
+from TokenSim.latency.rank.queries import TensorSlice
 
 
 def dense_reuse_pairs(planner, link, a_bindings, f_bindings, a_collective):

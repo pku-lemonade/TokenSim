@@ -6,7 +6,7 @@ from pathlib import Path
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.profiler.attribution import _gpu, _observed, _rank, activity_details
-from TokenSim.profiler.io import _read, _complete
+from TokenSim.profiler.io import _complete, _read
 from TokenSim.profiler.records import union_duration
 
 

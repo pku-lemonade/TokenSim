@@ -1,10 +1,11 @@
 """Online tool-wait demotion and prefix preparation on native queued transfers."""
 
 from dataclasses import dataclass
+
 import simpy
 
-from TokenSim.errors import OutOfBlocksError
 from TokenSim.config.cache_policy import PRESETS
+from TokenSim.errors import OutOfBlocksError
 from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, conversation_id
 

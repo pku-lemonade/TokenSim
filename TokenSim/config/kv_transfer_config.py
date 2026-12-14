@@ -3,8 +3,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from pydantic.dataclasses import dataclass, Field
 from pydantic import ConfigDict
+from pydantic.dataclasses import Field, dataclass
 
 from TokenSim.config.constants import KV_TRANSFER_ROLES, WORKER_ROLES
 from TokenSim.errors import ConfigurationError

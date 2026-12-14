@@ -3,6 +3,7 @@
 import math
 import unittest
 
+from tests.support.hardware import make_device, make_model
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.operator_table import (
     OperatorResolver,
@@ -19,7 +20,6 @@ from TokenSim.operator_data.package import (
     PackageMeta,
     SourceRecord,
 )
-from tests.support.hardware import make_device, make_model
 
 
 class LookupGrowthTest(unittest.TestCase):

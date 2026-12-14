@@ -1,23 +1,11 @@
 """Independent request streams use native PP resources and resident KV leases."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import simpy
-
-from TokenSim.comm.endpoints import EndpointResources
-from TokenSim.execution.resident import build_model_runtime
-from TokenSim.deployment.layout.compiler import compile_rank_layout
-from TokenSim.workload.cohorts.handoff import execute_handoff, plan_handoff
-from TokenSim.workload.cohorts.metrics import steady_metrics
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.workload.request import Request
-from TokenSim.workload.session import Session
-from TokenSim.hardware.placement import build_topology_placement
-from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
@@ -27,6 +15,17 @@ from tests.protocol.support.execution import (
 )
 from tests.protocol.support.model import _moe, _runtime_hardware
 from tests.protocol.support.pipeline import cluster_document, pipeline_cluster
+from TokenSim.comm.endpoints import EndpointResources
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.resident import build_model_runtime
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.latency.operator_table import OperatorTableLatencyBackend
+from TokenSim.workload.cohorts import Cohort
+from TokenSim.workload.cohorts.handoff import execute_handoff, plan_handoff
+from TokenSim.workload.cohorts.metrics import steady_metrics
+from TokenSim.workload.request import Request
+from TokenSim.workload.session import Session
 
 
 class CohortServingTest(unittest.TestCase):

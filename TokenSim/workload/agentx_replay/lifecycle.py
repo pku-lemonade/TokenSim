@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import simpy
+
 from TokenSim.errors import SimulationStateError
 from TokenSim.workload.request import Request
-from .records import engine_hashes, ReplaySample, TraceTurn
+
+from .records import ReplaySample, TraceTurn, engine_hashes
 
 
 class RequestLifecycle:

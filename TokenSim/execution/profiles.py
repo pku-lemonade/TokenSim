@@ -1,9 +1,9 @@
 """Calibration and host service contracts for one compiled deployment."""
 
+from TokenSim.errors import ConfigurationError
 from TokenSim.latency.calibration.host import HostOverheadProfile, runtime_fingerprint
 from TokenSim.latency.calibration.routing import RoutingReplay
 from TokenSim.latency.calibration.services import OperationServiceProfile
-from TokenSim.errors import ConfigurationError
 
 
 def configure_services(self, worker_configs):

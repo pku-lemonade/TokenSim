@@ -8,17 +8,17 @@ silently producing a latency for an impossible placement.
 """
 
 from __future__ import annotations
-from TokenSim.dtypes import CAST_OPERATIONS
 
 from typing import Any, Mapping
 
+from TokenSim.dtypes import CAST_OPERATIONS
 from TokenSim.hardware.device import DeviceSpec
 from TokenSim.operator_data.analytical.base import (
     AnalyticalEstimate,
     Calibration,
-    register_model,
     roofline_estimate,
 )
+from TokenSim.operator_data.analytical.lp30 import estimate_lp30
 from TokenSim.operator_data.workload import work_for_table
 
 
@@ -36,8 +36,6 @@ class GroqTSPModel:
         calibration = calibration or Calibration()
         params = device.analytical
         if device.lpx_pipeline is not None:
-            from TokenSim.operator_data.analytical.lp30 import estimate_lp30
-
             return estimate_lp30(table, key, device, calibration)
         sram = device.on_chip_memory_bytes or device.memory_capacity_bytes
         bandwidth = (
@@ -110,6 +108,3 @@ class GroqTSPModel:
                 "packed_dequant_time_us": vector_time * 1e6,
             },
         )
-
-
-register_model(GroqTSPModel())

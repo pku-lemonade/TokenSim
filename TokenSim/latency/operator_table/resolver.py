@@ -1,6 +1,7 @@
 """Primitive operator resolution for ordinary and AF serving."""
 
 from typing import Any, Iterable, Mapping
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import DeviceSpec
 from TokenSim.operator_data.analytical import Calibration, analytical_model_for
@@ -14,7 +15,8 @@ from TokenSim.operator_data.lookup import (
 )
 from TokenSim.operator_data.package import OperatorDataPackage
 from TokenSim.utils import BoundedCache
-from .stats import OperatorStats, OperatorEstimate
+
+from .stats import OperatorEstimate, OperatorStats
 
 
 class OperatorResolver:

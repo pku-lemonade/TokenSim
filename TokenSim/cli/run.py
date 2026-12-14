@@ -8,7 +8,9 @@ from TokenSim.config.router_config import load_router_mapping
 from TokenSim.deployment import Deployment
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
-from TokenSim.simulation import Simulation, Workload
+from TokenSim.simulation import Simulation
+from TokenSim.workload.spec import Workload
+
 from .configuration import build_parallel_config, simulation_config
 
 ROOT = Path(__file__).resolve().parents[2]

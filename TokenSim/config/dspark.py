@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, dataclass
 
-from TokenSim.config.validation import integer, boolean
+from TokenSim.config.validation import boolean, integer
 from TokenSim.errors import ConfigurationError
 
 

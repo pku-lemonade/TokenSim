@@ -28,16 +28,19 @@ wideep_*moe_perf           moe (backfill only)         wide-EP expert kernels
 
 from __future__ import annotations
 
-
-from .system import import_aiconfigurator_system
 from .discovery import (
-    _map_dtype,
-    _read_parquet,
-    _has_table,
-    _version_key,
-    _latest_version,
-    _select,
-    _candidates,
-    _version_label,
-    _system_gpus_per_node,
+    _candidates as _candidates,
+    _has_table as _has_table,
+    _latest_version as _latest_version,
+    _map_dtype as _map_dtype,
+    _read_parquet as _read_parquet,
+    _select as _select,
+    _system_gpus_per_node as _system_gpus_per_node,
+    _version_key as _version_key,
+    _version_label as _version_label,
 )
+from .system import import_aiconfigurator_system
+
+__all__ = [
+    "import_aiconfigurator_system",
+]

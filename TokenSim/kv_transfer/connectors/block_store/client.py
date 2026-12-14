@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from functools import cached_property
 import json
+from functools import cached_property
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
 from TokenSim.errors import ConfigurationError
-from TokenSim.workload.request import Request
+from TokenSim.kv_transfer.connectors.base import BaseKVConnector
 from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.pool_key import PoolKey, pool_keys_for_request
 from TokenSim.mooncake.service import get_mooncake_service
-
-from ..base import BaseKVConnector
+from TokenSim.workload.request import Request
 
 
 class UniformStoreClient(BaseKVConnector):

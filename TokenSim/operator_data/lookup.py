@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Mapping
-
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 from TokenSim.config.validation import boolean, number
 from TokenSim.errors import ConfigurationError

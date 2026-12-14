@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Mapping
-from TokenSim.operator_data.package import SourceRecord
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import Path
+from typing import Any, Mapping
+
+from TokenSim.operator_data.package import SourceRecord
 
 
 @dataclass

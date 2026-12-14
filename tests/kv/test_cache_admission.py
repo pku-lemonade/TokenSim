@@ -1,12 +1,12 @@
 """Physical KV budgets, admission quotas, and waiting-queue progress."""
 
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace as NS
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace as NS
 
 from TokenSim.block.block import Device, PhysicalTokenBlock
 from TokenSim.block.pool.free_queue import FreeBlockQueue
@@ -14,15 +14,15 @@ from TokenSim.block.pool.priority_queue import PriorityFreeMap
 from TokenSim.cli import build_parser
 from TokenSim.cli.run import main
 from TokenSim.config.cache_config import CacheConfig
+from TokenSim.config.cache_policy import PRESETS
 from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
-from TokenSim.config.cache_policy import PRESETS
 from TokenSim.kv_transfer.policies.native import NativeCacheController
-from TokenSim.kv_transfer.policies.quota import should_defer
+from TokenSim.kv_transfer.policies.quota import maximum_slots, session_id, should_defer
 from TokenSim.kv_transfer.policies.retention import RetentionRegistry
-from TokenSim.workload.request import Request
 from TokenSim.scheduler.paged_scheduling import PagedSchedulingMixin
+from TokenSim.workload.request import Request
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,9 +55,6 @@ class ByteBudgetTest(unittest.TestCase):
         )
 
     def test_decode_growth_does_not_reserve_the_global_prefill_envelope(self):
-        from types import SimpleNamespace as NS
-        from TokenSim.kv_transfer.policies.quota import maximum_slots
-
         cache = self.cache(kv_cache_memory_bytes=10 * (1 << 30))
         layout = cache.hybrid_layout
         scheduler = NS(
@@ -136,8 +133,6 @@ class CacheQuotaTest(unittest.TestCase):
         )
 
     def test_play_identity_groups_parent_and_child_without_salt(self):
-        from TokenSim.kv_transfer.policies.quota import session_id
-
         parent, child = self.request(0), self.request(1)
         for req in (parent, child):
             req.cache_salt = None

@@ -1,8 +1,8 @@
 """Deployment-bound observations of KV bytes after runtime reservations."""
 
+import json
 from dataclasses import asdict, dataclass, is_dataclass
 from hashlib import sha256
-import json
 from pathlib import Path
 
 from TokenSim.config.moe_execution import MoEExecutionConfig

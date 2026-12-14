@@ -4,8 +4,8 @@ from copy import deepcopy
 from dataclasses import asdict
 from types import SimpleNamespace
 
-from TokenSim.config.cluster_config import ClusterConfig
 from tests.protocol.support.config import _cluster
+from TokenSim.config.cluster_config import ClusterConfig
 
 
 def cluster_document(cluster):

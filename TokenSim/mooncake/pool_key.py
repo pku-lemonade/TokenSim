@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from functools import cached_property
-import json
 
 from TokenSim.block.prefix_cache import build_prefix_keys, next_parent_hash
 from TokenSim.config.parallel_config import ParallelRankInfo

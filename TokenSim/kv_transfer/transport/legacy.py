@@ -3,13 +3,14 @@
 from itertools import groupby
 from math import ceil
 
+from TokenSim.deployment.kv import payload_bytes
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
 from TokenSim.kv_transfer.connectors.metadata import KVConnectorMetadata
 from TokenSim.kv_transfer.connectors.mooncake import MooncakeConnector
 from TokenSim.kv_transfer.connectors.noop import NoopConnector
 from TokenSim.kv_transfer.connectors.p2p import P2PConnector
-from TokenSim.deployment.kv import payload_bytes
+from TokenSim.scheduler.status import Task, WorkerStatus
 
 from .lifecycle import select_decode_target
 from .pages import UniformHandoff
@@ -137,8 +138,6 @@ class BlockingHandoff(UniformHandoff):
                 self._begin(req, sender, target, batch=group)
 
     def _transfer(self, job):
-        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
-
         if not (yield from self._reserve(job)):
             return
         target = job["target"]

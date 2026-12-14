@@ -1,9 +1,14 @@
 """Compile physical rank components and per-stage KV partitions."""
 
-from TokenSim.deployment.layout.memory import _components_for_binding
-from TokenSim.deployment.layout.layer_kv import layer_kv_partitions
-from TokenSim.deployment.layout.component_storage import stored_components
 from TokenSim.config.cache_config import stage_layer_range
+from TokenSim.deployment.layout.component_storage import stored_components
+from TokenSim.deployment.layout.compressed import (
+    components_for_rank,
+    compressed_layout,
+    compressed_partitions,
+)
+from TokenSim.deployment.layout.layer_kv import layer_kv_partitions
+from TokenSim.deployment.layout.memory import _components_for_binding
 from TokenSim.errors import ConfigurationError
 from TokenSim.moe.placement import _assign_experts
 
@@ -24,12 +29,6 @@ def compile_rank_components(
     router_location,
 ):
     preliminary, kv_by_rank, component_by_id = [], {}, {}
-    from TokenSim.deployment.layout.compressed import (
-        compressed_layout,
-        compressed_partitions,
-        components_for_rank,
-    )
-
     packed_reports = {}
     layout = compressed_layout(model, block_size, max(1, block_size))
     for domain in domains:

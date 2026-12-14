@@ -1,7 +1,7 @@
 """HBF parameters and operation-size bandwidth curves owned by this plugin."""
 
-from dataclasses import asdict, dataclass
 import math
+from dataclasses import asdict, dataclass
 
 from TokenSim.config.validation import integer, number
 from TokenSim.storage import IOCost, IORequest

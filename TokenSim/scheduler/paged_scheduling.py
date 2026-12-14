@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from collections import deque
+from dataclasses import dataclass, field
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.workload.request import Request, RequestStatus
 from TokenSim.scheduler.async_admission import has_handoff_prefix, resume_uniform
+from TokenSim.workload.request import Request, RequestStatus
 
 
 @dataclass

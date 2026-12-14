@@ -1,18 +1,18 @@
 """Validated operation and transport service profiles."""
 
-from collections.abc import Mapping
 import math
+from collections.abc import Mapping
 
-from TokenSim.latency.estimates import ConfigurationOwner, freeze, snapshot
+from TokenSim.config.protocol.encoding import encode_eager_control
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.domains import MODEL_VERSION
 from TokenSim.latency.calibration.host import (
     _bounds,
     _nonnegative,
     _plain,
     content_fingerprint,
 )
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.domains import MODEL_VERSION
-
+from TokenSim.latency.estimates import ConfigurationOwner, freeze, snapshot
 
 CONTROL_OPERATIONS = {
     "h2d": ("control_h2d_us", "control_staging"),
@@ -190,8 +190,6 @@ class OperationServiceProfile:
                 raise ConfigurationError("invalid operation statistics")
 
     def validate_workload(self, requests, phase):
-        from TokenSim.execution.control import encode_eager_control
-
         if (
             phase != "decode"
             or not self.batch_range[0] <= len(requests) <= self.batch_range[1]

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from typing import Any
+
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.workload.request import Request
-from TokenSim.mooncake import PoolKey
-from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
-from ..metadata import (
+from TokenSim.kv_transfer.connectors.metadata import (
     ConnectorTransferPlan,
     KVConnectorMetadata,
     KVConnectorWorkerMetadata,
 )
+from TokenSim.mooncake import PoolKey
+from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
+from TokenSim.workload.request import Request
+
 from .client import UniformStoreClient
 from .plans import BlockTransferPlans
 

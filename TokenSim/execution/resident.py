@@ -6,20 +6,19 @@ from typing import Any
 
 import simpy
 
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.deployment.layout.plan import RankLayout
-from TokenSim.deployment.compiler import bind_devices
+from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
+from TokenSim.config.model_config import ModelSpec
 from TokenSim.config.simulation import SimulationConfig
+from TokenSim.deployment.compiler import bind_devices
+from TokenSim.deployment.layout.plan import RankLayout
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware import HardwareContext
+from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.trace.archive import ArchivedTraceRecorder
 from TokenSim.trace.config import TraceConfig
 from TokenSim.trace.formats import make_trace_recorder, validate_trace_format
 from TokenSim.trace.transient import ValidationTraceRecorder
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.config.cluster_config import WorkerConfig
-from TokenSim.config.model_config import ModelSpec
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware import HardwareContext
-from TokenSim.hardware.topology import TopologyPlacement
+from TokenSim.workload.cohorts import Cohort
 
 
 @dataclass

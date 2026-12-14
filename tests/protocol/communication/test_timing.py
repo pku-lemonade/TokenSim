@@ -2,27 +2,14 @@
 
 from __future__ import annotations
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import simpy
 
-from TokenSim.execution.dependencies import run_dag
-from TokenSim.comm.resources import ResourceRegistry
-from TokenSim.execution.executor import Executor
-from TokenSim.deployment.planning.batching import Microbatch
-from TokenSim.deployment.planning.dependencies import OperationGroup
-from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
-from TokenSim.latency.rank.operator_table import TopologyTransferProvider
-from TokenSim.latency.rank.queries import ServiceEstimate
-from TokenSim.config.protocol.communication import AFCommunicationTimingConfig
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.hardware.domains import CommunicationDomainConfig
-from TokenSim.hardware.placement import build_topology_placement
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
     af_test_hardware,
@@ -30,6 +17,19 @@ from tests.protocol.support.execution import (
     execution_plan,
 )
 from tests.protocol.support.model import _transfer_query
+from TokenSim.comm.resources import ResourceRegistry
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.protocol.communication import AFCommunicationTimingConfig
+from TokenSim.deployment.planning.batching import Microbatch
+from TokenSim.deployment.planning.dependencies import OperationGroup
+from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.dependencies import run_dag
+from TokenSim.execution.executor import Executor
+from TokenSim.hardware.domains import CommunicationDomainConfig
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.latency.rank.operator_table import TopologyTransferProvider
+from TokenSim.latency.rank.queries import ServiceEstimate
 
 
 class ZeroCompute:

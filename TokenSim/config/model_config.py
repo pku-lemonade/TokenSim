@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field, fields
-from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
-from TokenSim.errors import ConfigurationError
+from TokenSim.config.attention_model import AttentionModelMixin
 from TokenSim.config.components import (
-    TransformerComponents,
     ModelLayerSpec,
     TransformerBlockLayout,
+    TransformerComponents,
 )
-from TokenSim.hardware._yaml import load_yaml_mapping, require
-from TokenSim.hardware.device import normalize_dtype
-from TokenSim.moe.config import MoEModelConfig
-from TokenSim.mla import MLADimensions
-from TokenSim.config.attention_model import AttentionModelMixin
-from TokenSim.config.validation import integer, boolean
 from TokenSim.config.dspark import DSparkConfig
+from TokenSim.config.validation import boolean, integer
+from TokenSim.config.weight_memory import packed_weight_memory
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware._yaml import require
+from TokenSim.hardware.device import normalize_dtype
+from TokenSim.mla import MLADimensions
+from TokenSim.moe.config import MoEModelConfig
 
 GATED_ACTIVATIONS = {"swiglu", "geglu", "reglu"}
 ACTIVATIONS = GATED_ACTIVATIONS | {"gelu", "relu", "silu"}
@@ -230,9 +232,6 @@ class ModelSpec(AttentionModelMixin):
 
     def cache_signature(self) -> str:
         """Architecture/precision identity, independent of timing data bindings."""
-        import json
-        import hashlib
-
         shape = self.to_dict()
         for name in ("operator_modules", "total_params"):
             shape.pop(name)
@@ -267,8 +266,6 @@ class ModelSpec(AttentionModelMixin):
 
     def total_params(self) -> int:
         if self.components is not None:
-            from TokenSim.config.weight_memory import packed_weight_memory
-
             return packed_weight_memory(self)["parameter_elements"]
         moe_layers = len(self.moe_layer_indices())
         dense_layers = self.num_layers - moe_layers
@@ -490,4 +487,10 @@ class ModelSpec(AttentionModelMixin):
         }
 
 
-from TokenSim.config.model_catalog import ModelCatalog
+def __getattr__(name):
+    if name == "ModelCatalog":
+        # deferred initialization: Support the legacy lookup after ModelSpec is defined.
+        from .model_catalog import ModelCatalog  # noqa: PLC0415
+
+        return ModelCatalog
+    raise AttributeError(name)

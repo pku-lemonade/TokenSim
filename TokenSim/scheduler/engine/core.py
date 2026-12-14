@@ -2,31 +2,49 @@
 
 from __future__ import annotations
 
-from TokenSim.kv_transfer.connectors.base import flatten_connectors
-from TokenSim.config.simulation import SimulationConfig
 import logging
+
 import simpy
+
 from TokenSim.config.config import ClusterConfig, KVTransferConfig, ParallelConfig
+from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.workload_config import WorkloadConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.kv_transfer import ConnectorStats
-from TokenSim.hardware import HardwareContext
 from TokenSim.deployment import Deployment
 from TokenSim.deployment.compiler import compile_plan
-from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.hardware import HardwareContext
+from TokenSim.kv_transfer.connectors.base import flatten_connectors
+from TokenSim.kv_transfer.connectors.metadata import ConnectorStats
+from TokenSim.kv_transfer.policies.native import NativeCacheController
+from TokenSim.kv_transfer.policies.uniform import attach_uniform_controller
+from TokenSim.kv_transfer.transport.uniform import build_pd_handoff
+from TokenSim.latency.operator_table.stats import OperatorStats
+from TokenSim.moe import build_expert_placement
+from TokenSim.moe.stats import MoEStats
+from TokenSim.mooncake.metrics import MooncakeStats
+from TokenSim.parallel import ParallelStats
 from TokenSim.scheduler.routing import (
     BalancedLoadWorkerPool,
     DataParallelWorkerPool,
     LeastGpuMemoryWorkerPool,
     RoundRobinWorkerPool,
 )
+from TokenSim.scheduler.routing.consistent_hash import (
+    ConsistentHashRouter,
+    FixedWorkerRouter,
+)
 from TokenSim.scheduler.routing.policies import replica_key
-from TokenSim.moe import build_expert_placement
-from TokenSim.config.model_config import ModelSpec
-from .messages import Task, Worker, RequestCompletionDebugPrinter
+from TokenSim.trace.rank_metrics import summarize_iteration
+from TokenSim.trace.session import TraceSession
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import TimingRecorder
+
+from .messages import RequestCompletionDebugPrinter, Task, Worker
+from .replicas import validate_request_capacity
+from .serving_domains import build_dp_coordinator
 from .worker import LLMWorker
 from .workers import initialize_workers
-from .replicas import validate_request_capacity
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +68,6 @@ class LLMEngine(Worker):
         config = config or SimulationConfig()
         self.config = config
         self.workload_config = workload_config or WorkloadConfig()
-        from TokenSim.workload.request_time import TimingRecorder
-
         self.timing_recorder = TimingRecorder()
         super().__init__(env, -1)
 
@@ -122,14 +138,10 @@ class LLMEngine(Worker):
         self.failure_event = self.env.event()
         self.router = None
         if config.router_policy == "consistent_hash":
-            from TokenSim.scheduler.routing.consistent_hash import ConsistentHashRouter
-
             self.router = ConsistentHashRouter(
                 self.prefill_workers.workers, backend_url=config.router_backend_url
             )
         elif config.router_policy == "fixed_mapping":
-            from TokenSim.scheduler.routing.consistent_hash import FixedWorkerRouter
-
             self.router = FixedWorkerRouter(
                 self.prefill_workers.workers,
                 config.router_mapping or {},
@@ -141,24 +153,14 @@ class LLMEngine(Worker):
             )
         self.dp_coordinator = None
         if config.dp_lockstep:
-            from .serving_domains import build_dp_coordinator
-
             self.dp_coordinator = build_dp_coordinator(self)
         self.trace_session = None
-        from TokenSim.kv_transfer.transport.uniform import build_pd_handoff
-
         self.pd_handoff = build_pd_handoff(self, kv_transfer_config)
         if config.trace.enabled:
-            from TokenSim.trace.session import TraceSession
-
             self.trace_session = TraceSession(self)
         self.cache_controller = None
         if config.cache_policy != "apc":
-            from TokenSim.kv_transfer.policies.native import NativeCacheController
-
             self.cache_controller = NativeCacheController(self)
-        from TokenSim.kv_transfer.policies.uniform import attach_uniform_controller
-
         attach_uniform_controller(self)
         self.action = self.env.process(self.run())
 
@@ -182,11 +184,6 @@ class LLMEngine(Worker):
 
     def reset_profile_stats(self) -> None:
         """Reset counters after warmup while retaining caches and routing affinity."""
-        from TokenSim.kv_transfer.connectors.metadata import ConnectorStats
-        from TokenSim.moe.stats import MoEStats
-        from TokenSim.mooncake.metrics import MooncakeStats
-        from TokenSim.parallel import ParallelStats
-
         self.timing_recorder.reset()
         if self.trace_session is not None:
             self.trace_session.set_run_phase("profiling")
@@ -203,8 +200,6 @@ class LLMEngine(Worker):
         seen_mooncake_stats: set[int] = set()
         for worker in self.workers:
             if hasattr(worker, "operation_resolver"):
-                from TokenSim.latency.operator_table.stats import OperatorStats
-
                 worker.operation_resolver.stats = OperatorStats()
                 worker.missing_report = worker.operation_resolver.stats.missing
         for worker in self.request_workers:
@@ -355,8 +350,6 @@ class LLMEngine(Worker):
         else:
             self.af_iteration_count += 1
             if self.executor.trace.enabled:
-                from TokenSim.trace.rank_metrics import summarize_iteration
-
                 self.af_iteration_summaries.append(
                     dict(
                         summarize_iteration(self.executor.trace, iteration),

@@ -5,16 +5,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
 import numpy as np
+
 from .records import (
     _EPSILON_SECONDS,
-    _NormalRequestT,
-    IndexedRequest,
-    _req_end,
-    _np_lcp,
-    ChainFork,
     AgentChain,
     ChainDetectionResult,
+    ChainFork,
+    IndexedRequest,
+    _NormalRequestT,
+    _np_lcp,
+    _req_end,
 )
 from .seams import _resolve_seams
 

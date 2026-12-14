@@ -1,16 +1,16 @@
 """Explicit compressed attention MTP passes; measured primitives and named analytical gaps."""
 
-from collections import Counter
 import math
+from collections import Counter
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.latency.base import query_tokens, roofline_latency_us
-from TokenSim.latency.attention_work import causal_limited_pairs
-from TokenSim.latency.projection import attention_projections
-from TokenSim.latency.output import ResidualOutputEstimator
-from TokenSim.latency.residual import ResidualMixingEstimator
-from TokenSim.latency.moe import MegaMoEEstimator
 from TokenSim.execution.forward import ForwardPass, RankShape, uniform_decode_rows
+from TokenSim.latency.attention_work import causal_limited_pairs
+from TokenSim.latency.base import query_tokens, roofline_latency_us
+from TokenSim.latency.moe import MegaMoEEstimator
+from TokenSim.latency.output import ResidualOutputEstimator
+from TokenSim.latency.projection import attention_projections
+from TokenSim.latency.residual import ResidualMixingEstimator
 
 
 class SpeculativeEstimator:

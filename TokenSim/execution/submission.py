@@ -7,9 +7,9 @@ from typing import Any
 
 from TokenSim.deployment.planning.batching import (
     Iteration,
+    request_batches,
     request_work,
     validate_submission,
-    request_batches,
 )
 from TokenSim.errors import ConfigurationError
 

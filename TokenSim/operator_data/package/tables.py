@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import csv
 import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+
 from TokenSim.operator_data.schema import (
+    ELEMENTWISE_OPS,
     TABLE_SPECS,
     TableSpec,
-    ELEMENTWISE_OPS,
 )
-from .metadata import PackageMeta, OperatorDataValidationError
+
+from .metadata import OperatorDataValidationError, PackageMeta
 
 
 def validate_rows(
@@ -122,7 +125,8 @@ def _read_table(root: Path, filename: str) -> list[dict[str, Any]] | None:
     csv_path = parquet_path.with_suffix(".csv")
     if parquet_path.is_file():
         try:
-            import pyarrow.parquet as pq
+            # deferred optional: CSV tables work without Parquet support.
+            import pyarrow.parquet as pq  # noqa: PLC0415
         except ImportError as exc:  # pragma: no cover
             raise OperatorDataValidationError(
                 "reading parquet operator tables requires pyarrow; install project requirements"
@@ -134,8 +138,6 @@ def _read_table(root: Path, filename: str) -> list[dict[str, Any]] | None:
                 f"failed to read {parquet_path}: {exc}"
             ) from exc
     if csv_path.is_file():
-        import csv
-
         with csv_path.open(newline="", encoding="utf-8") as handle:
             return [dict(row) for row in csv.DictReader(handle)]
     return None
@@ -153,11 +155,10 @@ def _write_table(
         extra = tuple(dict.fromkeys(k for row in rows for k in row if k not in columns))
         columns = columns + extra
     try:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
+        # deferred optional: CSV tables work without Parquet support.
+        import pyarrow as pa  # noqa: PLC0415
+        import pyarrow.parquet as pq  # noqa: PLC0415
     except ImportError:  # pragma: no cover - fall back to CSV
-        import csv
-
         with path.with_suffix(".csv").open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(columns))
             writer.writeheader()

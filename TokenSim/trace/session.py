@@ -1,20 +1,21 @@
 """Engine-owned recording sessions installed only when tracing is enabled."""
 
+import math
 from dataclasses import replace
 from itertools import chain
-import math
 from pathlib import Path
 
 from TokenSim.errors import SimulationStateError
-from TokenSim.trace.archive import ArchivedTraceRecorder
-from TokenSim.trace.iterations import IterationObserver
-from TokenSim.trace.pd_scope import EndpointTransferObserver
-from TokenSim.latency.operator_table.segments import Segment
 from TokenSim.latency.operator_table.forward_capture import ForwardCapture
+from TokenSim.latency.operator_table.segments import Segment
+from TokenSim.trace.archive import ArchivedTraceRecorder
 from TokenSim.trace.events import TraceEvent, forward_metadata
 from TokenSim.trace.formats import write_trace
-from TokenSim.trace.transient import ValidationTraceRecorder
+from TokenSim.trace.iterations import IterationObserver
+from TokenSim.trace.pd_scope import EndpointTransferObserver
 from TokenSim.trace.transfers import TransferObserver
+from TokenSim.trace.transient import ValidationTraceRecorder
+from TokenSim.trace.views import expand_af_events
 
 
 class TraceSession:
@@ -289,8 +290,6 @@ class TraceSession:
     def events(self):
         if self.closed:
             raise SimulationStateError("trace session is closed")
-        from TokenSim.trace.views import expand_af_events
-
         self.endpoint_transfers.sync()
         af = (
             self.engine.executor

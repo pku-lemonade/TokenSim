@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import math
+from collections import Counter
 
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.domains import MODEL_VERSION
 from TokenSim.latency.estimates import cached_estimate, cached_phase_estimate
-from TokenSim.latency.rank.compute import (
+from TokenSim.latency.rank.provenance import (
     _compose_dataset_version,
     _compose_source_id,
     _worst_match,
 )
 from TokenSim.latency.rank.queries import ServiceEstimate, TransferQuery
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.domains import MODEL_VERSION
-
 
 TRANSFER_OPERATIONS = (
     "af_a_to_f",

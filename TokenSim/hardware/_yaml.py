@@ -4,16 +4,12 @@ import math
 from pathlib import Path
 from typing import Any, Mapping
 
+import yaml
+
 from TokenSim.errors import ConfigurationError
 
 
 def load_yaml_mapping(path: str | Path) -> dict[str, Any]:
-    try:
-        import yaml
-    except ImportError as exc:  # pragma: no cover - dependency guard
-        raise ConfigurationError(
-            "YAML catalogs require PyYAML; install project requirements"
-        ) from exc
     path = Path(path)
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))

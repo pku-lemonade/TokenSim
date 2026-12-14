@@ -6,9 +6,9 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
+
 from TokenSim.operator_data.coverage import MissingShapeReport
 from TokenSim.operator_data.lookup import MissingOperatorDataError
-
 
 logger = logging.getLogger(__name__)
 

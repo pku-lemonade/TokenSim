@@ -9,6 +9,15 @@ from typing import Any
 from pydantic import ConfigDict, field_validator
 from pydantic.dataclasses import Field, dataclass
 
+from TokenSim.config.constants import (
+    LEGACY_ROLE_CAPABILITIES,
+    WORKER_CAPABILITIES,
+    WORKER_CAPABILITY_ORDER,
+    WORKER_ROLE_PREFIXES,
+    WORKER_ROLES,
+)
+from TokenSim.config.kv_transfer_config import KVTransferConfig
+from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.config.protocol.domains import (
     DomainRankMapping,
     ExecutionDomainConfig,
@@ -17,15 +26,7 @@ from TokenSim.config.protocol.domains import (
 from TokenSim.config.protocol.settings import AFConfig
 from TokenSim.config.protocol.topology import ClusterTopologyMixin
 from TokenSim.config.protocol.validation import ClusterDomainValidationMixin
-from TokenSim.config.constants import (
-    LEGACY_ROLE_CAPABILITIES,
-    WORKER_CAPABILITIES,
-    WORKER_CAPABILITY_ORDER,
-    WORKER_ROLES,
-    WORKER_ROLE_PREFIXES,
-)
-from TokenSim.config.kv_transfer_config import KVTransferConfig
-from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
+from TokenSim.config.serving_domains import assign_domain_ranks
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 
@@ -325,8 +326,6 @@ class ClusterConfig(ClusterTopologyMixin, ClusterDomainValidationMixin):
             parallel_config or self.parallel_config or ParallelConfig.default()
         )
         if any(w.parallel_config is not None for w in workers):
-            from TokenSim.config.serving_domains import assign_domain_ranks
-
             return assign_domain_ranks(self, workers, effective_config)
         if not self.af.enabled:
             owners = [w for w in workers if w.capabilities != ("compute",)]

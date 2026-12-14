@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import InitVar
 import math
+from dataclasses import InitVar
 from typing import Any, Literal
 
 from pydantic import field_validator, model_validator

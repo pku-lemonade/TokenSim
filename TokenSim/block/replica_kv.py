@@ -6,10 +6,10 @@ import copy
 from dataclasses import replace
 from typing import Any, Mapping
 
-from TokenSim.deployment.layout.plan import RankLayout
-from TokenSim.deployment.layout.records import ReplicaLayout, RankKey
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.kv_cache_manager import PrefixReusePlan
+from TokenSim.deployment.layout.plan import RankLayout
+from TokenSim.deployment.layout.records import RankKey, ReplicaLayout
 from TokenSim.errors import ConfigurationError, OutOfBlocksError, SimulationStateError
 from TokenSim.workload.request import Request
 

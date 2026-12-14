@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
 from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.config.protocol.settings import AFConfig
-from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
 
 
 def _full_link(**overrides) -> AFLinkConfig:

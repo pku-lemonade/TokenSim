@@ -2,10 +2,8 @@
 
 import unittest
 
-from TokenSim.workload.request import Request
-
-
 from tests.support.grouped_handoff import setup
+from TokenSim.workload.request import Request
 
 
 class GroupedPDHandoffTest(unittest.TestCase):

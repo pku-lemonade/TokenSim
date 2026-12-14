@@ -9,8 +9,7 @@ from tempfile import NamedTemporaryFile
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.profiler.reporting import _publish
-from TokenSim.profiler.timeline import prepare_timeline, pack_tracks, bar_record
-
+from TokenSim.profiler.timeline import bar_record, pack_tracks, prepare_timeline
 
 COLORS = {
     "GEMM": "#5688c7",
@@ -79,7 +78,8 @@ def _save(figure, path, dpi):
 
 
 def _draw_panel(ax, tracks, selection, renderer, properties, scale):
-    from matplotlib.patches import Rectangle
+    # deferred optional: Only timeline rendering needs the plot extra.
+    from matplotlib.patches import Rectangle  # noqa: PLC0415
 
     lower, upper = selection["start_us"], selection["end_us"]
     records = []
@@ -176,12 +176,13 @@ def _render(
     profiled_label=DEFAULT_PROFILED_LABEL,
 ):
     try:
-        import matplotlib
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
-        from matplotlib.figure import Figure
-        from matplotlib.font_manager import FontProperties
-        from matplotlib.patches import Patch
-        from matplotlib.ticker import MaxNLocator
+        # deferred optional: Only timeline rendering needs the plot extra.
+        import matplotlib  # noqa: PLC0415
+        from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: PLC0415
+        from matplotlib.figure import Figure  # noqa: PLC0415
+        from matplotlib.font_manager import FontProperties  # noqa: PLC0415
+        from matplotlib.patches import Patch  # noqa: PLC0415
+        from matplotlib.ticker import MaxNLocator  # noqa: PLC0415
     except ImportError as error:
         raise ConfigurationError(
             "image export requires pip install 'tokensim[plot]'"

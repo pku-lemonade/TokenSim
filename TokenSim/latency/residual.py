@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass
 
-from TokenSim.utils import BoundedCache
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.lookup import (
     LookupPolicy,
     MissingOperatorDataError,
     OperatorLookup,
 )
+from TokenSim.utils import BoundedCache
 
 
 @dataclass(frozen=True)

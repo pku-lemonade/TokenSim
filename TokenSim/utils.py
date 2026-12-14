@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 import random
+
 import numpy as np
 
 from TokenSim.errors import ConfigurationError

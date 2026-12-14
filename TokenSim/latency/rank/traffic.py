@@ -5,13 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, Mapping, Sequence
 
-from TokenSim.latency.estimates import (
-    HardwareSnapshot,
-    cached_plan,
-    initialize_cache,
-    snapshot,
-)
-from TokenSim.latency.rank.queries import ServiceEstimate, TransferQuery
 from TokenSim.comm.collective_types import ALGORITHMS
 from TokenSim.comm.flat_collectives import flat_collective
 from TokenSim.comm.traffic import (
@@ -19,16 +12,24 @@ from TokenSim.comm.traffic import (
     collective_plan,
     point_to_point_plan,
     validate_all_to_all_parameters,
-    validated_bytes,
 )
+from TokenSim.comm.traffic_types import validated_bytes
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import normalize_dtype
 from TokenSim.hardware.domains import (
-    CommunicationDomainConfig,
     MODEL_VERSION,
+    CommunicationDomainConfig,
     physical_domain_config,
 )
 from TokenSim.hardware.placement import validate_domain_placement
+from TokenSim.latency.calibration.services import TransportServiceProfile
+from TokenSim.latency.estimates import (
+    HardwareSnapshot,
+    cached_plan,
+    initialize_cache,
+    snapshot,
+)
+from TokenSim.latency.rank.queries import ServiceEstimate, TransferQuery
 
 
 class TransferPlanMixin:
@@ -374,8 +375,6 @@ class TransferPlanMixin:
                 raise ConfigurationError(
                     "measured direct transport profile requires explicit same-node physical domains"
                 )
-            from TokenSim.latency.calibration.services import TransportServiceProfile
-
             transport_profile = TransportServiceProfile(
                 profile,
                 environment=cluster_config.af.calibration_environment,

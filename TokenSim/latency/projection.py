@@ -1,7 +1,9 @@
 """Tensor-parallel projection plans for dense and grouped low-rank attention."""
 
 from dataclasses import dataclass
+from math import ceil
 
+from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.errors import ConfigurationError
 
 
@@ -24,9 +26,6 @@ class Projection:
 def attention_projections(model, tp):
     spec = model.components
     if spec is None:
-        from TokenSim.config.cache_config import local_kv_heads
-        from math import ceil
-
         q = ceil(model.num_attention_heads / tp) * model.head_dim
         kv = (
             model.kv_dim // tp

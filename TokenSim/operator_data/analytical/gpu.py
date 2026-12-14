@@ -6,15 +6,14 @@ replaces with fitted values per device and table.
 """
 
 from __future__ import annotations
-from TokenSim.dtypes import CAST_OPERATIONS
 
 from typing import Any, Mapping
 
+from TokenSim.dtypes import CAST_OPERATIONS
 from TokenSim.hardware.device import DeviceSpec
 from TokenSim.operator_data.analytical.base import (
     AnalyticalEstimate,
     Calibration,
-    register_model,
     roofline_estimate,
 )
 from TokenSim.operator_data.workload import work_for_table
@@ -150,7 +149,3 @@ class GPURooflineModel:
 
 class GenericRooflineModel(GPURooflineModel):
     family = "generic"
-
-
-register_model(GPURooflineModel())
-register_model(GenericRooflineModel())

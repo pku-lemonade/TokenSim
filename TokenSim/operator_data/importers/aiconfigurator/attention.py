@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-
 from .context import ImportContext
 from .discovery import (
+    _candidates,
+    _has_table,
     _map_dtype,
     _read_parquet,
-    _has_table,
-    _candidates,
     _version_label,
 )
 

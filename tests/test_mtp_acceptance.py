@@ -1,24 +1,24 @@
 """Acceptance distributions are reproducible across retries and committed rounds."""
 
-from collections import Counter
 import unittest
+from collections import Counter
+from types import SimpleNamespace
 
 import simpy
 
+from tests.support.hardware import make_device, make_model
+from tests.support.kv import layout
 from TokenSim.cli.arguments import build_parser
 from TokenSim.cli.configuration import simulation_config
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.speculative_execution import MTPAcceptanceConfig
 from TokenSim.errors import ConfigurationError
-from TokenSim.workload.request import Request
-from TokenSim.scheduler.paged_tokens import PagedTokenBudgetMixin
-from TokenSim.scheduler.speculative_acceptance import sample_acceptance
-from TokenSim.scheduler.core import LLMPagedAttnScheduler
-from tests.support.kv import layout
-from types import SimpleNamespace
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 from TokenSim.reporting.stats import get_latency_stats
-from tests.support.hardware import make_device, make_model
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
+from TokenSim.scheduler.paged_tokens import PagedTokenBudgetMixin
+from TokenSim.scheduler.speculative_acceptance import sample_acceptance
+from TokenSim.workload.request import Request
 
 
 class MTPAcceptanceTest(unittest.TestCase):

@@ -1,8 +1,8 @@
 """Uniform and variable-length attention invocation estimates."""
 
 from collections import Counter
-
 from dataclasses import replace
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.ragged_attention import generation_attention_query
 

@@ -4,10 +4,10 @@ from collections.abc import Mapping, Sequence
 from heapq import merge
 from operator import index as integer_index
 
+from TokenSim.errors import SimulationStateError
 from TokenSim.trace.archive_store import TraceArchiveStore
 from TokenSim.trace.history import IndexedEventHistory
 from TokenSim.trace.recorder import TraceRecorder
-from TokenSim.errors import SimulationStateError
 
 
 class ArchivedEventHistory(IndexedEventHistory, Sequence):

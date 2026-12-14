@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from typing import Any
+
 from TokenSim.errors import ConfigurationError
+
 from .context import ImportContext
 from .discovery import (
-    _map_dtype,
-    _read_parquet,
-    _has_table,
-    _select,
-    _candidates,
-    _version_label,
     _A2A_MODE_MAP,
     _OPERATION_MAP,
+    _candidates,
+    _has_table,
+    _map_dtype,
+    _read_parquet,
+    _select,
+    _version_label,
 )
 
 

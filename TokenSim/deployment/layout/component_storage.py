@@ -2,8 +2,8 @@
 
 from dataclasses import replace
 
-from TokenSim.hardware.weight_storage import weight_storage_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.weight_storage import weight_storage_bytes
 
 COMPONENT_OPERATORS = {
     "attention": "attention",

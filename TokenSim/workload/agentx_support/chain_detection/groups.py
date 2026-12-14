@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import heapq
-from .records import _IntervalCand, _req_end, ChainDetectionResult
+
+from .records import ChainDetectionResult, _IntervalCand, _req_end
 
 
 def _overlap_components(cands: list[_IntervalCand]) -> list[list[_IntervalCand]]:

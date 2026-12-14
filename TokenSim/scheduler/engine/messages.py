@@ -2,24 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from itertools import count
-from enum import Enum, auto
 from typing import Any, Optional
-import time
+
 import simpy
+
 from TokenSim.kv_transfer import KVConnectorMetadata
+from TokenSim.scheduler.status import Task as Task, WorkerStatus as WorkerStatus
 from TokenSim.workload.request import Request
 
-
 _message_sequence = count()
-
-
-class Task(Enum):
-    CANCEL = 0
-    ADD = auto()
-    STEP = auto()
-    STOP = auto()
 
 
 @dataclass
@@ -34,12 +28,6 @@ class Message:
 
     def __lt__(self, other: Message):
         return (self.task.value, self.sequence) < (other.task.value, other.sequence)
-
-
-class WorkerStatus(Enum):
-    WAITING = auto()
-    RUNNING = auto()
-    STOPPED = auto()
 
 
 class RequestCompletionDebugPrinter:

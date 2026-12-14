@@ -1,27 +1,28 @@
 """Communication resource, volume and readiness regression contracts."""
 
-from dataclasses import asdict, replace
 import unittest
+from dataclasses import asdict, replace
 
 import simpy
 
+from tests.protocol.support.config import _cluster
+from tests.protocol.support.execution import af_test_hardware
+from tests.protocol.support.observations import execute_hierarchy
+from TokenSim.comm.collective_types import ring_traffic_factor
 from TokenSim.comm.endpoints import EndpointResources
 from TokenSim.comm.resources import DomainScheduler
-from TokenSim.workload.cohorts.metrics import steady_metrics
-from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.comm.traffic import collective_plan, ring_volume
-from TokenSim.comm.traffic_types import TrafficPhase, Transmission
+from TokenSim.comm.traffic import collective_plan
+from TokenSim.comm.traffic_types import TrafficPhase, Transmission, ring_volume
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.domains import CommunicationDomainConfig, transmission_service
+from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.trace.occupancy import validate_resource_capacity
+from TokenSim.trace.rank_metrics import RankTraceEvent
+from TokenSim.workload.cohorts.metrics import steady_metrics
 
 
 class PhysicalInventoryTest(unittest.TestCase):
     def test_four_gpu_nodes_keep_their_real_node_boundaries(self):
-        from TokenSim.hardware.placement import build_topology_placement
-        from tests.protocol.support.config import _cluster
-        from tests.protocol.support.execution import af_test_hardware
-
         cluster = _cluster(a_tp=1, a_dp=4, f_tp=1, f_dp=4, f_ep=4)
         domains = replace(cluster.af.communication_domains, node_size=4, node_count=2)
         cluster = replace(
@@ -59,8 +60,6 @@ class VolumeTest(unittest.TestCase):
         )
 
     def test_numeric_tensor_identity_across_hierarchical_phases(self):
-        from tests.protocol.support.observations import execute_hierarchy
-
         for nodes in (
             {rank: 0 for rank in range(4)},
             {rank: rank // 4 for rank in range(8)},
@@ -96,8 +95,6 @@ class VolumeTest(unittest.TestCase):
                         )
 
     def test_per_rank_and_node_totals(self):
-        from TokenSim.comm.collectives import ring_traffic_factor
-
         for count in (1, 2, 4):
             for operation, expected in (
                 ("all_gather", (count - 1) * 100),
@@ -215,10 +212,6 @@ class DomainFIFOTest(unittest.TestCase):
 
 class PlacementTest(unittest.TestCase):
     def test_automatic_and_override_placement_is_reproducible(self):
-        from tests.protocol.support.execution import af_test_hardware
-        from tests.protocol.support.config import _cluster
-        from TokenSim.hardware.placement import build_topology_placement
-
         cluster = _cluster(a_tp=2, a_dp=1, f_tp=6, f_dp=1)
         for strategy, nodes in (("mixed", 1), ("dedicated", 2)):
             cluster.af.communication_domains = CommunicationDomainConfig(
@@ -241,10 +234,6 @@ class PlacementTest(unittest.TestCase):
                 )
 
     def test_policy_conflicts_and_inventory_shortage_fail(self):
-        from tests.protocol.support.execution import af_test_hardware
-        from tests.protocol.support.config import _cluster
-        from TokenSim.hardware.placement import build_topology_placement
-
         cluster = _cluster(a_tp=2, a_dp=1, f_tp=6, f_dp=1)
         for config in (
             CommunicationDomainConfig(node_count=1, placement_strategy="dedicated"),

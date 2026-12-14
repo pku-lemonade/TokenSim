@@ -8,37 +8,100 @@ Read this guide before making changes and follow the requirements that apply to 
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
+git config --local core.hooksPath .githooks
 ```
 
 ## Code standards
 
-- Keep every source, test and script file at 500 physical lines or fewer, including comments and blank lines.
-- Split larger files into modules with clear responsibilities and keep their code readable.
-- Before implementing a change, search the codebase for similar functionality, helpers, configuration fields and tests.
-- Reuse or extend an existing implementation when it meets the requirement, and avoid duplicate logic and redundant abstractions.
-- Keep configuration and validation, simulation behavior, latency estimation and result export in their respective modules.
-- Use descriptive names, explicit inputs and small functions with a clear purpose, following the surrounding code's conventions.
-- Validate inputs at module boundaries and report invalid configurations through the existing error types.
-- Preserve deterministic behavior with explicit seeds and local random number streams.
-- Keep changes focused on the requested behavior and avoid unrelated refactoring.
-- Add or update meaningful tests for behavior changes, including relevant boundary cases and failure paths.
-- Document changes to command-line arguments, configuration fields and result semantics.
+- Limit source, test, and script files to 500 physical lines including comments and blanks.
+- Keep changes focused and split large files by responsibility.
+- Search existing code, helpers, configuration, and tests before implementing changes.
+- Reuse or extend existing logic, avoid redundant abstractions, and prefer composition or functions over new mixins.
+- Call the implementation directly when a wrapper only forwards its arguments.
+  Keep wrappers that provide a public API, translate errors, or let subclasses change behavior.
+- Keep configuration and validation, simulation, latency estimation, and export in their own modules.
+- Keep functions focused, name them descriptively, and pass only the inputs they need.
+- Use keywords for easily confused arguments and separate orchestration from computation.
+- Compute stable configuration values once and keep state changes explicit.
+- Review functions over 100 lines for responsibilities that can be tested independently.
+- Validate inputs at module boundaries with existing error types.
+- Preserve determinism with explicit seeds and local random streams.
+- Test behavior changes, including boundary and failure cases.
+- Document changes to command-line arguments, configuration, and result semantics.
+
+### Python imports
+
+Put static imports at the top after any module docstring and `__future__` imports, before constants and initialization.
+Separate standard library, third-party, project, and relative imports with blank lines.
+Use absolute imports across packages and allow explicit relative imports within a package.
+Import from the defining module or an explicit public API.
+Declare intentional re-exports with `__all__` or a same-name alias.
+Use a module-level `if TYPE_CHECKING:` block for names needed only by static type checkers.
+
+Load configured plugins dynamically.
+Defer imports only for optional dependencies, required initialization order, or measured startup costs.
+Explain exceptions locally and resolve import cycles at module boundaries.
+Never use `importlib` to bypass an import check.
+Preserve public imports and test affected optional features with and without their dependencies.
 
 ## Checks
 
-Format Python code with the project's pinned Black version before every commit.
-The formatting step rewrites files, while the check confirms that formatting is complete.
+Run the following checks from the repository root before submitting a code change.
+The [pre-commit hook](.githooks/pre-commit) checks a temporary copy of the staged sources so unstaged edits cannot hide a violation.
+The [GitHub Actions workflow](.github/workflows/quality.yml) runs the same quality checks and the test suite on pushes and pull requests.
 
 ```bash
-python -m black TokenSim tests benchmark.py scripts examples/storage/hbf
-python -m black --check TokenSim tests benchmark.py scripts examples/storage/hbf
+python -m scripts.quality
 python -m unittest discover \
   -s tests \
   -t .
 git diff --check
 ```
 
-Run the formatter, tests and diff check before committing or submitting a code change.
+The [checker](scripts/quality/__main__.py) reads tool versions, source patterns, and thresholds from [pyproject.toml](pyproject.toml).
+It checks Python in `TokenSim/`, `tests/`, `scripts/`, `examples/`, and `benchmark.py`, including new files in the working tree.
+The file limit also applies to shell scripts in `scripts/`.
+Run `python -m scripts.quality --review` to show review items and documented exceptions.
+Use `python -m scripts.quality --json` for a summary and findings with a path, line, code, severity, and message.
+An error or a failed tool returns a nonzero exit status.
+
+| Rule | Check | Outcome |
+| --- | --- | --- |
+| BLACK, I001 | Black formatting and Ruff import sorting | Error |
+| E402, PLC0415, TID252 | Late imports, local imports without an approved reason, and parent-relative imports | Error |
+| F401, F403, F821, F823 | Unused imports, wildcard imports, undefined names, and references before assignment | Error |
+| TS100, TS101 | Syntax errors and files over 500 physical lines | Error |
+| TS102 | Named imports through a module that only imports the name without explicitly exporting it | Error |
+| TS103 | Cycles among unconditional top-level project imports | Error |
+| TS104 | Literal module names passed to dynamic import functions | Error |
+| TS105 | Type checking blocks after definitions or before remaining runtime imports | Error |
+| TS201, TS202 | Functions over 100 lines and classes with a `Mixin` suffix | Review |
+| TS203 | Functions that return a local import or the result of a single call with unchanged arguments | Review |
+
+For a deferred import, put a reason directly above the import group and mark each import with `# noqa: PLC0415`.
+The checker ignores other lint suppressions.
+Use `optional` for packages listed in `optional-imports`, `initialization` for required project initialization order, or `startup` with a measured cost in milliseconds or seconds.
+Import packages required by a standalone script at module scope, even when the simulator can run without them.
+For example, the GPU collectors import PyTorch at the top of each module.
+Avoid helpers that only return the imported module.
+
+```python
+def pack_event(event):
+    # deferred optional: Only binary traces need the trace extra.
+    import msgpack  # noqa: PLC0415
+
+    return msgpack.packb(event, use_bin_type=True)
+```
+
+Before committing, sort imports and apply the pinned Black formatter to the files you changed.
+For example, to format the benchmark entry point, run the following commands.
+
+```bash
+python -m ruff check --select I001 --fix benchmark.py
+python -m black benchmark.py
+```
+
+Review each flagged function for independent responsibilities and each mixin for a simpler alternative using composition.
 `python -m pytest` runs the same tests.
 Tests use small deterministic inputs and do not assert historical throughput values.
 For documentation-only changes, check sentence layout, prohibited expressions, links and any edited examples.

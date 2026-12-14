@@ -5,9 +5,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.mooncake.config import MooncakeConfig
 from TokenSim.storage import IOCost, IORequest, StorageBackendFactory
 from TokenSim.storage.ssd import legacy_ssd_backend, legacy_ssd_profile
-from TokenSim.mooncake.config import MooncakeConfig
 
 
 @dataclass

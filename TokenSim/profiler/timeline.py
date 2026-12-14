@@ -1,8 +1,8 @@
 """Select comparison intervals without changing durations or clock relationships."""
 
+import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
-import math
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.profiler.annotations import kernel_operation

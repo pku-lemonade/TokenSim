@@ -7,23 +7,22 @@ from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.deployment.planning.batching import Microbatch, MicrobatchPlacement
-from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
-from TokenSim.latency.rank.queries import ComputeQuery, TransferQuery
-from TokenSim.deployment.layout.compiler import compile_rank_layout
-from TokenSim.config.config import KVTransferConfig, ParallelConfig
-from TokenSim.config.simulation import SimulationConfig
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
-from TokenSim.moe.config import MoEModelConfig
-from TokenSim.moe.routing import LayerRoutingSnapshot, RoutingAssignment
-from tests.protocol.support.config import _cluster
+from tests.protocol.support.config import _cluster, _with_prefill_pool
 from tests.protocol.support.execution import (
     FixedComputeProvider,
     FixedTransferProvider,
     af_test_hardware,
 )
-
+from TokenSim.config.config import KVTransferConfig, ParallelConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.deployment.planning.batching import Microbatch, MicrobatchPlacement
+from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
+from TokenSim.latency.rank.queries import ComputeQuery, TransferQuery
+from TokenSim.moe.config import MoEModelConfig
+from TokenSim.moe.routing_models import LayerRoutingSnapshot, RoutingAssignment
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 
 HIDDEN = 16
 
@@ -268,8 +267,6 @@ def _request(request_id, prefill_len=8, decode_len=8):
 
 
 def _engine(cluster, *, moe_config=None, trace=None):
-    from tests.protocol.support.config import _with_prefill_pool
-
     cluster = _with_prefill_pool(cluster)
     env = simpy.Environment()
     hardware = _runtime_hardware()

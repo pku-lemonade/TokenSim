@@ -1,34 +1,17 @@
 """Native control serialization, call ordering and receiver readiness."""
 
 from dataclasses import replace
-import json
 
 import simpy
 
-from . import communication
-from . import services
+from TokenSim.config.protocol.encoding import (
+    encode_eager_control as encode_eager_control,
+)
 from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.latency.rank.queries import ServiceEstimate
 from TokenSim.trace.rank_metrics import RankTraceEvent
 
-
-def encode_eager_control(token_count):
-    """Match the reviewed AFD compact, sorted JSON schema for one eager stage."""
-    if type(token_count) is not int or token_count <= 0:
-        raise ValueError("native control token count must be a positive integer")
-    payload = {
-        "dp_metadata_list": {
-            "0": {
-                "num_tokens_across_dp_cpu": [token_count],
-                "max_tokens_across_dp_cpu": token_count,
-            }
-        },
-        "is_graph_capturing": False,
-        "is_warmup": False,
-        "is_graph_replaying": False,
-        "is_profile": False,
-    }
-    return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+from . import communication, services
 
 
 def control_nodes(executor, block):

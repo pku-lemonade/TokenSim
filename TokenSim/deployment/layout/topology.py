@@ -2,26 +2,24 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Mapping, TYPE_CHECKING
+from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Mapping
 
+from TokenSim.config.cache_config import local_kv_heads, stage_layer_range
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.parallel_config import ParallelRankInfo
+from TokenSim.config.protocol.links import AFEffectiveDTypes
 from TokenSim.deployment.layout.records import (
+    CollectivePlan,
     KVHeadPartition,
     RankBinding,
+    RankKey,
     ReplicaLayout,
     RequestOwner,
-    CollectivePlan,
     TensorInterval,
-    TensorOwnership,
-    RankKey,
 )
-from TokenSim.config.protocol.links import AFEffectiveDTypes
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.config.cache_config import local_kv_heads, stage_layer_range
-from TokenSim.config.parallel_config import ParallelRankInfo
 from TokenSim.dtypes import canonicalize_dtype
 from TokenSim.errors import ConfigurationError
-
 
 if TYPE_CHECKING:
     from TokenSim.deployment.layout.plan import RankLayout
@@ -32,8 +30,6 @@ class ReplicaCacheConfig:
     hybrid_layout = None
 
     def to_dict(self):
-        from dataclasses import asdict
-
         return asdict(self)
 
     block_size: int

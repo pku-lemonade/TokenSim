@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from heapq import heappop, heappush, heapify
+from heapq import heapify, heappop, heappush
 
 import simpy
 
-from TokenSim.errors import SimulationStateError
 from TokenSim.config.validation import integer, number
+from TokenSim.errors import SimulationStateError
 
 
 @dataclass

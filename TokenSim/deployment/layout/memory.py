@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-
+from TokenSim.config.protocol.encoding import encode_eager_control
+from TokenSim.deployment.layout.compressed import runtime_buffers
+from TokenSim.deployment.layout.lpx_memory import workspace_components
 from TokenSim.deployment.layout.records import (
     KVHeadPartition,
     LayerLayout,
@@ -295,8 +297,6 @@ def _compile_physical_states(
         )
         buffers += (("communication_workspace", workspace),)
         if model.components is not None:
-            from TokenSim.deployment.layout.compressed import runtime_buffers
-
             a_tp = cluster_config.af_domains[0].parallel.tensor_parallel_size
             a_domain = cluster_config.af_domains[0]
             a_tokens = (
@@ -333,8 +333,6 @@ def _compile_physical_states(
             cluster_config.af.execution_protocol == "vllm_afd"
             and cluster_config.af.communication_timing.native_control_enabled
         ):
-            from TokenSim.execution.control import encode_eager_control
-
             tokens = cluster_config.af.af_block_size
             hidden_bytes = (
                 tokens
@@ -369,8 +367,6 @@ def _compile_physical_states(
             )
         policy = hardware_conf.lpx_memory
         if policy is not None:
-            from TokenSim.deployment.layout.lpx_memory import workspace_components
-
             buffers += workspace_components(components, model, policy)
         required_bytes = model_bytes + sum(size for _, size in buffers)
         if required_bytes >= capacity_bytes:

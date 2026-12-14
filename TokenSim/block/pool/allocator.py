@@ -3,8 +3,8 @@
 from typing import Tuple
 
 from TokenSim.block.block import Device, PhysicalTokenBlock
-from TokenSim.block.pool.blocks import BlockPool
 from TokenSim.block.kv_cache_manager import KVCacheManager
+from TokenSim.block.pool.blocks import BlockPool
 from TokenSim.errors import OutOfBlocksError, SimulationStateError
 
 

@@ -6,12 +6,12 @@ import json
 from pathlib import Path
 
 from TokenSim.errors import ConfigurationError
+from TokenSim.profiler.collection import collection_inputs
+from TokenSim.profiler.collectives import analyze_collectives
 from TokenSim.profiler.compatibility import validate_inputs
 from TokenSim.profiler.importer import read_trace
 from TokenSim.profiler.matching import match_spans
 from TokenSim.profiler.reporting import write_comparison
-from TokenSim.profiler.collectives import analyze_collectives
-from TokenSim.profiler.collection import collection_inputs
 
 
 def compare_traces(

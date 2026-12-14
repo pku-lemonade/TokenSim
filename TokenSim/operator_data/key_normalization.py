@@ -1,9 +1,9 @@
 """Canonical numeric and composite shape fields for operator table keys."""
 
-from numbers import Integral, Real
-from typing import Any
 import json
 import math
+from numbers import Integral, Real
+from typing import Any
 
 
 def integral_shape(value: Any) -> int:

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 from typing import Any
 
+import yaml
 from packaging.version import InvalidVersion, Version
+
 from TokenSim.dtypes import normalize_dtype
 from TokenSim.errors import ConfigurationError
-
 
 _DTYPE_OVERRIDES = {
     "fp8_static": "fp8",
@@ -61,13 +63,12 @@ def _read_parquet(path: Path) -> list[dict[str, Any]]:
     if path.suffix == ".txt" or (
         not path.is_file() and path.with_suffix(".txt").is_file()
     ):
-        import csv
-
         csv_path = path if path.suffix == ".txt" else path.with_suffix(".txt")
         with csv_path.open(newline="", encoding="utf-8") as handle:
             return [dict(row) for row in csv.DictReader(handle)]
     try:
-        import pyarrow.parquet as pq
+        # deferred optional: CSV tables work without Parquet support.
+        import pyarrow.parquet as pq  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover
         raise ConfigurationError(
             "importing AIConfigurator data requires pyarrow"
@@ -170,8 +171,6 @@ def _system_gpus_per_node(system_path: Path) -> int | None:
     The description is the sibling of ``systems/data`` and names the data
     directory it describes; collector run directories have none.
     """
-    import yaml
-
     path = system_path.parent.parent / f"{system_path.name}.yaml"
     if not path.is_file():
         return None

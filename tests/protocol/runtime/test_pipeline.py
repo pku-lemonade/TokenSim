@@ -1,22 +1,10 @@
 """Pipeline stages own their model/cache shards and execute concurrently."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
-
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime
-from TokenSim.deployment.planning.batching import MicrobatchBuilder
-from TokenSim.latency.rank.operator_table import build_rank_providers
-from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
-from TokenSim.deployment.layout.compiler import compile_rank_layout
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.context import HardwareContext
-from TokenSim.hardware.placement import build_topology_placement
-from TokenSim.trace.recorder import TraceRecorder
 
 from tests.protocol.support.config import _cluster, _cluster_dict
 from tests.protocol.support.execution import (
@@ -27,6 +15,17 @@ from tests.protocol.support.execution import (
 from tests.protocol.support.model import _moe, _runtime_hardware, _runtime_plan
 from tests.protocol.support.pipeline import decode_request, pipeline_cluster
 from tests.support.hardware import make_device
+from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.deployment.planning.batching import MicrobatchBuilder
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime
+from TokenSim.hardware.context import HardwareContext
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.latency.rank.operator_table import build_rank_providers
+from TokenSim.trace.recorder import TraceRecorder
+from TokenSim.workload.cohorts import Cohort
 
 
 class PipelineRuntimeTest(unittest.TestCase):
@@ -281,9 +280,6 @@ class ExpertShardTest(unittest.TestCase):
         plan = _runtime_plan(cluster, hardware=hardware)
         model = hardware.model("TestModel")
         # The shared runtime fixture gives this model a MoE layer.
-        from dataclasses import replace
-        from tests.protocol.support.model import _moe
-
         model = replace(model, moe=_moe(top_k=1, shared=1))
         workers = cluster.workers()
         placement = build_topology_placement(cluster, workers, hardware)

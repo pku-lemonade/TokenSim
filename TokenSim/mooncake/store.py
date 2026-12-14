@@ -3,11 +3,11 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from TokenSim.errors import SimulationStateError
 from TokenSim.mooncake.config import MooncakeConfig
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.pool_key import PoolKey
 from TokenSim.mooncake.ssd import OffloadTier
-from TokenSim.errors import SimulationStateError
 
 
 @dataclass
@@ -397,8 +397,5 @@ class MooncakeStore:
     def register_storage_stats(self, stats):
         if self.offload is not None:
             stats.record_offload_tier(self.offload.tier)
-            stats.record_offload_profile(self._offload_profile())
+            stats.record_offload_profile(self.offload.describe())
             self._backend_stats(stats)
-
-    def _offload_profile(self) -> dict[str, object]:
-        return self.offload.describe()

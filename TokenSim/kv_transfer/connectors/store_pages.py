@@ -12,6 +12,7 @@ from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
 from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.service import CapacityLedger, shared_store
+from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 
 from .grouped_offload import AsyncOffloadConnector
 
@@ -113,8 +114,6 @@ class _SharedService:
             return
         # Cap the aggregate by the configured node network injection
         # link; parallel paths must not replicate node bandwidth per worker.
-        from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
-
         transfer = TransferEngineSimulator(config)
         node_link = worker.hardware_context.link(worker.nettype)
         bandwidth = min(

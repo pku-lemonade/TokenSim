@@ -1,8 +1,8 @@
 """Operator package validation, overlay precedence, and collective parser checks."""
 
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext

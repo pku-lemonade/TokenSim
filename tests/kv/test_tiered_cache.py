@@ -1,14 +1,15 @@
 """Tiered copies preserve finite capacity, DMA pins and completion visibility."""
 
-from types import SimpleNamespace as NS
 import unittest
+from types import SimpleNamespace as NS
+
 import simpy
 
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.tiered import TieredKVConnector
-from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
 from TokenSim.kv_transfer.storage.native import NativePageStore
+from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
 
 
 def connector(policy="write_through", env=None, **options):

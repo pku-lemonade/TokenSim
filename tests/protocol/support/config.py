@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from TokenSim.config.cluster_config import ClusterConfig
+from dataclasses import replace
+
+from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
 
 
 def _cluster_dict(
@@ -169,9 +171,6 @@ def _cluster(
 
 
 def _with_prefill_pool(cluster):
-    from dataclasses import replace
-    from TokenSim.config.cluster_config import WorkerGroupConfig
-
     if any("prefill" in group.capabilities for group in cluster.worker_groups):
         return cluster
     first = cluster.worker_groups[0]

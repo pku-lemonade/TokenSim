@@ -3,23 +3,23 @@
 import gc
 import json
 import math
+import weakref
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-import weakref
 
 import simpy
 
+from tests.support.cli import run_quiet, simulation_args
 from TokenSim.errors import ConfigurationError, WorkloadValidationError
-from TokenSim.workload.loaders import load_qwen_jsonl_workload
 from TokenSim.reporting.request_metrics import RequestLatencies
 from TokenSim.reporting.stats import get_prefix_reuse_stats
+from TokenSim.workload.loaders import load_qwen_jsonl_workload
 from TokenSim.workload.request import Request
 from TokenSim.workload.request_time import RequestSample
 from TokenSim.workload.source import LLMSource, RequestBuffer
 from TokenSim.workload.user_request import UserRequest, UserRequestList
-from tests.support.cli import run_quiet, simulation_args
 
 
 class RequestBufferTest(TestCase):

@@ -4,15 +4,15 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-from TokenSim.comm.collectives import (
+from TokenSim.comm.collective_types import (
     CollectiveEstimate,
-    CollectiveModel,
     CollectiveQuery,
     EPAllToAllQuery,
 )
+from TokenSim.comm.collectives import CollectiveModel
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
-from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.topology import TopologyPlacement
 
 
 @dataclass

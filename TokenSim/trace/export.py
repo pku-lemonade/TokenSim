@@ -1,19 +1,20 @@
 """Incremental Chrome trace export without copying the full event history."""
 
+import json
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import fields, is_dataclass
 from functools import lru_cache
 from inspect import getattr_static
-from types import GetSetDescriptorType
-import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import GetSetDescriptorType
 from typing import Any
 
-from TokenSim.trace.events import TraceEvent
-from TokenSim.trace.config import TraceConfig, TIMING_FIELDS
 from TokenSim.errors import ConfigurationError
+from TokenSim.trace.config import TIMING_FIELDS, TraceConfig
+from TokenSim.trace.events import TraceEvent
+from TokenSim.trace.flows import FlowIndex
 
 
 @lru_cache(maxsize=128)
@@ -135,8 +136,6 @@ def write_chrome_trace(
         events = (event for event in events if options.includes(event))
     encoder = _event_encoder()
     modern = metadata is not None and metadata.get("schema_version") == 2
-    if modern:
-        from TokenSim.trace.flows import FlowIndex
     temporary = None
     try:
         with (

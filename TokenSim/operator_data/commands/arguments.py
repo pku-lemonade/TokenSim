@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
+
 from TokenSim.config.paths import default_data_root
+
 from .operations import (
-    cmd_manifest,
+    cmd_calibrate,
+    cmd_coverage,
     cmd_generate,
     cmd_import_aiconfigurator,
     cmd_import_nccl,
+    cmd_manifest,
     cmd_validate,
-    cmd_coverage,
-    cmd_calibrate,
 )
 
 
@@ -26,38 +28,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="directory holding devices/, topologies/, models/ and operator_data/",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    _generation_commands(sub)
+    _aiconfigurator_command(sub)
+    _nccl_command(sub)
+    _validation_commands(sub)
+    return parser
 
-    def add_shape_args(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--models", help="comma-separated model ids from data/models")
-        p.add_argument(
-            "--manifest", help="existing shape manifest YAML (overrides --models)"
-        )
-        p.add_argument(
-            "--experiment-id",
-            dest="experiment_id",
-            help="manifest identifier (default: the model ids)",
-        )
-        p.add_argument("--tp", help="comma-separated TP sizes (default 1)")
-        p.add_argument("--ep", help="comma-separated EP sizes (default 1)")
-        p.add_argument("--batch", help="comma-separated decode batch sizes")
-        p.add_argument(
-            "--prefill-tokens",
-            dest="prefill_tokens",
-            help="comma-separated prefill token counts",
-        )
-        p.add_argument("--context", help="comma-separated decode context lengths")
-        p.add_argument(
-            "--no-collectives",
-            dest="no_collectives",
-            action="store_true",
-            help="omit communication shapes",
-        )
 
+def _add_shape_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--models", help="comma-separated model ids from data/models")
+    p.add_argument(
+        "--manifest", help="existing shape manifest YAML (overrides --models)"
+    )
+    p.add_argument(
+        "--experiment-id",
+        dest="experiment_id",
+        help="manifest identifier (default: the model ids)",
+    )
+    p.add_argument("--tp", help="comma-separated TP sizes (default 1)")
+    p.add_argument("--ep", help="comma-separated EP sizes (default 1)")
+    p.add_argument("--batch", help="comma-separated decode batch sizes")
+    p.add_argument(
+        "--prefill-tokens",
+        dest="prefill_tokens",
+        help="comma-separated prefill token counts",
+    )
+    p.add_argument("--context", help="comma-separated decode context lengths")
+    p.add_argument(
+        "--no-collectives",
+        dest="no_collectives",
+        action="store_true",
+        help="omit communication shapes",
+    )
+
+
+def _generation_commands(sub):
     p = sub.add_parser(
         "manifest",
         help="write a shape manifest for models x parallel layouts x workload grid",
     )
-    add_shape_args(p)
+    _add_shape_args(p)
     p.add_argument(
         "--out",
         help="manifest YAML path (default: data/operator_data/manifests/<id>.yaml)",
@@ -87,9 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="on key clash keep existing rows",
     )
-    add_shape_args(p)
+    _add_shape_args(p)
     p.set_defaults(func=cmd_generate)
 
+
+def _aiconfigurator_command(sub):
     p = sub.add_parser(
         "import-aiconfigurator", help="convert an AIConfigurator system directory"
     )
@@ -145,6 +157,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_import_aiconfigurator)
 
+
+def _nccl_command(sub):
     p = sub.add_parser(
         "import-nccl", help="add nccl-tests output to a package's collective table"
     )
@@ -190,6 +204,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_import_nccl)
 
+
+def _validation_commands(sub):
     p = sub.add_parser("validate", help="validate a package directory")
     p.add_argument("package", help="package directory")
     p.set_defaults(func=cmd_validate)
@@ -201,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", required=True, help="TokenSim device id")
     p.add_argument("--backend", help="package backend (default: preferred backend)")
     p.add_argument("--out", help="write summary and missing shapes to YAML")
-    add_shape_args(p)
+    _add_shape_args(p)
     p.set_defaults(func=cmd_coverage)
 
     p = sub.add_parser(
@@ -225,4 +241,3 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--out", help="write the fitted calibration to YAML")
     p.set_defaults(func=cmd_calibrate)
-    return parser

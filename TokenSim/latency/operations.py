@@ -1,8 +1,8 @@
 """Price a placed operation with the same lookups as an aggregated forward."""
 
 from dataclasses import replace
-from math import ceil
 from functools import cached_property
+from math import ceil
 
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.deployment.tensors import projection_widths

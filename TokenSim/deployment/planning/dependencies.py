@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 
 from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.deployment.planning.reuse_validation import validate_dense_reuse
-from TokenSim.latency.rank.queries import RoutingEdge
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import RoutingEdge
 
 
 @dataclass(frozen=True)

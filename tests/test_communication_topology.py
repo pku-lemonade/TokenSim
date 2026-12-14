@@ -1,20 +1,20 @@
 """Global Ring collective schedules and MegaMoE physical EP locality checks."""
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 
 from TokenSim.comm.collective_types import CollectiveQuery
 from TokenSim.comm.collectives import CollectiveModel
 from TokenSim.comm.global_ring import route_loads
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.links import LinkCatalog, LinkClass
 from TokenSim.hardware.topology import TopologyLevel, TopologyPlacement, TopologySpec
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.parallel import ParallelCommunicator
 
 ROOT = Path(__file__).resolve().parents[1]

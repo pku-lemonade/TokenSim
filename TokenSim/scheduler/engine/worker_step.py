@@ -1,6 +1,7 @@
 """Run one worker step and coordinate the shared scheduler boundaries."""
 
 from TokenSim.errors import SimulationStateError
+
 from .messages import WorkerStatus, _merge_connector_metadata
 
 

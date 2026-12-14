@@ -5,12 +5,12 @@ from types import SimpleNamespace
 
 import simpy
 
+from tests.support.kv import layout
 from TokenSim.config.config import ParallelConfig
 from TokenSim.kv_transfer.transport.grouped import GroupedPDHandoff
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from TokenSim.scheduler.engine.messages import WorkerStatus
 from TokenSim.workload.request import Request
-from TokenSim.scheduler.core import LLMPagedAttnScheduler
-from tests.support.kv import layout
 
 
 def setup(prefill=33, slots=40, target_inflight=None):

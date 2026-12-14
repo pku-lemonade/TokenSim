@@ -1,8 +1,8 @@
 """AF payload, routing, ownership and layer validation over shared trace storage."""
 
+from TokenSim.errors import SimulationStateError
 from TokenSim.latency.rank.queries import RankEndpoint, RoutingEdge
 from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.errors import SimulationStateError
 
 
 def validate_rank_events(events, by_node):

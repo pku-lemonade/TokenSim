@@ -1,41 +1,43 @@
 """Complete-model P/D groups retain distinct TP, DP and expert ownership."""
 
+import json
+import tempfile
+import unittest
 from collections import Counter
 from dataclasses import replace
-import json
 from pathlib import Path
-import tempfile
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
+
 import simpy
 
+from tests.protocol.support.config import _cluster as _af_cluster
+from tests.support.grouped_handoff import setup as _setup_grouped_handoff
+from tests.support.hardware import make_hardware, moe_test_model
+from tests.support.pd import _DeterministicBackend
 from TokenSim.config.config import (
     ClusterConfig,
     KVTransferConfig,
     ParallelConfig,
     WorkerGroupConfig,
 )
+from TokenSim.config.serving_domains import resolve_worker_config
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.transport.uniform import PDHandoff
+from TokenSim.reporting import RunReport, export_result
+from TokenSim.reporting.stats import (
+    get_cache_capacity_stats,
+    get_moe_stats,
+    get_parallel_stats,
+)
 from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
 from TokenSim.scheduler.routing.policies import (
     DataParallelWorkerPool,
     RoundRobinWorkerPool,
 )
+from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
-from TokenSim.reporting.stats import (
-    get_parallel_stats,
-    get_moe_stats,
-    get_cache_capacity_stats,
-)
-from TokenSim.reporting import RunReport, export_result
-from tests.protocol.support.config import _cluster as _af_cluster
-from tests.support.grouped_handoff import setup as _setup_grouped_handoff
-from tests.support.hardware import make_hardware, moe_test_model
-from tests.support.pd import _DeterministicBackend
 
 
 def cluster():
@@ -104,8 +106,6 @@ class ServingDomainsTest(unittest.TestCase):
             ],
             0.85,
         )
-        from TokenSim.config.serving_domains import resolve_worker_config
-
         with self.assertRaises(ConfigurationError):
             resolve_worker_config(engine.config, {"block_size": 32})
         with self.assertRaises(ConfigurationError):

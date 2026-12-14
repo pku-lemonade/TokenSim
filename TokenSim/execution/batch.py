@@ -2,11 +2,13 @@
 
 from TokenSim.errors import SimulationStateError
 
+from .events import join
+from .forward import ForwardPass, RankShape
+from .operations import execute_operations
+
 
 def execute_synchronized(executor, workers, batches, dummies):
     """Share one global MoE shape and one completion time across a DP wave."""
-    from .forward import ForwardPass, RankShape
-
     trace = workers[0].engine.trace_session
     estimates = {}
     token_counts = {
@@ -118,72 +120,6 @@ def _occupy(executor, stage, duration):
         trace.finish(stage.id, env.now - duration, duration)
 
 
-def queued_forward(batch, tails):
-    """Schedule the same forward estimate at its physical resource boundaries."""
-    from TokenSim.latency.operator_table.forward_capture import ForwardCapture
-    from .queues import network_resources
-
-    executor = batch.executor
-    captures = batch.trace.forward_capture if batch.trace else executor.captures
-    for stage in batch.worker.forward_stages:
-        if stage.id not in captures:
-            captures[stage.id] = ForwardCapture(stage)
-        backend = stage.latency_backend
-        defer = (
-            backend.ep_enabled
-            and not backend.native_moe
-            and backend.moe_step is None
-            and stage.parallel_config.expert_parallel_replicas_per_group > 1
-        )
-        _, segments = captures[stage.id].estimate(batch.requests, defer_experts=defer)
-        if defer:
-            batch.experts = None
-            batch.expert_counted = False
-            batch.expert_backend = backend
-        ranks = batch.plan.physical_group(stage.parallel_communicator.tp_group())
-        for segment in segments:
-            if batch.cancelled:
-                return tails
-            details = segment.details
-            if details.get("deferred"):
-                from .expert_service import submit_experts
-
-                batch.layer = segment.layer
-                tails = yield from submit_experts(batch, stage, tails)
-                continue
-            workers = (
-                batch.plan.physical_group(details["participants"])
-                if "participants" in details
-                else ranks
-            )
-            keys = tuple(f"worker:{w}" for w in ranks)
-            category = segment.category
-            if category == "collective":
-                layout = executor.plan.topology.layout(workers)
-                if segment.operation == "send_recv":
-                    category = "transfer"
-                    keys = network_resources(executor, layout, workers[:1], workers[1:])
-                else:
-                    keys += network_resources(
-                        executor, layout, workers, workers, collective=True
-                    )
-            batch.layer = segment.layer
-            tails = yield from batch.interval(
-                segment.operation,
-                workers,
-                keys,
-                segment.seconds,
-                details.get("latency_source", segment.source),
-                details.get("match_type", segment.match),
-                tails,
-                details["tokens"],
-                category=category,
-                nbytes=details.get("payload_bytes"),
-                details=details,
-            )
-    return tails
-
-
 def _submit(executor, worker, phase, requests):
     if phase.whole_forward and (
         executor.costs is None
@@ -201,8 +137,6 @@ def _submit(executor, worker, phase, requests):
         yield from executor.run_iteration(iteration)
         worker.engine.record_iteration(iteration)
         return iteration.makespan
-    from .operations import execute_operations
-
     return (yield from execute_operations(executor, worker, phase, requests))
 
 
@@ -228,25 +162,3 @@ def execute_batch(executor, worker, requests):
     else:
         yield from join(executor.env, jobs)
     return executor.env.now - start
-
-
-def join(env, jobs):
-    """Stop outstanding siblings when one operation fails or the batch is interrupted."""
-    yield from wait_all(env, [env.process(job) for job in jobs])
-
-
-def wait_all(env, processes):
-    try:
-        yield env.all_of(processes)
-    except BaseException:
-        for process in processes:
-            process.defused = True
-            if process.is_alive:
-                process.interrupt("batch interrupted")
-        for process in processes:
-            if not process.triggered:
-                try:
-                    yield process
-                except BaseException:
-                    pass
-        raise

@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, fields
 
 from TokenSim.config.validation import integer, number
 from TokenSim.errors import ConfigurationError
+
 from .interfaces import IOCost, IORequest
 
 GIB = 1 << 30

@@ -1,10 +1,12 @@
 """Temporary semantic scopes and profiler configuration inside vLLM workers."""
 
-from functools import wraps
 import os
-from pathlib import Path
 import re
 import socket
+from functools import wraps
+from pathlib import Path
+
+import torch
 
 
 def module_annotation(name):
@@ -47,8 +49,6 @@ class AnnotationSession:
         self.labels = []
 
     def module(self, module, label):
-        import torch
-
         contexts = []
 
         def before(module, args):
@@ -65,8 +65,6 @@ class AnnotationSession:
         self.labels.append(label)
 
     def method(self, owner, name, label):
-        import torch
-
         original = getattr(owner, name, None)
         if original is None:
             return
@@ -142,8 +140,6 @@ class ProfilerWorkerExtension:
         return self.tokensim_identity()
 
     def tokensim_identity(self):
-        import torch
-
         torch.cuda.synchronize()
 
         def read(path):

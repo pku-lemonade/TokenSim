@@ -4,13 +4,13 @@ MXM rates come from the device catalog; VXM and SXM rates are independent
 assumptions because published FP8 matrix peaks do not specify those units.
 """
 
-from dataclasses import asdict, replace
 import math
+from dataclasses import asdict, replace
 
 from TokenSim.config.validation import number
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.device.lpx import LP30Pipeline
+from TokenSim.hardware.device.lpx import LP30Pipeline as LP30Pipeline
 from TokenSim.operator_data.analytical.base import AnalyticalEstimate, Calibration
 from TokenSim.operator_data.workload import work_for_table
 

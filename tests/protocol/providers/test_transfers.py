@@ -2,41 +2,41 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
-from pathlib import Path
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
 import simpy
 
-from TokenSim.execution.resident import build_model_runtime
-from TokenSim.latency.rank.operator_table import (
-    RankComputeProvider,
-    TopologyTransferProvider,
-    build_rank_providers,
-)
-from TokenSim.latency.rank.queries import MATCH_TYPES
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.comm.flat_collectives import flat_collective
-from TokenSim.config.protocol.communication import AFCommunicationTimingConfig
-from TokenSim.config.protocol.domains import DomainCollectiveConfig
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware import HardwareContext
-from TokenSim.hardware.links import LinkClass
-from TokenSim.hardware.placement import build_topology_placement
-from TokenSim.hardware.topology import TopologyLevel, TopologyPlacement, TopologySpec
-from TokenSim.operator_data.package import (
-    OperatorDataPackage,
-    PackageMeta,
-    SourceRecord,
-)
 from scripts.lpx_runtime import Layout, configuration
 from tests.protocol.support.config import _cluster_dict, _with_prefill_pool
 from tests.protocol.support.execution import af_test_hardware
 from tests.protocol.support.model import HIDDEN, _compute_query, _moe, _transfer_query
 from tests.protocol.support.pipeline import cluster_document
 from tests.support.lpx import tiny_moe
+from TokenSim.comm.flat_collectives import flat_collective
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.protocol.communication import AFCommunicationTimingConfig
+from TokenSim.config.protocol.domains import DomainCollectiveConfig
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.resident import build_model_runtime
+from TokenSim.hardware import HardwareContext
+from TokenSim.hardware.links import LinkClass
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.hardware.topology import TopologyLevel, TopologyPlacement, TopologySpec
+from TokenSim.latency.rank.operator_table import (
+    RankComputeProvider,
+    TopologyTransferProvider,
+    build_rank_providers,
+)
+from TokenSim.latency.rank.queries import MATCH_TYPES
+from TokenSim.operator_data.package import (
+    OperatorDataPackage,
+    PackageMeta,
+    SourceRecord,
+)
+from TokenSim.workload.cohorts import Cohort
 
 
 class TopologyTransferProviderTest(unittest.TestCase):

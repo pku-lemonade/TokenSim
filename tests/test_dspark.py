@@ -1,13 +1,14 @@
 """DSpark draft work, persistent tensors and grouped KV follow the measured image."""
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import yaml
 
+from tests.support.kv import layout as _test_layout
 from TokenSim.block.hybrid.dspark_memory import persistent_allocations
 from TokenSim.block.hybrid.kv_layout import hybrid_kv_layout
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
@@ -20,7 +21,6 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 from TokenSim.workload.request import Request
-from tests.support.kv import layout as _test_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from TokenSim.execution.executor import Executor
+from TokenSim.block.hybrid.replica import CompressedReplicaKV, cache_configuration
+from TokenSim.block.replica_kv import ReplicaKVBlockManager
 from TokenSim.comm.resources import ResourceRegistry
 from TokenSim.config.config import WorkerConfig
-from .worker import LLMWorker
-from .replicas import bind_ordinary_replicas
+from TokenSim.deployment.layout.topology import ReplicaCacheConfig
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.queues import bind_operations
+from TokenSim.latency.rank.operator_table import build_rank_providers
+from TokenSim.trace.archive import ArchivedTraceRecorder
+from TokenSim.trace.recorder import TraceRecorder
+from TokenSim.trace.transient import ValidationTraceRecorder
+
 from .bindings import ComputeRank
+from .replicas import bind_ordinary_replicas
+from .worker import LLMWorker
 
 if TYPE_CHECKING:
     from TokenSim.latency.rank.queries import (
@@ -69,15 +78,7 @@ def initialize_workers(
                 else None
             )
             if replica is not None:
-                from TokenSim.block.replica_kv import ReplicaKVBlockManager
-                from TokenSim.deployment.layout.topology import ReplicaCacheConfig
-
                 if engine.rank_layout.compressed_kv_layout is not None:
-                    from TokenSim.block.hybrid.replica import (
-                        CompressedReplicaKV,
-                        cache_configuration,
-                    )
-
                     block_manager = CompressedReplicaKV(engine.rank_layout, replica)
                     cache_config_override = cache_configuration(
                         engine.rank_layout, replica
@@ -156,10 +157,6 @@ def initialize_workers(
             latency_fallback=config.latency_fallback,
             latency_backend_type=config.latency_backend_type,
         )
-        from TokenSim.trace.archive import ArchivedTraceRecorder
-        from TokenSim.trace.recorder import TraceRecorder
-        from TokenSim.trace.transient import ValidationTraceRecorder
-
         options = config.trace
         capacities = resources.resource_capacities() if options.enabled else None
         recorder = (
@@ -192,8 +189,6 @@ def initialize_workers(
     )
 
     if engine.plan.queued:
-        from TokenSim.execution.queues import bind_operations
-
         bind_operations(engine.executor, engine)
 
 
@@ -214,10 +209,6 @@ def _resolve_providers(
         compute_provider is not None and transfer_provider is not None
     ):
         return compute_provider, transfer_provider
-    from TokenSim.latency.rank.operator_table import (
-        build_rank_providers,
-    )
-
     built_compute, built_transfer = build_rank_providers(
         hardware=engine.hardware,
         model=engine.model_spec,

@@ -1,14 +1,16 @@
 """Explicit registration and lazy loading of configured storage backends."""
 
-from copy import deepcopy
 import importlib
 import json
+from copy import deepcopy
 from typing import Callable
 
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
+
 from .config import BackendSpec
 from .interfaces import StorageBackend
+from .ssd import SSDBackend
 
 
 class StorageBackendFactory:
@@ -61,8 +63,6 @@ class StorageBackendFactory:
         if reference in cls._registry:
             return cls._registry[reference]
         if reference == "ssd":
-            from .ssd import SSDBackend
-
             return SSDBackend
         module_name, separator, symbol = reference.partition(":")
         if (

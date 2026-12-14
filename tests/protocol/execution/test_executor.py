@@ -1,20 +1,12 @@
 """Af executor."""
 
-from dataclasses import replace
 import math
-from types import SimpleNamespace
 import unittest
+from dataclasses import replace
+from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.execution.executor import Executor
-from TokenSim.latency.rank.queries import ServiceEstimate
-from TokenSim.config.protocol.domains import DomainCollectiveConfig
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.moe.config import MoEModelConfig
-from TokenSim.scheduler.routing import BalancedLoadWorkerPool, DataParallelWorkerPool
 from tests.protocol.support.config import _cluster, _cluster_dict, _load_cluster
 from tests.protocol.support.execution import (
     FixedComputeProvider,
@@ -25,6 +17,15 @@ from tests.protocol.support.execution import (
     af_test_resources,
     execution_plan,
 )
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.protocol.domains import DomainCollectiveConfig
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.executor import Executor
+from TokenSim.latency.rank.queries import ServiceEstimate
+from TokenSim.moe.config import MoEModelConfig
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.scheduler.routing import BalancedLoadWorkerPool, DataParallelWorkerPool
+from TokenSim.trace.rank_metrics import summarize_iteration
 
 
 class ExecutorEndToEndTest(unittest.TestCase):
@@ -142,8 +143,6 @@ class ExecutorEndToEndTest(unittest.TestCase):
         self.assertLess(block_one_a.start_at, block_zero_expert.end_at)
         self.assertEqual(iteration.barrier_wait[1], 0.0)
         self.assertGreater(iteration.barrier_wait[0], 0.0)
-        from TokenSim.trace.rank_metrics import summarize_iteration
-
         summary = summarize_iteration(executor.trace, iteration)
         self.assertAlmostEqual(summary["resource_utilization"]["worker:0"], 4 / 10)
         self.assertAlmostEqual(summary["resource_utilization"]["worker:1"], 6 / 10)

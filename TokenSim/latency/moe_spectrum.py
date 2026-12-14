@@ -9,11 +9,10 @@ from functools import lru_cache
 
 import numpy as np
 
+from TokenSim.config.constants import BLOCK_MS as BLOCK_MS
 from TokenSim.errors import ConfigurationError
 
-
 SEEDS = (0, 1, 2)
-BLOCK_MS = (16, 32, 64, 128, 192, 240)
 
 
 def _adjust(counts, remaining, step, upper):

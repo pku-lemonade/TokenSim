@@ -1,18 +1,24 @@
 """Receiver ownership, valid KV ranges and prompt accounting across P/D."""
 
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
-import unittest
 
 import simpy
 
+from tests.protocol.support.config import _cluster
+from tests.protocol.support.model import _engine
+from tests.support.hardware import make_hardware, moe_test_model
+from tests.support.pd import _DeterministicBackend
+from tests.test_pd_endpoint_transport import setup_transport
+from tests.test_serving_domains import cluster
 from TokenSim import Deployment, Simulation, Workload
 from TokenSim.config.kv_transfer_config import KVTransferConfig
-from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.parallel_config import ParallelConfig
+from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.hardware import HardwareContext
 from TokenSim.kv_transfer.transport.uniform import PDHandoff
@@ -22,12 +28,6 @@ from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.workload.request import Request
 from TokenSim.workload.request_time import RequestSample
 from TokenSim.workload.source import LLMSource
-from tests.protocol.support.config import _cluster
-from tests.protocol.support.model import _engine
-from tests.test_pd_endpoint_transport import setup_transport
-from tests.test_serving_domains import cluster
-from tests.support.hardware import make_hardware, moe_test_model
-from tests.support.pd import _DeterministicBackend
 
 
 def transfers(engine):

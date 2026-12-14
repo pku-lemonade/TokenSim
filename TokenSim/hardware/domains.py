@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass as record
 
 from pydantic import ConfigDict, field_validator
-from pydantic.dataclasses import dataclass, Field
+from pydantic.dataclasses import Field, dataclass
 
 from TokenSim.errors import ConfigurationError
 

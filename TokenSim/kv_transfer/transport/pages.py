@@ -4,6 +4,7 @@ from math import ceil
 
 from TokenSim.block.ranges import MissingKV
 from TokenSim.errors import ConfigurationError
+from TokenSim.scheduler.status import Task, WorkerStatus
 
 from .lifecycle import EndpointHandoff
 
@@ -23,8 +24,6 @@ class UniformHandoff(EndpointHandoff):
                 manager.pd_handoff = self
 
     def notify(self):
-        from TokenSim.scheduler.engine.messages import Task, WorkerStatus
-
         self._signal_change()
         for worker_id in list(self.blocked_workers):
             worker = self.engine.workers[worker_id]

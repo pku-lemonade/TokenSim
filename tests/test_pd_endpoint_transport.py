@@ -1,33 +1,34 @@
 """Endpoint contention, DMA ownership and receiver capacity use native events."""
 
-from collections import Counter
-from fractions import Fraction
 import math
 import unittest
+from collections import Counter
+from fractions import Fraction
 from unittest.mock import patch
 
 import simpy
 
-from TokenSim.config.config import KVTransferConfig
-from TokenSim.config.simulation import SimulationConfig
-from TokenSim.errors import SimulationStateError
-from TokenSim.reporting.stats import get_connector_stats
-from TokenSim.kv_transfer.transport.fabric import EndpointFabric, fair_rates
-from TokenSim.kv_transfer.transport.uniform import PDHandoff
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
-from TokenSim.workload.source import LLMSource
 from tests.protocol.support.config import _cluster as _af_cluster
 from tests.protocol.support.model import _engine as _af_engine
 from tests.support.hardware import make_hardware
 from tests.support.pd import (
-    _pd_cluster,
-    _DeterministicBackend,
-    _MODEL,
     _DEVICE,
-    _workload_config,
+    _MODEL,
+    _DeterministicBackend,
     _expected_transfer_latency,
+    _pd_cluster,
+    _workload_config,
 )
+from TokenSim.config.config import KVTransferConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.deployment.tensors import Copy
+from TokenSim.errors import SimulationStateError
+from TokenSim.kv_transfer.transport.fabric import EndpointFabric, fair_rates
+from TokenSim.kv_transfer.transport.uniform import PDHandoff
+from TokenSim.reporting.stats import get_connector_stats
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
+from TokenSim.workload.source import LLMSource
 
 
 class EndpointFabricTest(unittest.TestCase):
@@ -246,8 +247,6 @@ class PDTransportIntegrationTest(unittest.TestCase):
             yield from original(source, target, bytes_)
 
         handoff.fabric.transfer = interrupted_peer
-        from TokenSim.deployment.tensors import Copy
-
         payloads = handoff._payloads
         handoff._payloads = lambda job: [*payloads(job), Copy(job["sender"].id, 100, 1)]
         env.run()

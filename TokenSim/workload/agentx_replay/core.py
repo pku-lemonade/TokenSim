@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+
 import simpy
+
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.workload.request import Request
 from TokenSim.workload.agentx_support.models import TraceGraph, TurnKey
 from TokenSim.workload.agentx_support.trajectory import (
     SequentialTracePool,
@@ -15,9 +16,11 @@ from TokenSim.workload.agentx_support.trajectory import (
     initial_snapshots,
     primer_schedule,
 )
-from .records import REPLAY_PROTOCOL, StreamCursor, TreePlay
+from TokenSim.workload.request import Request
+
 from .clock import ReplayClock
 from .lifecycle import RequestLifecycle
+from .records import REPLAY_PROTOCOL, StreamCursor, TreePlay
 
 
 class AgentXReplay(ReplayClock, RequestLifecycle):

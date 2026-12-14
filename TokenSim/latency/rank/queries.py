@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
 from typing import Literal, Mapping, Protocol, get_args
 
 from TokenSim.deployment.planning.batching import ForwardPhase
 from TokenSim.moe.routing_models import RoutingAssignment
-
 
 # Order used to combine estimates from several operators or measured shapes.
 MatchType = Literal["exact", "interpolated", "clamped", "extrapolated", "analytical"]

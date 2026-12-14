@@ -1,31 +1,11 @@
 """Router residency, replica selection, expert grouping, coalescing, and casts."""
 
+import unittest
 from dataclasses import asdict, replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
-from TokenSim.execution.executor import Executor
-from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
-from TokenSim.deployment.planning.compute import group_routed_expert_nodes
-from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
-from TokenSim.deployment.planning.planner import ReplicaSelector
-from TokenSim.latency.rank.queries import (
-    RoutingEdge,
-    ServiceEstimate,
-    TensorSlice,
-)
-from TokenSim.config.protocol.domains import (
-    DomainParallelConfig,
-    DomainRankMapping,
-    ExecutionDomainConfig,
-    LogicalInstanceConfig,
-    PhysicalWorkerRef,
-)
-from TokenSim.errors import ConfigurationError, WorkloadValidationError
-from TokenSim.workload.request import Request
-from TokenSim.moe.routing import RoutingAssignment
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
     FixedComputeProvider,
@@ -35,6 +15,26 @@ from tests.protocol.support.execution import (
     execution_plan,
 )
 from tests.protocol.support.model import _moe, _runtime_plan
+from TokenSim.config.protocol.domains import (
+    DomainParallelConfig,
+    DomainRankMapping,
+    ExecutionDomainConfig,
+    LogicalInstanceConfig,
+    PhysicalWorkerRef,
+)
+from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
+from TokenSim.deployment.planning.compute import group_routed_expert_nodes
+from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
+from TokenSim.deployment.planning.planner import ReplicaSelector
+from TokenSim.errors import ConfigurationError, WorkloadValidationError
+from TokenSim.execution.executor import Executor
+from TokenSim.latency.rank.queries import (
+    RoutingEdge,
+    ServiceEstimate,
+    TensorSlice,
+)
+from TokenSim.moe.routing_models import RoutingAssignment
+from TokenSim.workload.request import Request
 
 
 class ConstantProvider:
@@ -243,6 +243,8 @@ class ReplicaSelectorAndGroupingTest(unittest.TestCase):
     def test_independent_replica_rotation_and_ep_scopes(self):
         a_domain = self._domain("a", "af_attention", dp_size=2)
         f_domain = self._domain("f", "af_ffn", dp_size=3)
+        a_domain.logical_instances.reverse()
+        f_domain.logical_instances.reverse()
         selector = ReplicaSelector()
         selections = [selector.select_for_block(a_domain, f_domain) for _ in range(6)]
         self.assertEqual([s.a_owner.name for s in selections], ["a-dp0", "a-dp1"] * 3)
@@ -257,6 +259,20 @@ class ReplicaSelectorAndGroupingTest(unittest.TestCase):
             tuple(i.name for i in reused.routed_expert_instances),
             ("f-dp0", "f-dp1", "f-dp2"),
         )
+
+    def test_replica_selection_rejects_duplicate_and_mixed_ranks(self):
+        domain = self._domain("a", "af_attention", dp_size=2)
+        left, right = domain.logical_instances
+        selector = ReplicaSelector()
+        domain.logical_instances.append(left)
+        with self.assertRaisesRegex(ConfigurationError, "duplicate DP replica ranks"):
+            selector.select_a_owner(domain)
+        domain.logical_instances.pop()
+        left.rank_mapping.extend(right.rank_mapping)
+        with self.assertRaisesRegex(
+            ConfigurationError, "must represent one DP replica"
+        ):
+            selector.select_a_owner(domain)
 
     def test_physical_expert_grouping_and_coalescing(self):
         first, second = self._expert_node(0), self._expert_node(1)

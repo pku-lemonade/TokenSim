@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.deepseek_v3_runtime import MODEL_ID, configuration, simulate
+from scripts.deepseek_v3_runtime import MODEL_ID, configuration, simulate as simulate
 from scripts.fixed_batch_options import (
     add_fixed_batch_arguments,
     validate_fixed_batch_arguments,
@@ -20,6 +18,8 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.execution.fixed_batch import run_fixed_batch
 from TokenSim.operator_data.lookup import FALLBACK_POLICIES
 from TokenSim.trace.config import TraceConfig
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def write_json(path: str | Path, value):

@@ -4,12 +4,11 @@ from dataclasses import replace
 from unittest import TestCase
 from unittest.mock import patch
 
+from tests.support.pd import _MODEL
+from tests.test_pd_endpoint_transport import setup_transport
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import SimulationStateError
 from TokenSim.workload.request import Request
-
-from tests.support.pd import _MODEL
-from tests.test_pd_endpoint_transport import setup_transport
 
 
 class BlockingTransportTest(TestCase):

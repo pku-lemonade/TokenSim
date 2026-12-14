@@ -1,10 +1,9 @@
 """Locate bundled runtime data in a checkout or an installed wheel."""
 
-from importlib.metadata import distributions
 import os
-from pathlib import Path
 import sys
-
+from importlib.metadata import distributions
+from pathlib import Path
 
 _DATA_DIRECTORY = Path("share/tokensim/data")
 _CATALOG_ENTRY = _DATA_DIRECTORY / "topologies/links.yaml"

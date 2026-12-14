@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections import OrderedDict
-from functools import lru_cache
 import hashlib
 import json
+from collections import OrderedDict
+from functools import lru_cache
 from typing import Iterable, NamedTuple
 
 # json.dumps(..., sort_keys=True, separators=(",", ":")) quotes strings with

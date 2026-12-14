@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import simpy
 
-from TokenSim.execution.executor import Executor
-from TokenSim.latency.rank.queries import ServiceEstimate
+from tests.protocol.support.config import _cluster_dict, _with_prefill_pool
+from tests.support.hardware import make_device, make_links, make_model, make_topology
+from TokenSim.comm.resources import ResourceRegistry
 from TokenSim.config.config import ClusterConfig, KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.execution.executor import Executor
 from TokenSim.hardware.context import HardwareContext
 from TokenSim.hardware.links import LinkClass
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.latency.rank.queries import ServiceEstimate
 from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
-from tests.protocol.support.config import _cluster_dict, _with_prefill_pool
-from tests.support.hardware import make_device, make_links, make_model, make_topology
-
 
 AF_TEST_DEVICES = (
     "a-device",
@@ -185,9 +187,6 @@ def _requests(env, count, *, phase="decode", prefill_lengths=None):
 
 def af_test_resources(env, cluster, workers=None):
     """Test providers use the same explicit placement as production providers."""
-    from TokenSim.comm.resources import ResourceRegistry
-    from TokenSim.hardware.placement import build_topology_placement
-
     workers = cluster.workers() if workers is None else workers
     hardware = af_test_hardware(
         devices=tuple(sorted({w.hardware for w in workers})),
@@ -225,8 +224,6 @@ def _executor(
 
 
 def execution_plan(cluster, *, layers=1, moe=None, dtype="bf16"):
-    from TokenSim.deployment.layout.compiler import compile_rank_layout
-
     hardware = af_test_hardware(layers=layers, capacity_gib=0.1, moe=moe)
     return compile_rank_layout(
         cluster_config=cluster,

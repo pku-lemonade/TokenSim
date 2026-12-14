@@ -22,24 +22,18 @@ import argparse
 import datetime as _dt
 from pathlib import Path
 
-from common import (
-    environment_record,
-    manifest_keys,
-    time_kernel,
-    torch_dtype,
-)
+import torch
+from common import environment_record, manifest_keys, time_kernel, torch_dtype
 
-from TokenSim.operator_data.generator import merge_packages  # noqa: E402
+from TokenSim.operator_data.generator import merge_packages
 from TokenSim.operator_data.package import (
     OperatorDataPackage,
     PackageMeta,
     SourceRecord,
-)  # noqa: E402
+)
 
 
 def _eager_ops(x, y, w, cos, sin, h, dtype, op):
-    import torch
-
     if op == "rmsnorm":
         return (
             lambda: x
@@ -65,8 +59,8 @@ def _vllm_ops(x, y, w, cos, sin, h, dtype, op):
         # fused_add_rms_norm includes RMSNorm, which the compositor prices
         # separately. It cannot supply the primitive residual_add table row.
         return None
-    import torch
-    from vllm import _custom_ops as ops
+    # deferred optional: Only --kernel vllm needs vLLM custom operations.
+    from vllm import _custom_ops as ops  # noqa: PLC0415
 
     out = torch.empty_like(x)
     if op == "rmsnorm":
@@ -111,8 +105,6 @@ def main() -> int:
         help="who collected the data (stored in the source notes)",
     )
     args = parser.parse_args()
-
-    import torch
 
     env = environment_record()
     build = _vllm_ops if args.kernel == "vllm" else _eager_ops

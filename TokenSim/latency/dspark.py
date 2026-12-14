@@ -1,14 +1,13 @@
 """DSpark context insertion, one block-parallel draft and sequential Markov heads."""
 
 from collections import Counter
-import math
 
+from TokenSim.block.hybrid.dspark_memory import capture_rows
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.latency.base import query_tokens, roofline_latency_us
 from TokenSim.latency.moe import MegaMoEEstimator
 from TokenSim.latency.speculative import SpeculativeEstimator
-from TokenSim.execution.forward import ForwardPass, RankShape
-from TokenSim.block.hybrid.dspark_memory import capture_rows
 
 
 class DSparkEstimator(SpeculativeEstimator):

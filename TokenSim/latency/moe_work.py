@@ -6,12 +6,11 @@ anchor. Expected power-law expert counts, tile traffic and phase overlap are
 explicit analytical assumptions, never fitted to serving throughput.
 """
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
-from TokenSim.utils import BoundedCache
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.moe_spectrum import (
     BLOCK_MS,
@@ -19,6 +18,7 @@ from TokenSim.latency.moe_spectrum import (
     integer_spectra,
     spectrum_geometry,
 )
+from TokenSim.utils import BoundedCache
 
 
 def block_m_for_input(rows, ep, experts, topk):

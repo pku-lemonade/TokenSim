@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from TokenSim.errors import WorkloadValidationError, ConfigurationError
 from TokenSim.config.validation import integer, number
+from TokenSim.errors import ConfigurationError, WorkloadValidationError
 from TokenSim.workload.request import Request, validate_prompt_length
 from TokenSim.workload.session import Session, bind_sessions
 

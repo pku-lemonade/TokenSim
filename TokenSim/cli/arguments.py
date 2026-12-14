@@ -33,6 +33,18 @@ class SimulationArgumentParser(argparse.ArgumentParser):
 
 def build_parser():
     parser = SimulationArgumentParser()
+    _add_trace_arguments(parser)
+    _add_request_arguments(parser)
+    _add_deployment_arguments(parser)
+    _add_scheduling_arguments(parser)
+    _add_parallel_arguments(parser)
+    _add_output_arguments(parser)
+    _add_latency_arguments(parser)
+    add_workload_and_cache_arguments(parser)
+    return parser
+
+
+def _add_trace_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--trace_mode",
         choices=("off", "validate", "full"),
@@ -45,6 +57,9 @@ def build_parser():
     parser.add_argument(
         "--trace_config", default=None, help="JSON global trace configuration."
     )
+
+
+def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--sim_time",
         type=float,
@@ -97,6 +112,9 @@ def build_parser():
         default=None,
         help="Distribution of synthetic output lengths.",
     )
+
+
+def _add_deployment_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--block_size",
         type=int,
@@ -159,6 +177,9 @@ def build_parser():
         default=1.0,
         help="Fraction of device memory available to weights, activations and KV cache.",
     )
+
+
+def _add_scheduling_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--router_policy",
         choices=["none", "consistent_hash", "fixed_mapping"],
@@ -217,6 +238,9 @@ def build_parser():
         default=True,
         help="Disable to prefill every prompt in a single step regardless of length.",
     )
+
+
+def _add_parallel_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--tensor_parallel_size",
         type=int,
@@ -300,6 +324,9 @@ def build_parser():
         default=None,
         help="Fraction of routed tokens sent to the hot experts.",
     )
+
+
+def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--verbose",
         type=str,
@@ -331,6 +358,9 @@ def build_parser():
         default=0,
         help="Seed for synthetic workloads, routing and speculative acceptance.",
     )
+
+
+def _add_latency_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--latency_backend",
         type=str,
@@ -403,5 +433,3 @@ def build_parser():
         default=None,
         help="Catalog directory; overrides TOKENSIM_DATA_ROOT and the bundled data root.",
     )
-    add_workload_and_cache_arguments(parser)
-    return parser

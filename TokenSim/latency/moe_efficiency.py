@@ -5,10 +5,10 @@ grade D: complete source anchors and all full-input/common work stay intact.
 No valid-rank mean is queried as a replacement module shape.
 """
 
+import math
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
-import math
 
 from TokenSim.errors import ConfigurationError
 

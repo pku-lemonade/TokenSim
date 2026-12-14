@@ -1,7 +1,7 @@
 """Use the real CLI parser with small CPU-only simulation inputs."""
 
-from contextlib import redirect_stdout
 import io
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from TokenSim.cli import build_parser, main

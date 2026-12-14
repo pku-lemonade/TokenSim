@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from typing import Any
-from TokenSim.workload.request import Request
+
+from TokenSim.kv_transfer.connectors.metadata import ConnectorTransferPlan
 from TokenSim.mooncake import PoolKey, Segment
-from ..metadata import ConnectorTransferPlan
+from TokenSim.workload.request import Request
 
 
 class BlockTransferPlans:

@@ -3,8 +3,9 @@
 from collections import Counter
 from contextlib import nullcontext
 
-from TokenSim.comm.collectives import EPAllToAllQuery
+from TokenSim.comm.collective_types import EPAllToAllQuery
 from TokenSim.latency.operator_table.work_shapes import moe_key
+
 from .launch import Slice
 from .queues import network_resources
 

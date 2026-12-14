@@ -5,24 +5,24 @@ Only a fixed set of project record constructors is accepted by the converter.
 The published database is independent of subsequent live archive changes.
 """
 
+import json
+import pickle
+import sqlite3
 from collections import OrderedDict
 from contextlib import closing
 from dataclasses import asdict
 from io import BytesIO
-from importlib import import_module
 from itertools import islice
-import json
 from pathlib import Path
-import pickle
-import sqlite3
 from tempfile import NamedTemporaryFile
 
 from TokenSim.trace.archive import ArchivedTraceRecorder
 from TokenSim.trace.archive_store import TraceArchiveStore, _encode
 from TokenSim.trace.config import TraceConfig
+from TokenSim.trace.events import RECORD_TYPES, TraceEvent
 from TokenSim.trace.export import write_chrome_trace
-from TokenSim.trace.events import TraceEvent, RECORD_TYPES
 from TokenSim.trace.pipeline import PipelinedTraceRecorder
+from TokenSim.trace.rank_metrics import RankTraceEvent
 
 FORMAT = "tokensim-indexed-trace-v1"
 LEGACY_FORMAT = "tokensim-indexed-trace-probe-v1"
@@ -30,8 +30,8 @@ LEGACY_FORMAT = "tokensim-indexed-trace-probe-v1"
 
 _OLD_RECORDS = {
     ("TokenSim.af.trace.metrics", "AFTraceEvent"): (
-        "TokenSim.trace.rank_metrics",
-        "RankTraceEvent",
+        RankTraceEvent.__module__,
+        RankTraceEvent.__name__,
     ),
     ("TokenSim.af.caching.estimates", "FrozenDict"): (
         "TokenSim.latency.estimates",
@@ -53,13 +53,6 @@ _OLD_RECORDS = {
 class _RecordReader(pickle.Unpickler):
     def find_class(self, module, name):
         module, name = _OLD_RECORDS.get((module, name), (module, name))
-        if (module, name) not in RECORD_TYPES and module in {
-            "TokenSim.trace.rank_metrics",
-            "TokenSim.latency.estimates",
-            "TokenSim.latency.rank.queries",
-        }:
-            # Register the domain's record definitions only when reading its data.
-            import_module("TokenSim.trace.rank_metrics")
         try:
             return RECORD_TYPES[module, name]
         except KeyError:

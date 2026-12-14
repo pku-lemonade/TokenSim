@@ -1,7 +1,7 @@
 """Shared queue ownership and byte observations over the native object store."""
 
-from collections import Counter, OrderedDict
 import hashlib
+from collections import Counter, OrderedDict
 
 from TokenSim.errors import SimulationStateError
 from TokenSim.kv_transfer.storage.queue import StorageQueue

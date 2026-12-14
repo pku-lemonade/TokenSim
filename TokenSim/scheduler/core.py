@@ -1,27 +1,28 @@
 from __future__ import annotations
+
+import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum, auto
-import logging
-import math
 
-
-from TokenSim.kv_transfer import (
-    KVConnectorMetadata,
-    KVConnectorWorkerMetadata,
-    NoopConnector,
-)
-from TokenSim.workload.request import Request, RequestStatus
 from TokenSim.block.block_manager import BlockManager
+from TokenSim.block.hybrid.manager import HybridKVBlockManager
 from TokenSim.config.config import CacheConfig, KVTransferConfig
 from TokenSim.config.speculative_execution import (
     MTPAcceptanceConfig,
     validate_mtp_token_budget,
 )
 from TokenSim.errors import ConfigurationError
+from TokenSim.kv_transfer import (
+    KVConnectorMetadata,
+    KVConnectorWorkerMetadata,
+    NoopConnector,
+)
+from TokenSim.scheduler.async_admission import admit_async, has_handoff_prefix
 from TokenSim.scheduler.paged_scheduling import PagedSchedulingMixin
 from TokenSim.scheduler.paged_tokens import PagedTokenBudgetMixin
-from TokenSim.scheduler.async_admission import admit_async, has_handoff_prefix
+from TokenSim.workload.request import Request, RequestStatus
 
 logger = logging.getLogger(__name__)
 
@@ -260,8 +261,6 @@ class LLMPagedAttnScheduler(PagedSchedulingMixin, PagedTokenBudgetMixin, LLMSche
         if block_manager is not None:
             self.block_manager = block_manager
         elif layout is not None:
-            from TokenSim.block.hybrid.manager import HybridKVBlockManager
-
             self.block_manager = HybridKVBlockManager(
                 layout,
                 self.cache_config.num_gpu_blocks,

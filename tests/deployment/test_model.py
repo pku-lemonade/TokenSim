@@ -1,5 +1,6 @@
 """Logical weights and activation shapes across the catalog."""
 
+from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase
 
@@ -68,8 +69,6 @@ class ModelTest(TestCase):
         )
 
     def test_projection_slices_on_tied_and_distinct_kv_heads(self):
-        from dataclasses import replace
-
         model = self.catalog.get("gemma-4-31b-text")
         disabled = replace(
             model, block_layout=replace(model.block_layout, value_norm=False)

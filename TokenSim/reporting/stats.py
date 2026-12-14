@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
-from typing import Any
-from TokenSim.workload.request import Request
-from TokenSim.workload.request_time import RequestSample
+from TokenSim.latency.operator_table import OperatorStats
 from TokenSim.moe.stats import MoEStats
 from TokenSim.mooncake.metrics import MooncakeStats
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import RequestSample
+
+from .serving_domains import moe_domain_stats, parallel_domain_stats
 
 if TYPE_CHECKING:
     from TokenSim.scheduler.engine import LLMEngine
@@ -62,8 +64,6 @@ def get_connector_stats(engine: LLMEngine) -> dict[str, float | int]:
 
 
 def get_parallel_stats(engine: LLMEngine) -> dict[str, Any]:
-    from .serving_domains import parallel_domain_stats
-
     parallel_config = getattr(engine, "parallel_config", None)
     workers = getattr(engine, "workers", [])
     aggregate = None
@@ -185,8 +185,6 @@ def get_cache_capacity_stats(engine: LLMEngine) -> dict[str, Any]:
 
 def get_latency_stats(engine: LLMEngine) -> dict[str, Any]:
     """Provenance of the latency estimates: backend, datasets, match types, missing shapes."""
-    from TokenSim.latency.operator_table import OperatorStats
-
     aggregate = OperatorStats()
     descriptions: dict[str, dict[str, Any]] = {}
     modules: dict[str, dict[str, Any]] = {}
@@ -376,8 +374,6 @@ def get_moe_stats(engine: LLMEngine, *, split_domains=True) -> dict[str, Any]:
         aggregate.effective_moe_config = moe_config.to_dict()
     result = aggregate.as_dict()
     if split_domains:
-        from .serving_domains import moe_domain_stats
-
         result.update(moe_domain_stats(engine, get_moe_stats))
     return result
 

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from typing import Any, Iterable
 from dataclasses import replace
+from typing import Any, Iterable
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
 from TokenSim.errors import ConfigurationError
 
 from .base import BaseKVConnector
 from .metadata import (
-    ConnectorTransferPlan,
     ConnectorStats,
+    ConnectorTransferPlan,
     KVConnectorMetadata,
     KVConnectorWorkerMetadata,
 )

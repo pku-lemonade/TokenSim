@@ -1,28 +1,29 @@
 """Common storage contracts and invalid timing regression coverage."""
 
-from dataclasses import replace
 import importlib.util
 import json
 import math
-from pathlib import Path
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+
 import simpy
 
 from TokenSim.errors import SimulationStateError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
-from TokenSim.trace.transfers import TransferObserver
 from TokenSim.trace.config import TraceConfig
 from TokenSim.trace.events import TraceEvent
+from TokenSim.trace.execution import observe_service
 from TokenSim.trace.formats import (
+    convert_trace_to_json,
     make_trace_recorder,
     write_trace,
-    convert_trace_to_json,
 )
 from TokenSim.trace.recorder import TraceRecorder
-from TokenSim.trace.execution import observe_service
 from TokenSim.trace.session import TraceSession
+from TokenSim.trace.transfers import TransferObserver
 
 
 def event(**changes):

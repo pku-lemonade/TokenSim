@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from typing import Any, NamedTuple
+
 from TokenSim.config.cache_config import (
     local_kv_heads,
     stage_layer_count,
@@ -13,18 +14,23 @@ from TokenSim.config.cache_config import (
 from TokenSim.config.model_config import ModelSpec
 from TokenSim.config.moe_execution import MoEExecutionConfig
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
-from TokenSim.utils import BoundedCache
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import DeviceSpec
+from TokenSim.latency.attention import CompressedAttentionEstimator
 from TokenSim.latency.base import (
     LatencyBackend,
-    is_decode_step,
     is_decode_attention_step,
-    step_kv_len,
+    is_decode_step,
     query_tokens,
+    step_kv_len,
 )
-from TokenSim.workload.request import Request
-from TokenSim.moe.placement import ExpertPlacement
+from TokenSim.latency.dspark import DSparkEstimator
+from TokenSim.latency.moe import MegaMoEEstimator
+from TokenSim.latency.output import ResidualOutputEstimator
+from TokenSim.latency.projection import attention_projections
+from TokenSim.latency.residual import ResidualMixingEstimator
+from TokenSim.latency.speculative import SpeculativeEstimator
+from TokenSim.moe.placement import ExpertPlacement, build_expert_placement
 from TokenSim.moe.routing import ExpertRouting
 from TokenSim.moe.stats import MoEStats
 from TokenSim.operator_data.coverage import MissingShapeReport
@@ -32,10 +38,14 @@ from TokenSim.operator_data.lookup import LookupPolicy
 from TokenSim.operator_data.package import OperatorDataPackage
 from TokenSim.operator_data.workload import activation_bytes_for
 from TokenSim.parallel import ParallelCommunicator
-from .stats import OperatorStats
+from TokenSim.utils import BoundedCache
+from TokenSim.workload.request import Request
+
 from .composition import StepComposition
+from .layers import layer_backends
 from .queries import OperatorQueries
 from .resolver import OperatorResolver
+from .stats import OperatorStats
 
 
 class ForwardShape(NamedTuple):
@@ -102,8 +112,6 @@ class OperatorTableLatencyBackend(
                 )
         self.communicator = communicator
         if expert_placement is None and model.is_moe:
-            from TokenSim.moe.placement import build_expert_placement
-
             expert_placement = build_expert_placement(
                 model.moe, self.parallel_config, total_layers=model.num_layers
             )
@@ -136,15 +144,9 @@ class OperatorTableLatencyBackend(
         self.moe_step = None
         self.residual_output = None
         if model.components and self.is_last_stage:
-            from TokenSim.latency.output import ResidualOutputEstimator
-
             self.residual_output = ResidualOutputEstimator(self, scope="target")
         self.native_attention = None
         if attention_backend == "module":
-            from TokenSim.latency.attention import (
-                CompressedAttentionEstimator,
-            )
-
             self.native_attention = CompressedAttentionEstimator(self)
         if mhc_backend not in ("generic", "module"):
             raise ConfigurationError(
@@ -153,14 +155,10 @@ class OperatorTableLatencyBackend(
         self.mhc_backend = mhc_backend
         self.native_mhc = None
         if mhc_backend == "module":
-            from TokenSim.latency.residual import ResidualMixingEstimator
-
             self.native_mhc = ResidualMixingEstimator(self)
         self.moe_execution = MoEExecutionConfig.from_value(moe_execution)
         self.native_moe = None
         if self.moe_execution.native:
-            from TokenSim.latency.moe import MegaMoEEstimator
-
             self.native_moe = MegaMoEEstimator(
                 self,
                 self.moe_execution,
@@ -169,15 +167,10 @@ class OperatorTableLatencyBackend(
             )
         self.native_mtp = None
         if model.components and self.mtp_query_width > 1:
-            from TokenSim.latency.speculative import SpeculativeEstimator
-            from TokenSim.latency.dspark import DSparkEstimator
-
             estimator = DSparkEstimator if model.dspark else SpeculativeEstimator
             self.native_mtp = estimator(self, max_num_seqs=max_num_seqs)
         self.include_pp_transfer = self.include_step_overhead = True
         self.include_embedding_scale = self.rank_info.pp_rank == 0
-        from .layers import layer_backends
-
         self._layer_backends = layer_backends(self)
 
     def _init_dimensions(self) -> None:
@@ -214,8 +207,6 @@ class OperatorTableLatencyBackend(
             else 0
         )
         self.dense_layers_local = max(0, self.layers_local - self.moe_layers_local)
-        from TokenSim.latency.projection import attention_projections
-
         self.native_attention_projections = attention_projections(model, tp)
         self.activation_bytes = activation_bytes_for(model.activation_dtype)
         ep_enabled = (

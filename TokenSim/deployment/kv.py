@@ -7,6 +7,8 @@ from TokenSim.block.ranges import MissingKV
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.hardware.device import dtype_bytes
 
+from .copies import Copy, _head_copies, copies
+
 
 def payload_bytes(cache, missing):
     """Transfer the valid rows of the local TP and PP shard only."""
@@ -30,8 +32,6 @@ def payload_bytes(cache, missing):
 
 def kv_transfers(plan, model, source_replica, target_replica, tokens):
     """Group KV head copies by physical endpoints, across pipeline stages."""
-    from .tensors import Copy, copies, _head_copies
-
     totals = defaultdict(int)
     for layer in range(model.num_layers):
         window = model.attention_window(layer)

@@ -1,7 +1,7 @@
 """Stable event positions while completed iterations release their trace storage."""
 
-from TokenSim.trace.recorder import TraceRecorder
 from TokenSim.trace.history import IndexedEventHistory
+from TokenSim.trace.recorder import TraceRecorder
 
 
 class StreamingTraceRecorder(TraceRecorder):

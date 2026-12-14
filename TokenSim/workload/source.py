@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+import numpy as np
 import simpy
 
 from TokenSim.workload.request import Request
@@ -59,8 +60,6 @@ def LLMSource(
     distribution: str,
     random_seed: int = 0,
 ):
-    import numpy as np
-
     rng = np.random.default_rng(random_seed)
     buffer = requests if isinstance(requests, RequestBuffer) else None
     rows = buffer.rows if buffer else requests

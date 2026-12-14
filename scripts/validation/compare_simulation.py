@@ -5,16 +5,15 @@ import hashlib
 import importlib.metadata
 import json
 import os
-from pathlib import Path
 import platform
 import statistics
 import subprocess
 import sys
 import sysconfig
 import time
+from pathlib import Path
 
 from cases import CASES, DEFAULT_CASES, arguments
-
 
 HERE = Path(__file__).resolve().parent
 

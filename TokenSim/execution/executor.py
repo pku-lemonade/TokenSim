@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import simpy
 
-from TokenSim.latency.estimates import ConfigurationOwner, FrozenDict, snapshot
 from TokenSim.comm.resources import ResourceRegistry
 from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
+from TokenSim.deployment.planning.batching import MicrobatchBuilder
+from TokenSim.deployment.planning.planner import (
+    ParallelExecutionPlanner,
+    ReplicaSelector,
+)
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.estimates import ConfigurationOwner, FrozenDict, snapshot
 from TokenSim.moe.routing import ExpertRouting
+from TokenSim.trace.archive import ArchivedTraceRecorder
+from TokenSim.trace.protocol_validation import validate_rank_events
+
 from . import batch
+from .barrier import PeerLayerBarrier
+from .batching import FFNBatcher
+from .boundaries import validate_boundaries
+from .iteration import run_iteration
+from .profiles import configure_services
+from .rendezvous import NativeRendezvous
+from .service_queue import OperationQueue
+from .submission import submit
+from .transport_effects import TransportEffects
 
 if TYPE_CHECKING:
     from TokenSim.deployment.layout.plan import RankLayout
@@ -76,26 +93,9 @@ class Executor(ConfigurationOwner):
         self.costs = None
         if plan is not None and runtime_plan is None:
             if plan.queued:
-                from .service_queue import OperationQueue
-
                 self.operation_queue = OperationQueue(env)
             self.cluster_config = cluster_config
             return
-        # Import the protocol machinery only when the plan schedules rank operations.
-        from .profiles import configure_services
-        from .boundaries import validate_boundaries
-        from .batching import FFNBatcher
-        from .rendezvous import NativeRendezvous
-        from .barrier import PeerLayerBarrier
-        from .transport_effects import TransportEffects
-        from TokenSim.deployment.planning.batching import MicrobatchBuilder
-        from TokenSim.deployment.planning.planner import (
-            ReplicaSelector,
-            ParallelExecutionPlanner,
-        )
-        from TokenSim.trace.archive import ArchivedTraceRecorder
-        from TokenSim.trace.protocol_validation import validate_rank_events
-
         cluster_config = snapshot(cluster_config)
         # Compiled RankLayout is already a graph of frozen records/tuples.
         # Share it; copying the entire ownership graph adds startup work only.
@@ -155,13 +155,9 @@ class Executor(ConfigurationOwner):
         self.owner_windows = {}
 
     def submit(self, source_a_worker_id, requests):
-        from .submission import submit
-
         return submit(self, source_a_worker_id, requests)
 
     def run_iteration(self, iteration):
-        from .iteration import run_iteration
-
         return run_iteration(self, iteration)
 
     def execute(self, worker, requests):

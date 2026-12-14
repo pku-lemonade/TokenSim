@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from itertools import groupby
+from typing import TYPE_CHECKING
 
 from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 from TokenSim.model import ModelSpec, Operation, operations
 from TokenSim.moe.placement import _assign_experts
-from .definition import Deployment, Pool
+
+from .cluster_input import protocol_rules
 from .selectors import PHASES, Rule, select
+
+if TYPE_CHECKING:
+    from .definition import Deployment, Pool
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,8 +150,6 @@ def resolve(deployment: Deployment, model: ModelSpec) -> Placement:
     stages = {name: _stage_table(pool, len(layers)) for name, pool in pools.items()}
     rules = deployment.rules
     if deployment.cluster is not None:
-        from .cluster_input import protocol_rules
-
         rules = protocol_rules(deployment.cluster, model, rules)
     phases = (
         PHASES

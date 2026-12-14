@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.schema import LATENCY_UNIT, SCHEMA_VERSION, TABLE_SPECS
-from .immutable import freeze, to_data
 
+from .immutable import freeze, to_data
 
 META_FILENAME = "generation_meta.yaml"
 

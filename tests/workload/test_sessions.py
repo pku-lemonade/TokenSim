@@ -1,27 +1,29 @@
 """Conversation lineage, placement, prefix visibility and replay lifetime."""
 
-from dataclasses import FrozenInstanceError
 import json
+import unittest
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.errors import WorkloadValidationError
 from TokenSim.kv_transfer.policies.quota import session_id
-from TokenSim.workload.request import Request
 from TokenSim.scheduler.routing import DataParallelWorkerPool, RoundRobinWorkerPool
 from TokenSim.scheduler.routing.consistent_hash import (
     ConsistentHashRouter,
     FixedWorkerRouter,
 )
+from TokenSim.workload.agentx_replay.records import ReplaySample
 from TokenSim.workload.agentx_support.parser import iter_trace_graphs
 from TokenSim.workload.loaders import load_json_pairs_workload, load_qwen_jsonl_workload
 from TokenSim.workload.open_agentx import OpenRootReplay
+from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session
+from TokenSim.workload.user_request import UserRequest, UserRequestList
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -60,8 +62,6 @@ class SessionTest(unittest.TestCase):
             root.session.id = "x"
 
     def test_repeated_turn_inherits_its_parent_and_typed_rows_share_sessions(self):
-        from TokenSim.workload.user_request import UserRequest, UserRequestList
-
         a, b, c = load_rows(
             {"session_id": 0},
             {"session_id": "b", "parent_session_id": 0},
@@ -74,8 +74,6 @@ class SessionTest(unittest.TestCase):
         self.assertIs(a.session, b.session)
 
     def test_typed_session_rows_validate_the_graph_once(self):
-        from TokenSim.workload.user_request import UserRequest, UserRequestList
-
         rows = UserRequestList(
             UserRequest(i, 16, 1, session=session)
             for i, session in enumerate((Session("a", "b"), Session("b", "a")))
@@ -226,8 +224,6 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(set(router.sessions), active)
             self.assertEqual(set(pool.affinity_to_rank), active)
             env.run(until=process)
-        from TokenSim.workload.agentx_replay.records import ReplaySample
-
         self.assertTrue(all(isinstance(r, ReplaySample) for r in replay.requests))
         self.assertFalse(router.sessions)
         self.assertFalse(pool.affinity_to_rank)

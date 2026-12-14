@@ -1,15 +1,17 @@
 """Queued uniform storage with native keys, GPU ownership and pluggable media."""
 
-from dataclasses import replace, asdict
+from dataclasses import asdict, replace
 
 from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.kv_transfer.io_observation import IOObservation
 from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.uniform_state import (
     UniformStoreState,
     UniformStoreView,
 )
+from TokenSim.scheduler.status import Task, WorkerStatus
+
 from .block_store.client import UniformStoreClient
-from TokenSim.kv_transfer.io_observation import IOObservation
 from .uniform_async_load import UniformLoadMixin
 from .uniform_async_save import UniformSaveMixin
 
@@ -124,8 +126,6 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         event, self.changed = self.changed, self.env.event()
         if not event.triggered:
             event.succeed()
-        from TokenSim.scheduler.engine import Task, WorkerStatus
-
         if (
             self.scheduler.waiting
             or self.scheduler.running

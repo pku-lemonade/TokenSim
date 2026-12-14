@@ -1,10 +1,11 @@
 """Online lifecycle observations shared by uniform storage policy clients."""
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.workload.session import conversation_id
-from TokenSim.reporting.cache_control import CacheControlLog, write_uniform_summary
-from TokenSim.kv_transfer.policies.uniform_prefetch import UniformPrefetch
+from TokenSim.kv_transfer.connectors.uniform_async import UniformAsyncStore
 from TokenSim.kv_transfer.io_observation import request_record
+from TokenSim.kv_transfer.policies.uniform_prefetch import UniformPrefetch
+from TokenSim.reporting.cache_control import CacheControlLog, write_uniform_summary
+from TokenSim.workload.session import conversation_id
 
 
 class UniformCacheController:
@@ -82,8 +83,6 @@ class UniformCacheController:
 
 
 def attach_uniform_controller(engine):
-    from TokenSim.kv_transfer.connectors.uniform_async import UniformAsyncStore
-
     connectors = [
         w.connector
         for w in engine.request_workers

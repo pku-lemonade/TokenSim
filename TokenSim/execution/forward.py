@@ -1,7 +1,7 @@
 """Shared forward shapes, capture padding and sequence-parallel ownership."""
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
 
 from TokenSim.errors import ConfigurationError
 

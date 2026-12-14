@@ -11,9 +11,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from TokenSim.hardware.device import dtype_bytes, normalize_dtype
 from TokenSim.dtypes import CAST_OPERATIONS, dtype_size_bytes
+from TokenSim.hardware.device import dtype_bytes, normalize_dtype
 from TokenSim.hardware.weight_storage import weight_storage_bytes
+from TokenSim.operator_data.key_normalization import canonical_histogram
 
 ACTIVATION_DTYPE_FOR_WEIGHT_ONLY = "fp16"
 
@@ -153,6 +154,41 @@ def generation_attention_work(
         activation_bytes=float(batch_size) * 2 * h_q * b_a,
         kv_bytes=float(batch_size) * (2 * keys * h_kv * b_kv + 2 * h_kv * b_kv),
         details={"batch_size": batch_size, "context_len": context_len, "keys": keys},
+    )
+
+
+def ragged_generation_work(key):
+    histogram = json.loads(
+        canonical_histogram(key["context_lengths"], field="context_lengths")
+    )
+    batch = key["batch_size"]
+    if type(batch) is not int or batch < 1:
+        raise ValueError("ragged attention batch_size must be a positive integer")
+    if (
+        any(count != int(count) for _, count in histogram)
+        or sum(count for _, count in histogram) != batch
+    ):
+        raise ValueError(
+            "ragged attention histogram must contain exactly batch_size requests"
+        )
+    parts = [
+        generation_attention_work(
+            int(count),
+            length,
+            int(key["num_heads"]),
+            int(key["num_kv_heads"]),
+            int(key["head_dim"]),
+            str(key["attn_dtype"]),
+            str(key["kv_cache_dtype"]),
+            int(key.get("window_size", 0)),
+        )
+        for length, count in histogram
+    ]
+    return OperatorWork(
+        flops=sum(part.flops for part in parts),
+        activation_bytes=sum(part.activation_bytes for part in parts),
+        kv_bytes=sum(part.kv_bytes for part in parts),
+        details={**key, "kernel_invocations": 1},
     )
 
 
@@ -416,8 +452,6 @@ def work_for_table(
             context_len=int(key["context_len"]) if "context_len" in key else None,
         )
     if table == "ragged_generation_attention":
-        from TokenSim.operator_data.ragged_attention import ragged_generation_work
-
         return ragged_generation_work(key)
     if table == "generation_attention":
         return generation_attention_work(

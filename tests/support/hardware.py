@@ -6,12 +6,19 @@ communication exercise the production interfaces with small inputs.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pyarrow.parquet as pq
+
 from TokenSim.config.model_config import ModelSpec
+from TokenSim.hardware._yaml import load_yaml_mapping
 from TokenSim.hardware.context import HardwareContext
 from TokenSim.hardware.device import DeviceSpec
 from TokenSim.hardware.links import LinkClass
 from TokenSim.hardware.topology import TopologyLevel, TopologySpec
 from TokenSim.moe.config import MoEModelConfig
+from TokenSim.operator_data.package import OperatorDataPackage, PackageMeta
+from TokenSim.operator_data.schema import TABLE_SPECS
 
 GIB = 1 << 30
 
@@ -134,14 +141,6 @@ def bundled_tables(device_id: str, backend: str, *tables: str):
     The full packages hold hundreds of thousands of rows; tests that exercise
     one module table only need that table and the package's source metadata.
     """
-    from pathlib import Path
-
-    import pyarrow.parquet as pq
-
-    from TokenSim.hardware._yaml import load_yaml_mapping
-    from TokenSim.operator_data.package import OperatorDataPackage, PackageMeta
-    from TokenSim.operator_data.schema import TABLE_SPECS
-
     root = (
         Path(__file__).resolve().parents[2] / "data/operator_data" / device_id / backend
     )

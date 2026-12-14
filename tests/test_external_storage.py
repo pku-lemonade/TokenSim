@@ -1,34 +1,36 @@
-from dataclasses import replace
 import unittest
-from unittest.mock import patch
-import simpy
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import simpy
+
+from tests.support.hardware import make_hardware
+from tests.support.pd import _DEVICE, _MODEL, _DeterministicBackend
 from TokenSim.config.config import (
     ClusterConfig,
     ParallelConfig,
     WorkerGroupConfig,
 )
+from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
-from TokenSim.mooncake.transfer_engine import TransferEngineSimulator, Segment
-from TokenSim.mooncake.ssd import OffloadTier
-from TokenSim.mooncake.store import MooncakeStore
-from TokenSim.mooncake.service import get_mooncake_service, shared_store
-from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
-from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
 from TokenSim.kv_transfer.connectors.mooncake_store import MooncakeStoreConnector
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
 from TokenSim.kv_transfer.connectors.store_pages import _SharedService, _StoreView
 from TokenSim.kv_transfer.storage.native import (
     NativePageStore,
     QueuedKVLink,
     validate_external_stores,
 )
-from tests.support.hardware import make_hardware
-from tests.test_kv_transfer_integration import _DEVICE, _MODEL, _DeterministicBackend
+from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
+from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
+from TokenSim.mooncake.service import get_mooncake_service, shared_store
+from TokenSim.mooncake.ssd import OffloadTier
+from TokenSim.mooncake.store import MooncakeStore
+from TokenSim.mooncake.transfer_engine import Segment, TransferEngineSimulator
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 
 
 class ExternalStorageTest(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 from pydantic import ConfigDict, model_validator
 from pydantic.dataclasses import dataclass
+
 from TokenSim.config.validation import boolean, integer, number
 
 

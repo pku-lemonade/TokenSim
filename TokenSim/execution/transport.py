@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
-from .estimates import estimate_service, perturb_service
-from . import services
-
 import simpy
-from dataclasses import replace
 
+from TokenSim.errors import SimulationStateError
 from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.errors import SimulationStateError
+
+from . import services
+from .estimates import estimate_service, perturb_service
 
 
 def run_flat_transport(

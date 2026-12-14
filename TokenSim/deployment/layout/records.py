@@ -5,11 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from TokenSim.config.protocol.domains import PhysicalWorkerRef
 from TokenSim.config.parallel_config import ParallelConfig
+from TokenSim.config.protocol.domains import PhysicalWorkerRef
 from TokenSim.errors import ConfigurationError
 from TokenSim.mla import MLADimensions
-
 
 RankKey = tuple[str, int]
 

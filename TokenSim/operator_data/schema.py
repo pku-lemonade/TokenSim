@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
 from functools import cached_property
+from typing import Any, Mapping
 
 from TokenSim.config.validation import number
-from TokenSim.errors import ConfigurationError
 from TokenSim.dtypes import CAST_OPERATIONS, normalize_dtype
+from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.key_normalization import (
     integral_shape,
     normalize_table_key_value,

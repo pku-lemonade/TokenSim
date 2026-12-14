@@ -5,10 +5,10 @@ incidence are shape classes: only recurring shapes compile reusable templates.
 Context affects provider queries, not static planning. No SimPy state lives here.
 """
 
+import re
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, is_dataclass, replace
-import re
 
 from TokenSim.latency.estimates import FrozenDict, identity
 from TokenSim.latency.rank.queries import RoutingEdge
@@ -112,7 +112,7 @@ class DAGTemplate:
             )
         finally:
             # The recursive closure otherwise retains its memo until cyclic GC.
-            del compile_value
+            compile_value = None
 
     def bind(self, block, layer_id, tokens, edges):
         prefix = f"i{block.iteration_id}:b{block.block_id}:l{layer_id}"
@@ -159,7 +159,7 @@ class DAGTemplate:
             )
         finally:
             # Bound nodes belong to the returned DAG, not a dead closure cycle.
-            del bind_value
+            bind_value = None
 
 
 class TemplateCache:

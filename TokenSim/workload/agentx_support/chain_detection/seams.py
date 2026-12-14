@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import heapq
+
 import numpy as np
-from .records import _EPSILON_SECONDS, _NormalRequestT, _req_end, _np_lcp, AgentChain
+
+from .records import _EPSILON_SECONDS, AgentChain, _NormalRequestT, _np_lcp, _req_end
 
 
 def _last_hash_outer_idx(chain: AgentChain) -> int | None:

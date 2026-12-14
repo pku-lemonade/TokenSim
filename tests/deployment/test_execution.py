@@ -1,22 +1,23 @@
 """Small physical placement and execution checks with independent byte counts."""
 
-from contextlib import redirect_stdout
-from dataclasses import replace
 import io
 import json
+from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from TokenSim import Deployment, Model, Simulation, Workload, compile_plan
+from TokenSim import Deployment, Simulation, Workload, compile_plan
 from TokenSim.cli import build_parser, main
+from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.deployment.tensors import copies, kv_transfers
+from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.results import LLMResult
-from TokenSim.errors import ConfigurationError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -324,8 +325,6 @@ class ExecutionTest(ExecutionFixture):
             self.assertEqual(event["payload_bytes"], event["token_count"] * width * 2)
 
     def test_mapped_pipeline_and_explicit_peer_transfer(self):
-        from TokenSim.config.kv_transfer_config import KVTransferConfig
-
         for parallelism in ("pp", "tp"):
             with self.subTest(parallelism=parallelism):
                 dep = layout(

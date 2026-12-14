@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from dataclasses import asdict, dataclass
 import math
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
+
 import numpy as np
+
 from TokenSim.results import MetricData
 from TokenSim.workload.request import Request
+
 from .request_metrics import RequestLatencies, request_tpot
 
 

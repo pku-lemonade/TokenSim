@@ -8,6 +8,12 @@ from TokenSim.config.cache_policy import PRESETS
 
 
 def add_workload_and_cache_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_dataset_arguments(parser)
+    _add_agentx_arguments(parser)
+    _add_cache_arguments(parser)
+
+
+def _add_dataset_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dataset_path",
         type=str,
@@ -38,6 +44,9 @@ def add_workload_and_cache_arguments(parser: argparse.ArgumentParser) -> None:
         default="synthetic",
         help="Request source: synthetic lengths, a dataset format, or AgentX trace replay.",
     )
+
+
+def _add_agentx_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--agentx_concurrency",
         type=int,
@@ -114,6 +123,9 @@ def add_workload_and_cache_arguments(parser: argparse.ArgumentParser) -> None:
         "--agentx_root_arrivals",
         help="JSONL root arrival times and corpus trace indices.",
     )
+
+
+def _add_cache_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--sticky_sessions",
         action=argparse.BooleanOptionalAction,

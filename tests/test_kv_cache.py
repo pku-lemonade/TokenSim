@@ -1,17 +1,16 @@
 """Grouped cache recovery, allocation conservation and cancellation."""
 
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+
 import simpy
 
-from TokenSim.block.hybrid.manager import HybridKVBlockManager
-from TokenSim.workload.request import Request, RequestStatus
-from TokenSim.scheduler.core import LLMPagedAttnScheduler
-from TokenSim.errors import ConfigurationError
-
-
 from tests.support.kv import layout
+from TokenSim.block.hybrid.manager import HybridKVBlockManager
+from TokenSim.errors import ConfigurationError
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
+from TokenSim.workload.request import Request, RequestStatus
 
 
 class GroupedCacheTest(unittest.TestCase):

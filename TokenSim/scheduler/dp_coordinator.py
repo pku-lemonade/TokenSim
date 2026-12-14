@@ -9,16 +9,15 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from TokenSim.execution.events import StepBoundary
-
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.workload.request import Request
-from TokenSim.scheduler.engine.messages import Task, WorkerStatus
+from TokenSim.execution.events import StepBoundary
 from TokenSim.scheduler.engine.worker_step import (
     accept_requests,
     finish_worker_step,
     update_worker_status,
 )
+from TokenSim.scheduler.status import Task, WorkerStatus
+from TokenSim.workload.request import Request
 
 
 @dataclass

@@ -1,11 +1,11 @@
 """Private temporary trace chunks and disk indexes with bounded read caching."""
 
-from collections import OrderedDict
-from pathlib import Path
 import pickle
 import sqlite3
-from tempfile import TemporaryDirectory
 import weakref
+from collections import OrderedDict
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def _encode(events):

@@ -7,7 +7,11 @@ These scripts profile operator tables and execution timelines on target GPU node
 | `run_aiconfigurator.sh` | `gemm`, `context_attention`, `generation_attention`, `moe`, single-node `collective` and module Parquet tables | Target framework (`vllm`, `trtllm` or `sglang`), `nccl-tests`, `mpirun` |
 | `collect_elementwise.py` | `elementwise` (`rmsnorm`, `rope`, `residual_add`, `swiglu`) merged into a package | PyTorch with CUDA; vLLM for `--kernel vllm` |
 | `run_nccl_tests.sh` | Multi-node or fabric-specific `collective` curves merged into a package | `nccl-tests`, `mpirun` or `srun` |
-| `collect_operator_trace.py` | Paired structure and GPU-only PyTorch Profiler traces plus `manifest.json` | vLLM with `profiler_config`, `worker_extension_cls` and `collective_rpc` |
+| `collect_operator_trace.py` | Paired structure and GPU-only PyTorch Profiler traces plus `manifest.json` | PyTorch with CUDA and vLLM with `profiler_config`, `worker_extension_cls` and `collective_rpc` |
+
+Both Python collectors import PyTorch at startup, including for `--help`.
+The timeline collector also imports vLLM at startup.
+The elementwise collector loads vLLM only for `--kernel vllm`.
 
 ## Preparation
 

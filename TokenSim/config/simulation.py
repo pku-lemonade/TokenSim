@@ -2,17 +2,17 @@
 
 from dataclasses import dataclass, field
 
+from TokenSim.config.cache_policy import PRESETS
 from TokenSim.config.moe_execution import MoEExecutionConfig
-from TokenSim.config.runtime_memory import RuntimeMemoryProfile
-from TokenSim.trace.config import TraceConfig, DEFAULT_TRACE_CONFIG
 from TokenSim.config.router_config import validate_router_mapping
+from TokenSim.config.runtime_memory import RuntimeMemoryProfile
 from TokenSim.config.speculative_execution import (
     MTPAcceptanceConfig,
     validate_mtp_token_budget,
 )
+from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
-from TokenSim.config.validation import integer, number, boolean
-from TokenSim.config.cache_policy import PRESETS
+from TokenSim.trace.config import DEFAULT_TRACE_CONFIG, TraceConfig
 
 
 @dataclass(frozen=True)
