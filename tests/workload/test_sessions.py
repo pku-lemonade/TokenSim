@@ -225,6 +225,9 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(set(router.sessions), active)
             self.assertEqual(set(pool.affinity_to_rank), active)
             env.run(until=process)
+        from TokenSim.workload.agentx_replay.records import ReplaySample
+
+        self.assertTrue(all(isinstance(r, ReplaySample) for r in replay.requests))
         self.assertFalse(router.sessions)
         self.assertFalse(pool.affinity_to_rank)
         self.assertEqual(router.describe()["affinity_sessions_retained"], 6)

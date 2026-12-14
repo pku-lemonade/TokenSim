@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from operator import attrgetter
-from typing import NamedTuple
+from functools import cache
 
 
-class RequestSample(NamedTuple):
+@dataclass(slots=True)
+class RequestSample:
     """Ordinary result fields in dataset order, independent of live scheduler state."""
 
     id: int
@@ -33,10 +34,12 @@ class RequestSample(NamedTuple):
 
     @classmethod
     def capture(cls, request):
-        return cls._make(_sample_fields(request))
+        return cls(*_sample_fields(cls)(request))
 
 
-_sample_fields = attrgetter(*RequestSample._fields)
+@cache
+def _sample_fields(cls):
+    return attrgetter(*(item.name for item in fields(cls)))
 
 
 @dataclass(slots=True)

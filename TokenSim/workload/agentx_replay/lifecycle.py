@@ -5,7 +5,7 @@ from __future__ import annotations
 import simpy
 from TokenSim.errors import SimulationStateError
 from TokenSim.workload.request import Request
-from .records import engine_hashes, TraceTurn
+from .records import engine_hashes, ReplaySample, TraceTurn
 
 
 class RequestLifecycle:
@@ -103,15 +103,17 @@ class RequestLifecycle:
             play.idle_cap_expired = False
             play.streams[cid].in_flight = req
         self._global_idle_started = None
+        position = len(self.requests) if phase == "profiling" else None
         req.completion_event.callbacks.append(
-            lambda event, rid=req.id: self._completed(rid, event)
+            lambda event, rid=req.id: self._completed(rid, event, position)
         )
         submit = getattr(self.engine, "add_requests_burst", self.engine.add_requests)
         controller = getattr(self.engine, "cache_controller", None)
         if controller is not None:
             controller.client_resuming(req)
         submit([req])
-        (self.warmup_requests if phase == "warmup" else self.requests).append(req)
+        if position is not None:
+            self.requests.append(req)
         self._event(
             "issued",
             request_id=req.id,
@@ -120,7 +122,7 @@ class RequestLifecycle:
             primer=primer,
         )
 
-    def _completed(self, request_id, event):
+    def _completed(self, request_id, event, position):
         wire = self._in_flight.pop(request_id, None)
         if wire is None:
             return
@@ -197,6 +199,8 @@ class RequestLifecycle:
                 target = getattr(self.engine, name, None)
                 if target is not None:
                     target.release_sessions(ids)
+        if position is not None:
+            self.requests[position] = ReplaySample.capture(req)
         req.release_logical_blocks()
         req.hash_ids = None
         self._notify()

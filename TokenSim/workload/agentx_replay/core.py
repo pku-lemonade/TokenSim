@@ -94,7 +94,7 @@ class AgentXReplay(ReplayClock, RequestLifecycle):
         self.recycle_trace_ids = [[] for _ in range(concurrency)]
         self.pass_counts = defaultdict(int)
         self.trees: list[TreePlay] = []
-        self.requests, self.warmup_requests = [], []
+        self.requests = []
         self.records = []
         self.phase_counts = {phase: Counter() for phase in ("warmup", "profiling")}
         self.pressure_sent = [0] * concurrency
@@ -155,7 +155,7 @@ class AgentXReplay(ReplayClock, RequestLifecycle):
             "trace_count": len(self.graphs),
             "dataset_request_count": sum(g.request_count for g in self.graphs),
             "play_count": self.play_count,
-            "warmup_request_count": len(self.warmup_requests),
+            "warmup_request_count": self.phase_counts["warmup"]["sent"],
             "warmup_duration_s": self.profile_started_at or 0,
             "workload_seed": self.workload_seed,
             "initial_trace_ids": self.initial_trace_ids,

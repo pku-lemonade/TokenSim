@@ -8,7 +8,8 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.workload.request import Request
+from TokenSim.workload.request import PrefillSourceStats, Request
+from TokenSim.workload.request_time import RequestSample
 from TokenSim.workload.session import Session
 from TokenSim.workload.agentx_support.models import Conversation, TraceGraph, TurnKey
 
@@ -52,6 +53,23 @@ class TraceTurn:
     outer_index: int
     inner_index: int | None
     recorded_model: str
+
+
+@dataclass(slots=True)
+class ReplaySample(RequestSample):
+    """Fields used by replay reports once the request has left the scheduler."""
+
+    arrival_at: float | None = None
+    source: TraceTurn | None = None
+    session: Session | None = None
+    session_key: tuple | None = None
+    first_prefill_source: PrefillSourceStats | None = None
+    prefill_admission_count: int = 0
+    external_cached_prefill_tokens: int = 0
+    reloaded_gpu_tokens: int = 0
+    reloaded_cpu_tokens: int = 0
+    reloaded_generated_gpu_tokens: int = 0
+    reloaded_generated_cpu_tokens: int = 0
 
 
 @dataclass

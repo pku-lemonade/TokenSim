@@ -11,7 +11,8 @@ import weakref
 
 import simpy
 
-from TokenSim.errors import ConfigurationError
+from TokenSim.errors import ConfigurationError, WorkloadValidationError
+from TokenSim.workload.loaders import load_qwen_jsonl_workload
 from TokenSim.reporting.request_metrics import RequestLatencies
 from TokenSim.reporting.stats import get_prefix_reuse_stats
 from TokenSim.workload.request import Request
@@ -22,6 +23,25 @@ from tests.support.cli import run_quiet, simulation_args
 
 
 class RequestBufferTest(TestCase):
+    def test_jsonl_parses_only_nonempty_records_in_the_selected_range(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "requests.jsonl"
+            row = {"input_length": 16, "output_length": 2, "session_id": "thread"}
+            path.write_text(
+                "\nignored\n"
+                + json.dumps(dict(row, timestamp=3))
+                + "\n\n"
+                + json.dumps(dict(row, timestamp=1))
+                + "\ninvalid tail\n"
+            )
+            rows = load_qwen_jsonl_workload(path, 2, dataset_skip_count=1)
+            self.assertEqual([r.arrival_time for r in rows], [2, 0])
+            self.assertIs(rows[0].session, rows[1].session)
+            with self.assertRaisesRegex(WorkloadValidationError, "jsonl:6"):
+                load_qwen_jsonl_workload(path, 3, dataset_skip_count=1)
+            with self.assertRaisesRegex(WorkloadValidationError, "empty"):
+                load_qwen_jsonl_workload(path, 2, dataset_skip_count=5)
+
     def test_unissued_rows_stay_light_and_completed_requests_are_collectible(self):
         env = simpy.Environment()
         seen = []
