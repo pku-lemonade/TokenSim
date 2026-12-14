@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import simpy
 
 from TokenSim.config.validation import integer
+from TokenSim.errors import SimulationStateError
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,11 @@ class StorageQueue:
         self.peak_backlog_bytes = max(self.peak_backlog_bytes, self.backlog_bytes)
         return True
 
+    def release_write(self, nbytes):
+        if not 0 <= nbytes <= self.backlog_bytes:
+            raise SimulationStateError("Invalid queued write reservation release")
+        self.backlog_bytes -= nbytes
+
     def execute(
         self, kind, nbytes, operation, *, prefetch=False, completed=None, context=None
     ):
@@ -109,7 +115,7 @@ class StorageQueue:
                 )
         finally:
             if write:
-                self.backlog_bytes -= nbytes
+                self.release_write(nbytes)
 
     def describe(self):
         return dict(

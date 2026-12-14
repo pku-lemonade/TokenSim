@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Mapping
 from TokenSim.latency.base import query_tokens
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class StepComposition:
@@ -18,7 +18,11 @@ class StepComposition:
     def _target_forward_rows(self, tokens, requests_list):
         if not self.model.components or self.moe_step is None and not requests_list:
             return tokens
-        from TokenSim.llm.forward import ForwardPass, RankShape, uniform_decode_rows
+        from TokenSim.execution.forward import (
+            ForwardPass,
+            RankShape,
+            uniform_decode_rows,
+        )
 
         step = self.moe_step
         if step is None:
@@ -89,8 +93,15 @@ class StepComposition:
             ]
             attn_gemm_us = sum(projection_us)
         else:
-            qkv_us = self.gemm(T, self.q_dim_local + 2 * self.kv_dim_local, h)
-            attn_output_us = self.gemm(T, h, self.q_dim_local)
+            qkv_us = self.gemm(
+                T,
+                self.q_dim_local + (1 if model.k_eq_v else 2) * self.kv_dim_local,
+                h,
+                dtype=model.operator_dtype("attention"),
+            )
+            attn_output_us = self.gemm(
+                T, h, self.q_dim_local, dtype=model.operator_dtype("attention")
+            )
             attn_gemm_us = qkv_us + attn_output_us
         # mHC runs on SP shards before the attention all-gather. Match the
         # serving predicate; TP1 DEP8 keeps its full row count.
@@ -166,11 +177,8 @@ class StepComposition:
             ffn_norm_us = self.elementwise("rmsnorm", T, h)
             ffn_residual_us = self.elementwise("residual_add", T, h)
             dense_ffn_elem_us = ffn_norm_us + ffn_residual_us
-            if model.gated:
-                ffn_activation_us = self.elementwise(
-                    model.activation, T, self.inter_local
-                )
-                dense_ffn_elem_us += ffn_activation_us
+            ffn_activation_us = self.elementwise(model.activation, T, self.inter_local)
+            dense_ffn_elem_us += ffn_activation_us
             if model.block_layout.ffn_output_norm:
                 ffn_output_norm_us = self.elementwise("rmsnorm", T, h)
                 dense_ffn_elem_us += ffn_output_norm_us
@@ -193,10 +201,18 @@ class StepComposition:
                 # The unfused collector pre does not own the output RMSNorm.
                 moe_residual_us = self.elementwise("residual_add", forward_rows, h)
                 moe_elem_us += moe_residual_us
-            moe_us = self._moe_layers(T, requests_list)
-            if self.ep_enabled and not self.native_moe:
+            if not self.defer_experts:
+                moe_us = self._moe_layers(T, requests_list)
+            if self.ep_enabled and not self.native_moe and not self.defer_experts:
                 moe_comm_bytes = int(
-                    T * model.moe.num_experts_per_tok * h * self.activation_bytes
+                    (
+                        T
+                        if self.moe_step is None
+                        else self.moe_step.ranks[self.rank_info.dp_rank].routed_tokens
+                    )
+                    * model.moe.num_experts_per_tok
+                    * h
+                    * self.activation_bytes
                 )
 
         layer_gemm_us = (

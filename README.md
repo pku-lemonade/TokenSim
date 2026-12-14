@@ -31,10 +31,13 @@ For developer dependencies and checks, see [CONTRIBUTING.md](CONTRIBUTING.md).
 | Input | Source |
 | --- | --- |
 | Model | `--model` accepts a model catalog ID or YAML path. |
-| Cluster | `--cluster` selects a JSON file describing workers, topology, parallel layout and storage. |
+| Deployment | `--cluster` accepts [operation placement in YAML or JSON](docs/guides/serving.md#place-model-operations) and existing JSON worker groups. |
 | Hardware, topology and operator data | The default catalog is in `data/` in a checkout or in the installed data directory. |
 | KV transfer | `--kv_transfer_config` selects a connector file as the default for worker groups without their own connector. |
 | Workload | Use CLI options or `--workload_config` to specify request arrivals, lengths and targets. |
+
+The [Python example](docs/guides/serving.md#place-model-operations) shows how to inspect a deployment and simulate a workload with `Model`, `Deployment`, `Workload` and `Simulation`.
+See the [simulation architecture](docs/design/architecture.md) for the execution plan, request sessions and cache transfer semantics.
 
 Use `--data_root` to select another hardware/model catalog.
 Set `--cluster` explicitly when using another catalog to select its cluster file.

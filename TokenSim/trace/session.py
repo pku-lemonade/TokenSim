@@ -7,11 +7,11 @@ from pathlib import Path
 
 from TokenSim.errors import SimulationStateError
 from TokenSim.trace.archive import ArchivedTraceRecorder
-from TokenSim.trace.af_scope import AFTraceObserver
+from TokenSim.trace.iterations import IterationObserver
 from TokenSim.trace.pd_scope import EndpointTransferObserver
-from TokenSim.trace.composition import Segment
-from TokenSim.trace.forward_capture import ForwardCapture
-from TokenSim.trace.events import TraceEvent
+from TokenSim.latency.operator_table.segments import Segment
+from TokenSim.latency.operator_table.forward_capture import ForwardCapture
+from TokenSim.trace.events import TraceEvent, forward_metadata
 from TokenSim.trace.formats import write_trace
 from TokenSim.trace.transient import ValidationTraceRecorder
 from TokenSim.trace.transfers import TransferObserver
@@ -27,6 +27,7 @@ class TraceSession:
             else ArchivedTraceRecorder()
         )
         self.pending = {}
+        self.active_operations = {}
         self.request_tails = {}
         self.iteration = 0
         self.run_phase = "profiling"
@@ -34,7 +35,7 @@ class TraceSession:
         self.closed = False
         self.active_budgets = {}
         self.transfers = TransferObserver(self)
-        self.af = AFTraceObserver(self)
+        self.af = IterationObserver(self)
         self.endpoint_transfers = EndpointTransferObserver(self)
         self.forward_capture = {}
         for worker in engine.request_workers:
@@ -52,8 +53,8 @@ class TraceSession:
             capture.close()
         if self.engine.trace_session is self:
             self.engine.trace_session = None
-        if self.engine.af_executor is not None:
-            executor = self.engine.af_executor
+        if getattr(self.engine, "rank_layout", None) is not None:
+            executor = self.engine.executor
             executor.trace_observer = None
             executor.trace.event_transform = None
             executor.trace.enabled = False
@@ -84,12 +85,13 @@ class TraceSession:
     def estimate_forward(self, worker, requests):
         # Import completed handoffs before the receiving forward captures its tail.
         self.endpoint_transfers.sync()
-        phases = {"prefill" if req.is_context_build else "decode" for req in requests}
+        phase, work_details = forward_metadata(requests)
         info = dict(
             ready=worker.env.now,
             requests=tuple(req.id for req in requests),
             tokens=sum(req.query_tokens for req in requests),
-            phase=next(iter(phases)) if len(phases) == 1 else "mixed",
+            phase=phase,
+            work_details=work_details,
             run_phase=self.run_phase,
             iteration=self.iteration,
         )
@@ -108,7 +110,7 @@ class TraceSession:
             if plans:
                 self._record_load(worker, plans, save_duration, kind="save")
         for request in requests:
-            if request.is_done:
+            if request.is_done or request.cancel_requested:
                 self.request_tails.pop(request.id, None)
 
     def record_connector_load(self, worker, duration):
@@ -197,6 +199,7 @@ class TraceSession:
                 node = f"forward:{worker_id}:{info['iteration']}:rank:{physical_worker}:{index}"
                 details = dict(
                     segment.details,
+                    **info["work_details"],
                     device_id=worker.device.device_id,
                     request_ids=requests,
                     run_phase=info["run_phase"],
@@ -254,6 +257,7 @@ class TraceSession:
         self._complete(info["iteration"], external)
 
     def _pending_events(self):
+        yield from self.active_operations.values()
         for worker_id, info in self.pending.items():
             if "start" not in info:
                 continue
@@ -288,7 +292,11 @@ class TraceSession:
         from TokenSim.trace.views import expand_af_events
 
         self.endpoint_transfers.sync()
-        af = self.engine.af_executor
+        af = (
+            self.engine.executor
+            if getattr(self.engine, "rank_layout", None) is not None
+            else None
+        )
         histories = [
             self.recorder.events,
             self._pending_events(),
@@ -331,7 +339,7 @@ class TraceSession:
         for worker in self.engine.workers:
             bindings = {
                 (binding.domain, len(binding.tp_group))
-                for binding in getattr(worker, "af_runtime_bindings", ())
+                for binding in getattr(worker, "rank_bindings", ())
             }
             if len(bindings) == 1:
                 domain, tp = next(iter(bindings))

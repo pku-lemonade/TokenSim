@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from TokenSim.errors import WorkloadValidationError, ConfigurationError
 from TokenSim.config.validation import integer, number
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request, validate_prompt_length
+from TokenSim.workload.session import Session, bind_sessions
 
 
 @dataclass
@@ -28,6 +29,9 @@ class UserRequest:
     decode_routing_assignments: list[dict[str, Any]] | None = None
     cache_salt: str | None = None
     reuse_group: str | None = None
+    session: Session | None = field(default=None, kw_only=True)
+    # None until this row has been normalized as part of a workload.
+    _legacy_session: bool | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self):
         self.request_id = nonnegative_int(self.request_id, "request_id")
@@ -54,6 +58,17 @@ class UserRequest:
                     "output_hash_ids must be a list when provided"
                 )
 
+    @property
+    def id(self):
+        return self.request_id
+
+    @property
+    def arrival_timestamp(self):
+        return self.arrival_time
+
+    def validate_prompt_length(self, limit):
+        validate_prompt_length(self.request_id, self.prefill_len, limit)
+
     def to_request(self, block_size: int, tqdm_submit_func=None) -> Request:
         request = Request(
             id=self.request_id,
@@ -63,6 +78,8 @@ class UserRequest:
             arrival_timestamp=self.arrival_time,
             inter_arrival_time=self.inter_arrival_time,
             chat_id=self.chat_id,
+            session=self.session,
+            legacy_session=self._legacy_session is True,
             parent_chat_id=self.parent_chat_id,
             turn=self.turn,
             hash_ids=self.hash_ids,
@@ -82,6 +99,11 @@ class UserRequest:
 
 class UserRequestList(list[UserRequest]):
     def to_requests(self, block_size: int, tqdm_submit_func=None) -> list[Request]:
+        if any(
+            req._legacy_session is None and (req.session is not None or req.chat_id)
+            for req in self
+        ):
+            bind_sessions(self, (vars(req) for req in self))
         return [
             user_request.to_request(
                 block_size=block_size,

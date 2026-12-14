@@ -6,6 +6,7 @@ from TokenSim.config.cache_policy import PRESETS
 from TokenSim.errors import ConfigurationError
 from TokenSim.reporting.cache_control import CacheControlLog, write_summary
 from TokenSim.kv_transfer.policies.retention import RetentionRegistry
+from TokenSim.workload.session import conversation_id, is_child
 
 
 class NativeCacheController:
@@ -65,7 +66,7 @@ class NativeCacheController:
 
     @staticmethod
     def owner(req):
-        return req.chat_id or f"request:{req.id}"
+        return conversation_id(req) or f"request:{req.id}"
 
     def resumed(self, req):
         if self.preset.retain:
@@ -111,7 +112,7 @@ class NativeCacheController:
             )
             hit = plan.hit_tokens
             age = max(0, self.env.now - req.arrival_at)
-            parent = getattr(req, "parent_chat_id", None) is None
+            parent = not is_child(req)
             score = self.preset.waiting_score(hit_tokens=hit, age=age, root=parent)
             return deferred, -score, req.arrival_at
 
@@ -156,7 +157,7 @@ class NativeCacheController:
         )
         if req.cancel_requested:
             return
-        if getattr(req, "parent_chat_id", None) is not None:
+        if is_child(req):
             return
         if self.movement is not None:
             self.movement.capture(scheduler, req)

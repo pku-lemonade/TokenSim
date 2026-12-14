@@ -11,8 +11,8 @@ from unittest.mock import patch
 import simpy
 
 from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
-from TokenSim.llm.llm_engine import LLMEngine, Task
-from TokenSim.llm.llm_request import Request, RequestStatus
+from TokenSim.scheduler.engine import LLMEngine, Task
+from TokenSim.workload.request import Request, RequestStatus
 from tests.support.hardware import make_hardware
 from TokenSim.workload.source import LLMSource
 from TokenSim.reporting import (
@@ -41,7 +41,7 @@ def _run_single_request_p2p() -> (
     cluster = _pd_cluster()
     backend = _DeterministicBackend()
     with patch(
-        "TokenSim.llm.engine.worker.build_latency_backend", return_value=backend
+        "TokenSim.scheduler.engine.worker.build_latency_backend", return_value=backend
     ):
         engine = LLMEngine(
             env=env,

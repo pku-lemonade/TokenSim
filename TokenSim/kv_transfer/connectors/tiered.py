@@ -8,6 +8,7 @@ from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
 from TokenSim.kv_transfer.storage.tiered_service import TierPage, shared_service
 from TokenSim.kv_transfer.storage.tiered_store import TieredStore
 from .grouped_offload import AsyncOffloadConnector
+from .transfer import submit
 
 
 class TieredKVConnector(AsyncOffloadConnector):
@@ -90,8 +91,7 @@ class TieredKVConnector(AsyncOffloadConnector):
                 return
             if getattr(req, "cache_one_shot", False):
                 self.store.one_shot.add(block.block_hash)
-        self.manager.pin_transfer(block)
-        self.pending_writes.append((page, block))
+        self._stage_write(page, block)
 
     def _save(self, batch):
         if self.options.write_policy != "write_around":
@@ -151,14 +151,18 @@ class TieredKVConnector(AsyncOffloadConnector):
             self.refused_l3_writes += 1
             return False
         # A writeback lease is not a new read/reuse of its LRU victim.
-        self.store.local.acquire(page, touch=False)
+        try:
+            self.store.local.acquire(page, touch=False)
+        except Exception:
+            self.service.store.abort_write(remote)
+            raise
         if evict:
             self.pending_eviction_bytes += page.bytes
         self.flush_batch.append((page, remote, evict, page.last_touch))
         if not self.flush_scheduled:
             self.flush_scheduled = True
             self.write_jobs += 1
-            self.env.process(self._flush())
+            submit(self, self._flush())
         return True
 
     def _flush(self):

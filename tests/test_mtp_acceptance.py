@@ -10,10 +10,10 @@ from TokenSim.cli.configuration import simulation_config
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.speculative_execution import MTPAcceptanceConfig
 from TokenSim.errors import ConfigurationError
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.paged_tokens import PagedTokenBudgetMixin
-from TokenSim.llm.speculative_acceptance import sample_acceptance
-from TokenSim.llm.llm_scheduler import LLMPagedAttnScheduler
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.paged_tokens import PagedTokenBudgetMixin
+from TokenSim.scheduler.speculative_acceptance import sample_acceptance
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from tests.support.kv import layout
 from types import SimpleNamespace
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend

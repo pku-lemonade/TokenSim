@@ -2,7 +2,7 @@
 
 from dataclasses import replace, asdict
 
-from TokenSim.errors import ConfigurationError
+from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.uniform_state import (
     UniformStoreState,
@@ -75,8 +75,12 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         self.changed = self.env.event()
 
     def pin_gpu(self, blocks):
-        for block in blocks:
-            self.manager.gpu_allocator.acquire(block)
+        for i, block in enumerate(blocks):
+            try:
+                self.manager.gpu_allocator.acquire(block)
+            except Exception:
+                self.unpin_gpu(reversed(blocks[:i]))
+                raise
             key = block.block_number
             self.manager.transfer_references[key] = (
                 self.manager.transfer_references.get(key, 0) + 1
@@ -84,9 +88,12 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
 
     def unpin_gpu(self, blocks):
         for block in blocks:
-            self.manager.gpu_allocator.free(block)
             key = block.block_number
-            remaining = self.manager.transfer_references[key] - 1
+            count = self.manager.transfer_references.get(key, 0)
+            if not count:
+                raise SimulationStateError("Invalid uniform DMA reference release")
+            self.manager.gpu_allocator.free(block)
+            remaining = count - 1
             if remaining:
                 self.manager.transfer_references[key] = remaining
             else:
@@ -117,7 +124,7 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         event, self.changed = self.changed, self.env.event()
         if not event.triggered:
             event.succeed()
-        from TokenSim.llm.llm_engine import Task, WorkerStatus
+        from TokenSim.scheduler.engine import Task, WorkerStatus
 
         if (
             self.scheduler.waiting

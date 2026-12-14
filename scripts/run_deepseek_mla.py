@@ -4,26 +4,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import sys
-from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.deepseek_v3_runtime import (
-    MODEL_ID,
-    configuration,
-    simulate,
-    write_profile,
+from scripts.deepseek_v3_runtime import MODEL_ID, configuration, simulate
+from scripts.fixed_batch_options import (
+    add_fixed_batch_arguments,
+    validate_fixed_batch_arguments,
 )
-from scripts.af_trace_options import add_trace_arguments, trace_configuration
-from TokenSim.trace.config import TraceConfig
-from TokenSim.trace.formats import validate_trace_format
-from TokenSim.af.experiments import AFExperimentRunner
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.fixed_batch import run_fixed_batch
+from TokenSim.operator_data.lookup import FALLBACK_POLICIES
+from TokenSim.trace.config import TraceConfig
 
 
 def write_json(path: str | Path, value):
@@ -34,27 +30,8 @@ def write_json(path: str | Path, value):
     )
 
 
-def publish_trace(source, target):
-    """Publish the cached trace without copying a potentially large file."""
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-        temporary.unlink()
-        os.link(source, temporary)
-        temporary.replace(target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def run(args):
-    trace_config = trace_configuration(args)
-    trace_kwargs = (
-        {"trace_config": trace_config}
-        if trace_config != TraceConfig(mode="full")
-        else {}
-    )
+    trace_config = validate_fixed_batch_arguments(args)
     config = configuration(
         full_model=args.full_model,
         a_tp=args.a_tp,
@@ -83,43 +60,31 @@ def run(args):
         "note": "F capacity override changes storage only; compute and memory bandwidth remain those of the base device.",
     }
     write_json(output / "hardware-assumptions.json", assumptions)
-    runner = AFExperimentRunner(
-        config,
-        output / ".experiments",
-        trace_config=trace_config,
-        trace_format=args.trace_format,
-        fallback=args.fallback,
-        seed=args.seed,
-        resume=args.resume,
-        verify=args.verify_checkpoints,
-        code_paths=(
-            ROOT / "TokenSim",
-            Path(__file__),
-            ROOT / "scripts/deepseek_v3_runtime.py",
-        ),
-        profile_metadata={
-            "model": MODEL_ID,
-            "backend": "operator_table",
-            "timing": "simulated service and queue durations; no GPU execution",
-            "hardware_assumptions_file": "hardware-assumptions.json",
-            "hypothetical_f_memory_gib": args.hypothetical_f_memory_gib,
-        },
-        simulate=simulate,
-        write_profile=write_profile,
-    )
+    metadata = {
+        "model": MODEL_ID,
+        "backend": "operator_table",
+        "timing": "simulated service and queue durations; no GPU execution",
+        "hardware_assumptions_file": "hardware-assumptions.json",
+        "hypothetical_f_memory_gib": args.hypothetical_f_memory_gib,
+    }
     rows = []
     for batch in args.batches:
         print(
             f"Run operator-table V3 decode: layers={config.plan.total_layers}, B={batch}",
             flush=True,
         )
-        completed = runner.run(batch, args.context, steps=args.steps)
-        row = completed.result["summary"]
-        if row["profile"] is not None:
-            publish_trace(completed.directory / row["profile"], output / row["profile"])
-        if completed.reused:
-            print(f"Reuse completed experiment: B={batch}", flush=True)
-        rows.append(row)
+        result = run_fixed_batch(
+            config,
+            batch,
+            args.context,
+            steps=args.steps,
+            output=output,
+            seed=args.seed,
+            fallback=args.fallback,
+            trace_config=trace_config,
+            profile_metadata=metadata,
+        )
+        rows.append(result["summary"])
     write_json(
         output / "summary.json",
         {
@@ -132,11 +97,15 @@ def run(args):
             "fallback": args.fallback,
             **({"seed": args.seed} if args.seed != 42 else {}),
             **(
-                {"trace_format": args.trace_format}
-                if args.trace_format != "json"
+                {"trace_format": trace_config.format}
+                if trace_config.format != "json"
                 else {}
             ),
-            **({"trace_config": trace_config.describe()} if trace_kwargs else {}),
+            **(
+                {"trace_config": trace_config.describe()}
+                if trace_config != TraceConfig(mode="full")
+                else {}
+            ),
             "results": rows,
             "limitations": [
                 "CPU event simulation; no checkpoint loading or GPU execution",
@@ -154,9 +123,6 @@ def build_parser():
         "--output", type=Path, default=ROOT / "outputs/deepseek-v3-operator-table"
     )
     parser.add_argument("--full-model", action="store_true")
-    parser.add_argument("--batches", type=int, nargs="+", default=[1, 4, 16, 32])
-    parser.add_argument("--context", type=int, default=2048)
-    parser.add_argument("--steps", type=int, default=1)
     parser.add_argument("--a-tp", type=int, default=1)
     parser.add_argument("--f-tp", type=int)
     parser.add_argument("--af-batch-size", type=int, default=32)
@@ -164,53 +130,21 @@ def build_parser():
     parser.add_argument("--device", default="a100_sxm_80g")
     parser.add_argument("--network", default="nvlink3")
     parser.add_argument("--hypothetical-f-memory-gib", type=int)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--resume",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="reuse matching completed experiment points; interrupted points restart",
-    )
-    parser.add_argument(
-        "--verify-checkpoints",
-        choices=("stat", "sha256"),
-        default="stat",
-        help="verify output size and mtime, or additionally read and hash every output",
-    )
     parser.add_argument(
         "--fallback",
-        choices=("table_first", "table_only", "analytical_only"),
+        choices=FALLBACK_POLICIES,
         default="table_first",
     )
-    add_trace_arguments(parser)
+    add_fixed_batch_arguments(parser, batches=[1, 4, 16, 32], context=2048)
     return parser
 
 
 def main(argv=None):
     parser = build_parser()
-    args = parser.parse_args(argv)
     try:
-        options = trace_configuration(args)
-        validate_trace_format(
-            args.trace_format, require_dependency=options.mode == "full"
-        )
-        if args.seed < 0:
-            raise ConfigurationError("seed must be nonnegative")
-    except ConfigurationError as exc:
+        run(parser.parse_args(argv))
+    except (ConfigurationError, OSError, ValueError) as exc:
         parser.error(str(exc))
-    if (
-        min(
-            *args.batches,
-            args.context,
-            args.steps,
-            args.a_tp,
-            args.f_tp or 1,
-            args.af_batch_size,
-        )
-        < 1
-    ):
-        raise SystemExit("batch, context, steps and parallel sizes must be positive")
-    run(args)
 
 
 if __name__ == "__main__":

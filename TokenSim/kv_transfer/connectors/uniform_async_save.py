@@ -1,5 +1,7 @@
 """Observed reuse admission over native uniform object writes."""
 
+from .transfer import submit
+
 
 class UniformSaveMixin:
     def on_new_request(self, req):
@@ -28,7 +30,9 @@ class UniformSaveMixin:
             self.config.kv_role == "kv_consumer"
             or self.options.admission_policy == "never"
         ):
-            return
+            return ()
+        if len(keys) != len(blocks):
+            raise ValueError("Uniform save needs one source block per object")
         selected = []
         missing = set(self.service.store.missing_indices(list(keys)))
         for index, (key, block) in enumerate(zip(keys, blocks)):
@@ -45,6 +49,7 @@ class UniformSaveMixin:
                 continue
             selected.append((key, block))
         batch = max(1, self.policy.save_batch_bytes // self.block_bytes)
+        transfers = []
         for offset in range(0, len(selected), batch):
             items = selected[offset : offset + batch]
             size = len(items) * self.block_bytes
@@ -52,19 +57,23 @@ class UniformSaveMixin:
                 continue
             keys = tuple(k for k, _ in items)
             blocks = tuple(b for _, b in items)
-            for key in keys:
-                self.state.pending_keys.add(key.to_string())
-            self.pin_gpu(blocks)
+            try:
+                self.pin_gpu(blocks)
+            except Exception:
+                self.state.queue.release_write(size)
+                raise
+            self.state.pending_keys.update(k.to_string() for k in keys)
             self.write_jobs += 1
-            self.env.process(self._save(keys, blocks, request_id))
+            transfers.append(submit(self, self._save(keys, blocks, request_id)))
+        return tuple(transfers)
 
     def _save(self, keys, blocks, request_id):
         issued = self.env.now
         size = len(keys) * self.block_bytes
         try:
-            wire = self.wire_latency(size)
 
             def write():
+                wire = self.wire_latency(size)
                 timing = self.service.store.put_with_timing(
                     list(keys),
                     now=self.env.now,
@@ -78,6 +87,7 @@ class UniformSaveMixin:
                     "write",
                     size,
                     write,
+                    write_keys=keys,
                     tags=dict(request_id=request_id, worker_id=self.worker.id),
                 )
             )
@@ -86,7 +96,10 @@ class UniformSaveMixin:
             )
         finally:
             for key in keys:
-                self.state.pending_keys.discard(key.to_string())
+                name = key.to_string()
+                self.state.pending_keys[name] -= 1
+                if not self.state.pending_keys[name]:
+                    del self.state.pending_keys[name]
             self.unpin_gpu(blocks)
             self.write_jobs -= 1
             self.notify()

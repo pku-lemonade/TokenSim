@@ -63,3 +63,16 @@ class TraceEvent:
 
 
 register_records(TraceEvent)
+
+
+def forward_metadata(requests):
+    """The request phase survives recovery even when attention rebuilds context."""
+    phases = {"prefill" if req.is_prefill else "decode" for req in requests}
+    phase = next(iter(phases)) if len(phases) == 1 else "mixed"
+    recovering = tuple(r.id for r in requests if getattr(r, "needs_recompute", False))
+    if not recovering:
+        return phase, {}
+    return phase, dict(
+        recompute_request_ids=recovering,
+        context_build_request_ids=tuple(r.id for r in requests if r.is_context_build),
+    )

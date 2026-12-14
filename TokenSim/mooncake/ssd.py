@@ -107,9 +107,9 @@ class OffloadTier:
         bytes_ = blocks * self.block_bytes
         latency = self._write_latency(bytes_)
         for candidate in candidates:
-            self._remove_existing(candidate)
+            self.discard(candidate)
             evicted.append(candidate)
-        self._remove_existing(key)
+        self.discard(key)
         self._blocks[key] = blocks
         self._used_blocks += blocks
         self._lru[key] = None
@@ -126,7 +126,7 @@ class OffloadTier:
     def used_blocks(self) -> int:
         return self._used_blocks
 
-    def _remove_existing(self, key: str) -> None:
+    def discard(self, key: str) -> None:
         self._used_blocks -= self._blocks.pop(key, 0)
         self._lru.pop(key, None)
         self._protected_until.pop(key, None)

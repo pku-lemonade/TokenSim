@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class LatencyBackend(ABC):

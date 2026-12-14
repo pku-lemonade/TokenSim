@@ -3,6 +3,8 @@
 from enum import Enum, auto
 from typing import Any
 
+from .ranges import Coverage
+
 
 class Device(Enum):
     GPU = auto()
@@ -28,9 +30,11 @@ class PhysicalTokenBlock:
         self.cached = False
         self.last_accessed = 0
         self.content_epoch = 0
+        self.decode_copy: Coverage | None = None
 
     def clear_cache_metadata(self) -> None:
         self.content_epoch += 1
+        self.decode_copy = None
         self.block_hash = None
         self.is_full = False
         self.cached = False

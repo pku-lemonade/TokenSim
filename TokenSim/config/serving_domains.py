@@ -42,6 +42,8 @@ def assign_domain_ranks(cluster, workers, global_parallel):
             "Independent serving groups require a per-replica KV quota or native capacity"
         )
     for group in cluster.worker_groups:
+        if group.capabilities == ("compute",):
+            continue
         if group.parallel_config is None or group.role not in {"prefill", "decode"}:
             raise ConfigurationError(
                 "Every independent serving group needs dedicated prefill/decode role and parallel_config"

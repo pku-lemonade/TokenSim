@@ -6,8 +6,8 @@ from unittest.mock import patch
 import simpy
 
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
-from TokenSim.llm.llm_request import Request, RequestStatus
-from TokenSim.llm.llm_scheduler import LLMPagedAttnScheduler
+from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from TokenSim.errors import ConfigurationError
 
 

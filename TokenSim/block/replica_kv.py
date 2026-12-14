@@ -6,12 +6,12 @@ import copy
 from dataclasses import replace
 from typing import Any, Mapping
 
-from TokenSim.af.runtime.plan import AFRuntimePlan
-from TokenSim.af.runtime.records import AFReplicaRuntime, RankKey
+from TokenSim.deployment.layout.plan import RankLayout
+from TokenSim.deployment.layout.records import ReplicaLayout, RankKey
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.kv_cache_manager import PrefixReusePlan
 from TokenSim.errors import ConfigurationError, OutOfBlocksError, SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class ReplicaKVBlockManager:
@@ -24,7 +24,7 @@ class ReplicaKVBlockManager:
         *,
         block_size: int,
         model: str,
-        replica: AFReplicaRuntime,
+        replica: ReplicaLayout,
         gpu_blocks_by_rank: Mapping[RankKey, int] | None = None,
         cpu_blocks_by_rank: Mapping[RankKey, int] | None = None,
     ) -> None:
@@ -54,7 +54,6 @@ class ReplicaKVBlockManager:
                 f"AF replica {self.replica_key} CPU capacities do not match ranks: "
                 f"expected={self.rank_keys}, actual={tuple(cpu_capacities)}"
             )
-        self.transfer_reservations: dict[int, int] = {}
         self.pd_handoff: Any = None
         self.rank_managers = {
             rank_key: BlockManager(
@@ -66,8 +65,6 @@ class ReplicaKVBlockManager:
             )
             for rank_key in self.rank_keys
         }
-        for manager in self.rank_managers.values():
-            manager.transfer_reservations = self.transfer_reservations
         self.num_total_gpu_blocks = min(gpu_capacities.values())
         self.num_total_cpu_blocks = min(cpu_capacities.values())
         self.watermark_blocks = 0
@@ -80,20 +77,20 @@ class ReplicaKVBlockManager:
     @classmethod
     def from_plan(
         cls,
-        plan: AFRuntimePlan,
-        replica: AFReplicaRuntime,
+        plan: RankLayout,
+        replica: ReplicaLayout,
     ) -> "ReplicaKVBlockManager":
         return cls(block_size=plan.block_size, model=plan.model, replica=replica)
 
     def _validate_request_owner(self, req: Request, *, set_if_missing: bool) -> None:
-        current = req.af_a_owners.get(self.domain)
+        current = req.kv_owners.get(self.domain)
         if current is not None and current != self.instance:
             raise SimulationStateError(
                 f"request {req.id} has AF A owner conflict in {self.domain}: "
                 f"expected {self.instance}, got {current}"
             )
         if set_if_missing:
-            req.af_a_owners[self.domain] = self.instance
+            req.kv_owners[self.domain] = self.instance
 
     def _make_view(self, rank_key: RankKey, req: Request) -> Request:
         if rank_key == self.leader_rank_key:
@@ -150,15 +147,12 @@ class ReplicaKVBlockManager:
             for rank_key, manager in self.rank_managers.items()
         )
 
-    def allocate(self, req: Request) -> None:
+    def allocate(self, req: Request) -> int:
         self._validate_request_owner(req, set_if_missing=False)
         if req.id in self._request_views:
             raise SimulationStateError(
                 f"request {req.id} already has KV shards in AF replica {self.replica_key}"
             )
-        transferred = self.transfer_reservations.pop(req.id, 0)
-        if transferred:
-            self.release_reserved_blocks(transferred)
         views = {
             rank_key: self._make_view(rank_key, req) for rank_key in self.rank_keys
         }
@@ -189,8 +183,7 @@ class ReplicaKVBlockManager:
             raise
         self._request_views[req.id] = views
         self._validate_request_owner(req, set_if_missing=True)
-        if transferred and self.pd_handoff is not None:
-            self.pd_handoff.admitted(req)
+        return plans[self.leader_rank_key].hit_tokens
 
     def can_append_slot(self, req: Request, reserved_blocks: int = 0) -> bool:
         views = self._require_views(req)
@@ -243,6 +236,10 @@ class ReplicaKVBlockManager:
         for rank_key in reversed(self.rank_keys):
             self.rank_managers[rank_key].release_request_blocks(views[rank_key])
         self._request_views.pop(req.id, None)
+
+    def forget_request(self, request_id):
+        for manager in self.rank_managers.values():
+            manager.forget_request(request_id)
 
     def reserve_gpu_blocks(self, num_blocks: int) -> None:
         completed: list[RankKey] = []

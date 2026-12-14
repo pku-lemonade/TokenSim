@@ -9,14 +9,14 @@ from typing import Any
 from pydantic import ConfigDict, field_validator
 from pydantic.dataclasses import Field, dataclass
 
-from TokenSim.config.af.domains import (
+from TokenSim.config.protocol.domains import (
     DomainRankMapping,
     ExecutionDomainConfig,
     PhysicalWorkerRef,
 )
-from TokenSim.config.af.settings import AFConfig
-from TokenSim.config.af.topology import ClusterTopologyMixin
-from TokenSim.config.af.validation import ClusterDomainValidationMixin
+from TokenSim.config.protocol.settings import AFConfig
+from TokenSim.config.protocol.topology import ClusterTopologyMixin
+from TokenSim.config.protocol.validation import ClusterDomainValidationMixin
 from TokenSim.config.constants import (
     LEGACY_ROLE_CAPABILITIES,
     WORKER_CAPABILITIES,
@@ -329,8 +329,9 @@ class ClusterConfig(ClusterTopologyMixin, ClusterDomainValidationMixin):
 
             return assign_domain_ranks(self, workers, effective_config)
         if not self.af.enabled:
-            validate_worker_count(len(workers), effective_config)
-            for global_rank, worker in enumerate(workers):
+            owners = [w for w in workers if w.capabilities != ("compute",)]
+            validate_worker_count(len(owners), effective_config)
+            for global_rank, worker in enumerate(owners):
                 worker.rank_info = ParallelRankInfo.from_global_rank(
                     global_rank,
                     effective_config,

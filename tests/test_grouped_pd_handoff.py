@@ -2,7 +2,7 @@
 
 import unittest
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 from tests.support.grouped_handoff import setup

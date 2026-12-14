@@ -2,9 +2,9 @@
 
 import simpy
 import unittest
-from TokenSim.af.runtime.admission import rank_kv_bytes
-from TokenSim.af.serving.handoff import plan_handoff
-from TokenSim.af.serving.service import AFService
+from TokenSim.deployment.layout.admission import rank_kv_bytes
+from TokenSim.workload.cohorts.handoff import plan_handoff
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.attention_geometry import AttentionGeometry
 from TokenSim.config.cache_config import CacheConfig, stage_layer_range
 from TokenSim.config.components import TransformerBlockLayout
@@ -13,7 +13,7 @@ from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from dataclasses import replace
 from pathlib import Path
 from scripts.lpx_runtime import Layout, configuration
@@ -212,7 +212,7 @@ class LayerAttentionTest(unittest.TestCase):
                 model.num_layers * extra_parameters * 2,
             )
             env = simpy.Environment()
-            service = AFService(env, runtime)
+            service = Cohort(env, runtime)
             session = service.admit(0, 0, maximum_context=24, current_context=16)
             env.run(until=env.process(service.forward([session])))
             traces.append(service.trace.events)
@@ -315,7 +315,7 @@ class NonuniformPrefillTest(unittest.TestCase):
 
     def run_chunks(self, runtime):
         env = simpy.Environment()
-        service = AFService(env, runtime)
+        service = Cohort(env, runtime)
         session = service.admit(0, 0, maximum_context=8, current_context=0)
         for queries, logits in ((2, False), (2, False), (1, True)):
             env.run(
@@ -328,9 +328,9 @@ class NonuniformPrefillTest(unittest.TestCase):
                     )
                 )
             )
-        self.assertEqual(session.cached_context, 5)
+        self.assertEqual(session.num_computed_tokens, 5)
         env.run(until=env.process(service.forward([session], phase="decode")))
-        self.assertEqual(session.cached_context, 6)
+        self.assertEqual(session.num_computed_tokens, 6)
         service.release(session)
         self.assertFalse(service.memory.leases)
         return env.now, service
@@ -434,8 +434,8 @@ class NonuniformPrefillTest(unittest.TestCase):
         )
         target = self.runtime((1, 4))
         env = simpy.Environment()
-        before_service = AFService(env, source, trace=False)
-        after_service = AFService(env, target, trace=False)
+        before_service = Cohort(env, source, trace=False)
+        after_service = Cohort(env, target, trace=False)
         before = before_service.admit(1, 0, maximum_context=24, current_context=16)
         after = after_service.admit(1, 0, maximum_context=24, current_context=0)
         copies = plan_handoff(

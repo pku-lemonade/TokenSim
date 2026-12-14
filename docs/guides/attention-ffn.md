@@ -1,9 +1,30 @@
 # Attention-FFN disaggregation (AFD)
 
-Attention-FFN disaggregation (AFD) places attention (`A`) and feed-forward network (`F`) computation on independently configured execution domains.
-For each decode layer and micro-batch, TokenSim schedules a directed acyclic graph (DAG) of attention kernels, cross-pool activation transfers, expert or dense FFN execution, collectives and output return.
+Attention and feed-forward network (FFN) disaggregation places these operations on different devices.
+The [operation placement example](serving.md#place-model-operations) combines it with prefill/decode separation in one deployment.
+The scheduler submits each batch to the same executor used for a colocated model.
+
+To move only the prefill FFN, keep the hardware and pools from [paf.yaml](../../data/deployments/paf.yaml) and replace its placement section with the following mapping.
+
+```yaml
+placement:
+  default: token
+  prefill:
+    default: prompt
+    ffn: dense
+```
+
+The prompt keeps its key-value (KV) pages on devices 0–1.
+The FFN receives the prompt activations on devices 4–7 and returns its result for the residual addition.
+After the prompt, TokenSim moves KV pages to devices 2–3 for the remaining tokens.
+The entire decode step then runs there.
 
 ## Placement and execution protocols
+
+Use the existing `af` section when the simulation needs an explicit return protocol, cross-owner batching, directional precision or calibrated host costs.
+For example, the [half-duplex cluster](../../data/clusters/af/decode_half_duplex.json) defines the shared fabric and the two execution domains.
+The compiler retains the rank bindings, peer dependencies and link capacities for these protocols.
+The compact placement format and the worker-group format are separate input formats.
 
 | Pool | Responsibilities |
 | --- | --- |
@@ -33,6 +54,9 @@ flowchart LR
 - **Custom block layouts**: models can declare `attention_windows`, `attention_geometries` (`head_dim`, `num_key_value_heads`, `k_eq_v`) and `block_layout` (`attention_output_norm`, `ffn_output_norm`, `value_norm`, `embedding_scale`, `layer_scale`, `logit_softcap`), plus per-domain `parallel.pipeline_layer_counts`.
 
 ## Communication, memory and variability
+
+With `partial_return` and FFN batching enabled, a positive `ffn_batch_max_tokens` must accommodate at least one `af_block_size` microbatch.
+A zero limit derives the batch capacity from the block size and the number of attention replicas.
 
 | Setting inside `af` | Purpose |
 | --- | --- |

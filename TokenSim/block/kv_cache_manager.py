@@ -6,7 +6,7 @@ from TokenSim.block.block import Device, PhysicalTokenBlock
 from TokenSim.block.pool.free_queue import FreeBlockQueue
 from TokenSim.block.prefix_cache import PrefixCacheKey, build_prefix_keys
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,7 @@ class KVCacheManager:
         self._cache: dict[PrefixCacheKey, PhysicalTokenBlock] = {}
         self._duplicates: dict[PrefixCacheKey, dict[int, PhysicalTokenBlock]] = {}
         self._access_counter = 0
+        self.output_prefix_compatible = True
         # plan_reuse() runs for the waiting-queue head on every scheduling
         # attempt; cache the sha256 key chain per live request.
         self._input_keys_cache: dict[int, tuple[PrefixCacheKey, ...]] = {}
@@ -63,6 +64,20 @@ class KVCacheManager:
                 break
             hit_blocks.append(block)
 
+        # A P/D receiver may have accepted just the sliding tail of each layer.
+        # It can top up a shorter handoff, but a local rebuild must already have
+        # every row its first query needs. Clipping a hit can expose earlier gaps.
+        if req.is_context_build:
+            for i in range(len(hit_blocks) - 1, -1, -1):
+                copy = hit_blocks[i].decode_copy
+                if copy is None or copy.layout is not None:
+                    continue
+                start = i * self.block_size
+                if not copy.covers(
+                    start, start + self.block_size, len(hit_blocks) * self.block_size
+                ):
+                    del hit_blocks[i:]
+
         hit_tokens = len(hit_blocks) * self.block_size
         return PrefixReusePlan(
             request_id=req.id,
@@ -76,9 +91,17 @@ class KVCacheManager:
         )
 
     def apply_plan(self, req: Request, plan: PrefixReusePlan) -> None:
-        self.apply_reuse_metrics(req, plan)
+        # A decode receiver owns a fresh block table for the same prefill.
+        if req.is_context_build:
+            self.apply_reuse_metrics(req, plan)
         req.input_cache_keys = list(plan.input_keys)
-        req.input_cache_committed = False
+        # A decode-side rebuild in a different layout cannot populate
+        # the prefill index, even after the final recompute chunk.
+        req.input_cache_committed = (
+            req.needs_recompute
+            and not req.is_prefill
+            and not self.output_prefix_compatible
+        )
 
     @staticmethod
     def apply_reuse_metrics(req: Request, plan: PrefixReusePlan) -> None:
@@ -112,7 +135,9 @@ class KVCacheManager:
     def register_output_blocks(
         self, req: Request, blocks: list[PhysicalTokenBlock]
     ) -> None:
-        if not req.output_hash_ids:
+        # Generated pages exist only in the decode layout. Without a reverse
+        # copy they cannot extend the prompt index for a different layout.
+        if not req.output_hash_ids or not self.output_prefix_compatible:
             return
         if req.prefill_len % self.block_size != 0:
             return

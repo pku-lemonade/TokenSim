@@ -1,6 +1,7 @@
 """Online lifecycle observations shared by uniform storage policy clients."""
 
 from TokenSim.errors import ConfigurationError
+from TokenSim.workload.session import conversation_id
 from TokenSim.reporting.cache_control import CacheControlLog, write_uniform_summary
 from TokenSim.kv_transfer.policies.uniform_prefetch import UniformPrefetch
 from TokenSim.kv_transfer.io_observation import request_record
@@ -24,7 +25,7 @@ class UniformCacheController:
 
     @staticmethod
     def owner(req):
-        return str(req.chat_id or req.cache_salt or req.id)
+        return str(conversation_id(req) or req.cache_salt or req.id)
 
     def notify(self):
         event, self.changed = self.changed, self.env.event()

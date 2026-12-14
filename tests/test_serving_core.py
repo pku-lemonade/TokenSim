@@ -9,11 +9,14 @@ import simpy
 from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.llm.engine.core import LLMEngine
-from TokenSim.llm.llm_request import Request, RequestStatus
-from TokenSim.llm.llm_scheduler import LLMPagedAttnScheduler
-from TokenSim.placement.consistent_hash import FixedWorkerRouter
-from TokenSim.placement.policies import DataParallelWorkerPool, RoundRobinWorkerPool
+from TokenSim.scheduler.engine.core import LLMEngine
+from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
+from TokenSim.scheduler.routing.consistent_hash import FixedWorkerRouter
+from TokenSim.scheduler.routing.policies import (
+    DataParallelWorkerPool,
+    RoundRobinWorkerPool,
+)
 from TokenSim.reporting.serving_domains import parallel_domain_stats
 from tests.support.hardware import make_device, make_hardware, make_model
 from tests.test_kv_cache import layout

@@ -27,6 +27,40 @@ tokensim \
 
 See [KV caching, transfer and storage](kv-storage.md) for `hash_ids` prefix reuse and [README.md](../../README.md#workload) for latency targets.
 
+For Qwen JSONL, `--dataset_skip_count` counts nonempty records.
+The loader parses only the selected rows and stops after `--request_count` records when a limit is set.
+
+## Sessions and routing
+
+A session identifies one conversation across turns.
+In a Python workload, several requests can refer to the same immutable `Session(id, parent_id, root_id)`.
+For `json_pairs` and `qwen_jsonl`, the following metadata declares a child conversation.
+The selected workload must include a request in its parent session.
+
+```json
+{
+  "session": {
+    "id": "analysis",
+    "parent_id": "dialog",
+    "root_id": "dialog"
+  }
+}
+```
+
+The flat aliases are `session_id`, `parent_session_id` and `root_session_id`.
+Identifiers accept nonempty strings and nonnegative integers, which normalize to strings.
+The loader resolves declarations across the selected rows, so a child can appear before its parent and later turns can omit the parent.
+A root inherits its own identifier as `root_id`.
+The loader rejects cyclic parent links, conflicting declarations and inconsistent roots.
+A row with no session or chat identifier generates an independent request.
+
+Legacy `chat_id` and `parent_chat_id` records retain their conversation and routing keys.
+An equal chat and parent identifier marks a continuation of the same conversation.
+Sticky placement tracks each session separately in the prefill and decode pools.
+Fixed routing maps use the original AgentX conversation identifier when present.
+Prefix reuse still requires matching token hashes and a compatible cache namespace.
+Explicit sessions share admission quota by root, and legacy quota policies retain their replay-key, cache-salt, chat and request fallbacks in that order.
+
 ## AgentX trace replay
 
 Install the optional AgentX extras and download the pinned WEKA trace dataset:
@@ -64,6 +98,11 @@ tokensim \
   --results_path results/agentx/subset
 ```
 
+Each replay uses distinct conversation identifiers scoped by workload seed, trace, pass and lane.
+Siblings share the root quota and can execute concurrently after their workflow dependencies complete.
+When a replay tree finishes, TokenSim releases its affinity entries and prefetch state.
+The historical `affinity_sessions_retained` result counts all distinct consistent-hash assignments across warmup and profiling, including retired replay identifiers.
+
 In `closed_loop` mode (default), each turn issues once its parent/predecessor turns finish and its recorded inter-turn tool delay elapses, enforcing `SPAWN` branch activation and `JOIN` barriers while idle caps bound long quiet intervals.
 `--agentx_issue_mode recorded` schedules turns at trace-relative timestamps after dependencies complete.
 Use `--agentx_root_arrivals schedule.jsonl` (`{"time_s": 0.0, "trace_index": 0}` rows in nondecreasing order) with `--no-agentx_warmup` to launch agent trees on an open-loop schedule.
@@ -72,6 +111,8 @@ At the end of `--agentx_profile_duration`, replay stops admitting new work, drai
 `--sim_time` enforces a hard simulation-time cutoff (`termination_reason=sim_time_limit`).
 
 Results write `agentx_c<concurrency>.json` plus `replay/{events.jsonl,requests.jsonl,cache_windows.jsonl,cache_configuration.json}`.
+After replay consumers finish processing a request, AgentX retains a compact sample for the measured interval.
+Use the replay logs for request details.
 Reported metrics include output token throughput, time to first token (TTFT), inter-token latency (ITL) for multi-token outputs, reciprocal interactivity percentiles (`1 / pXX`), and GPU/CPU/computed prompt-source breakdowns.
 
 ## Observed runtime KV capacity

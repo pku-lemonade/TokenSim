@@ -7,7 +7,7 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.latency.base import query_tokens, roofline_latency_us
 from TokenSim.latency.moe import MegaMoEEstimator
 from TokenSim.latency.speculative import SpeculativeEstimator
-from TokenSim.llm.forward import ForwardPass, RankShape
+from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.block.hybrid.dspark_memory import capture_rows
 
 

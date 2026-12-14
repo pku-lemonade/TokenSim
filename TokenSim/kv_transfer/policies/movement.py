@@ -5,7 +5,8 @@ import simpy
 
 from TokenSim.errors import OutOfBlocksError
 from TokenSim.config.cache_policy import PRESETS
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
+from TokenSim.workload.session import Session, conversation_id
 
 
 @dataclass(frozen=True)
@@ -21,12 +22,14 @@ class PrefixSnapshot:
     cache_salt: str | None
     reuse_group: str | None
     blocks: tuple
+    session: Session | None
+    session_key: object
 
     @classmethod
     def capture(cls, req, manager, connector):
         fine = getattr(req, "trace_hash_ids", None)
         return cls(
-            req.chat_id or f"request:{req.id}",
+            conversation_id(req) or f"request:{req.id}",
             manager,
             connector,
             req.prefill_len,
@@ -41,6 +44,8 @@ class PrefixSnapshot:
                 for block in manager.block_table.get_blocks(req.id)
                 if block.block_hash is not None
             ),
+            getattr(req, "session", None),
+            getattr(req, "session_key", None),
         )
 
     def compatible(self, req):
@@ -179,6 +184,8 @@ class MovementRuntime:
             1,
             snapshot.block_size,
             chat_id=snapshot.owner,
+            session=snapshot.session,
+            session_key=snapshot.session_key,
             hash_ids=list(snapshot.hashes),
             cache_salt=snapshot.cache_salt,
             reuse_group=snapshot.reuse_group,
@@ -210,7 +217,7 @@ class MovementRuntime:
         state["request"] = req
         try:
             manager.allocate(req)
-            connector.begin_load(req, boundary, hits)
+            state["transfer"] = connector.begin_load(req, boundary, hits)
         except OutOfBlocksError:
             if req.id in manager.tables:
                 manager.release_request_blocks(req)
@@ -222,7 +229,7 @@ class MovementRuntime:
         self.controller.record(
             "copy_started", owner=snapshot.owner, request_id=req.id, bytes=size
         )
-        yield connector.loads[req.id]
+        yield state["transfer"].completion
         if req.cancel_requested:
             self.stats["prefetch_cancelled"] += 1
         else:
@@ -266,7 +273,7 @@ class MovementRuntime:
             and state["request"] is not None
             and not state["snapshot"].compatible(req)
         ):
-            state["request"].cancel_requested = True
+            state["transfer"].cancel()
 
     def blocked(self, scheduler, req):
         state = self.jobs.get(self.controller.owner(req))
@@ -289,7 +296,7 @@ class MovementRuntime:
         state = self.jobs.pop(owner, None)
         if state is not None:
             if state["phase"] == "prefetch" and state["request"] is not None:
-                state["request"].cancel_requested = True
+                state["transfer"].cancel()
             elif state["process"].is_alive:
                 state["process"].interrupt()
         self.snapshots.pop(owner, None)

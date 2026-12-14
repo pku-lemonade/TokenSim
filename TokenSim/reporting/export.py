@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING
 import json
 import math
 from pathlib import Path
-from dataclasses import asdict
 from typing import Any
 from TokenSim.results import LLMResult, MetricData
 from TokenSim.config.config import ClusterConfig
-from TokenSim.llm.llm_request import LLMTime, Request
-from .metrics import RunReport, get_agentx_metrics, slo_report
-from .af import get_af_stats
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import LLMTime, RequestSample
+from .metrics import RunReport, agentx_metrics, slo_report
+from .protocol import get_af_stats
+from .console import print_all_stats
 from .request_metrics import RequestLatencies
 from .stats import (
     get_prefix_reuse_stats,
@@ -26,7 +27,7 @@ from .stats import (
 )
 
 if TYPE_CHECKING:
-    from TokenSim.llm.llm_engine import LLMEngine
+    from TokenSim.scheduler.engine import LLMEngine
 
 
 def export_result(
@@ -37,26 +38,18 @@ def export_result(
     request_count: int,
     prefill_lens: list[int],
     decode_lens: list[int],
-    requests: list[Request],
+    requests: list[Request | RequestSample],
     notdone: list[int],
     duration: float,
     simulator_wall_time: float = 0,
+    *,
+    print_summary: bool = False,
 ):
     samples = RequestLatencies.finished(requests)
-    first_token = [sample.first_token for sample in samples]
-    decode_token = [sample.tpot for sample in samples]
-    request_time = MetricData.from_list([sample.end_to_end for sample in samples])
-    prefill_time = MetricData.from_list(first_token)
-    decode_time = MetricData.from_list(
-        [value for value in decode_token if value is not None]
-    )
-    prefix_reuse_stats = get_prefix_reuse_stats(requests)
-    connector_stats = get_connector_stats(engine)
-    parallel_stats = get_parallel_stats(engine)
-    cache_capacity_stats = get_cache_capacity_stats(engine)
-    moe_stats = get_moe_stats(engine)
-    mooncake_stats = get_mooncake_stats(engine)
-    latency_stats = get_latency_stats(engine)
+    # AgentX measures completed calls through the grace period. An ordinary run
+    # counts every token generated before its cutoff, including partial requests.
+    if run.agentx_concurrency is not None:
+        requests = samples.completed
 
     result = LLMResult(
         qps=run.qps if math.isfinite(run.qps) else None,
@@ -64,9 +57,9 @@ def export_result(
             getattr(engine, "workload_config", None), "distribution", None
         ),
         cluster=cluster,
-        request_time=request_time,
-        prefill_time=prefill_time,
-        decode_time=decode_time,
+        request_time=MetricData.from_list(samples.end_to_end),
+        prefill_time=MetricData.from_list(samples.first_token),
+        decode_time=MetricData.from_list([t for t in samples.tpot if t is not None]),
         request_count=request_count,
         prefill_lens=prefill_lens,
         decode_lens=decode_lens,
@@ -74,7 +67,8 @@ def export_result(
         duration=duration,
         simulator_wall_time=simulator_wall_time,
         simulated_time=duration,
-        output_qps=sum(r.is_done for r in requests) / duration if duration else 0,
+        simulation_elapsed_s=engine.env.now,
+        output_qps=len(samples.completed) / duration if duration else 0,
         output_token_ps=(
             sum(r.generation_idx for r in requests) / duration if duration else 0
         ),
@@ -108,24 +102,24 @@ def export_result(
             }
             for w in engine.workers
         ],
-        **prefix_reuse_stats,
-        **connector_stats,
-        **parallel_stats,
-        **cache_capacity_stats,
-        **moe_stats,
-        **mooncake_stats,
-        **latency_stats,
+        **get_prefix_reuse_stats(requests),
+        **get_connector_stats(engine),
+        **get_parallel_stats(engine),
+        **get_cache_capacity_stats(engine),
+        **get_moe_stats(engine),
+        **get_mooncake_stats(engine),
+        **get_latency_stats(engine),
         **get_af_stats(engine),
-        agentx_metrics=get_agentx_metrics(
+        agentx_metrics=agentx_metrics(
             run,
-            requests,
+            samples,
             duration,
             num_gpus=len(engine.workers),
         ),
         slo=slo_report(
             getattr(engine, "workload_config", None),
-            first_token,
-            decode_token,
+            samples.first_token,
+            samples.tpot,
             duration,
         ),
     )
@@ -133,49 +127,33 @@ def export_result(
     results_path = Path(run.results_path)
     results_path.mkdir(parents=True, exist_ok=True)
 
-    result_dict = {
-        key: value for key, value in asdict(result).items() if value is not None
-    }
-    result_dict["simulation_elapsed_s"] = engine.env.now
-    result_dict["cluster"] = asdict(result.cluster)
-    result_dict["request_time"] = asdict(result.request_time)
-    result_dict["prefill_time"] = asdict(result.prefill_time)
-    result_dict["decode_time"] = asdict(result.decode_time)
-    result_dict["qps"] = result.qps
-    if getattr(engine, "pd_handoff", None) is not None:
-        transport = engine.pd_handoff.report()
-        result_dict["pd_transport"] = transport
+    handoff = getattr(engine, "pd_handoff", None)
+    if handoff is not None and (report := handoff.report()) is not None:
+        result.pd_transport = report
         (results_path / "pd_transport.json").write_text(
-            json.dumps(transport, indent=2, allow_nan=False) + "\n"
+            json.dumps(result.pd_transport, indent=2, allow_nan=False) + "\n"
         )
 
-    if getattr(engine, "af_executor", None) is None:
-        for name in (
-            "af_enabled",
-            "af_iteration_count",
-            "af_trace",
-            "af_runtime_state",
-            "af_latency_providers",
-            "af_operator_stats",
-        ):
-            result_dict.pop(name, None)
     if engine.trace_session is not None:
-        result_dict["trace"] = engine.trace_session.export(
+        result.trace = engine.trace_session.export(
             results_path,
             termination=run.termination_reason,
             result_name=run.result_name,
         )
+    result_dict = result.to_dict()
     result_file = results_path / run.result_name
     with open(result_file, "w") as f:
         json.dump(result_dict, f, indent=4, allow_nan=False)
-    if latency_stats.get("operator_missing_shape_groups"):
+    if result.operator_missing_shape_groups:
         # Shapes the tables could not answer, grouped by table and discrete key
         # with the requested axis ranges: the collection checklist for the next
         # profiling run on the target device (compute and communication alike).
         missing_file = results_path / f"missing_shapes_{run.qps}.json"
         with open(missing_file, "w") as f:
             json.dump(_missing_shape_report(engine), f, indent=2)
-    return result_dict
+    if print_summary and samples.completed and duration > 0:
+        print_all_stats(g_time, samples, result, result_dict)
+    return result
 
 
 def _missing_shape_report(engine: LLMEngine) -> dict[str, Any]:
@@ -198,8 +176,8 @@ def write_failure(run, env, engine, unfinished, error):
         "failure": str(error) if error else None,
         "unfinished_request_ids": unfinished,
         "unfinished_af_iterations": (
-            engine.af_executor.unfinished_snapshot()
-            if getattr(engine, "af_executor", None) is not None
+            engine.executor.unfinished_snapshot()
+            if getattr(engine, "executor", None) is not None
             else []
         ),
         "workers": [

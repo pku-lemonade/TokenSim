@@ -227,6 +227,16 @@ class MooncakeStore:
             timing += key_timing
         return timing
 
+    def abort_write(self, new_keys: list[str]) -> None:
+        """Release objects first inserted by a failed write transaction."""
+        for key in new_keys:
+            obj = self.objects.pop(key, None)
+            if obj is not None and obj.tier == "memory":
+                self.memory_used_bytes -= obj.bytes
+                self.memory_lru.pop(key, None)
+            if self.offload is not None:
+                self.offload.discard(key)
+
     def eviction_policy_allows_batch(self, blocks: int) -> bool:
         """Whether a bulk write can preserve the configured LRU semantics."""
         return (

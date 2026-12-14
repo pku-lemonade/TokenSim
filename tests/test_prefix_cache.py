@@ -5,8 +5,8 @@ import simpy
 
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.prefix_cache import build_prefix_keys
-from TokenSim.llm.llm_request import Request
-from TokenSim.llm.llm_scheduler import LLMPagedAttnScheduler
+from TokenSim.workload.request import Request
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
 
 
 BLOCK_SIZE = 16
@@ -35,6 +35,7 @@ def make_request(
 
 def allocate_and_commit(manager: BlockManager, req: Request) -> list[int]:
     manager.allocate(req)
+    req.num_computed_tokens = req.prefill_len
     manager.commit_input_cache(req)
     return [block.block_number for block in manager.block_table.get_blocks(req.id)]
 
@@ -353,6 +354,7 @@ class StrongTreePrefixCacheTest(unittest.TestCase):
         self.assertEqual(req_right.reuse_hit_blocks, len(root))
         self.assertEqual(ids_right[: len(root)], ids_left_a[: len(root)])
         self.assertNotEqual(ids_right[len(root)], ids_left_a[len(root)])
+        req_right.num_computed_tokens = req_right.prefill_len
         manager.commit_input_cache(req_right)
 
         req_left_b = make_request(

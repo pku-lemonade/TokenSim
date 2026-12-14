@@ -7,21 +7,21 @@ import unittest
 import simpy
 from pydantic import TypeAdapter
 
-from TokenSim.af.factory import build_model_runtime
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.hardware import HardwareContext
-from TokenSim.af.providers.queries import AFComputeQuery
-from TokenSim.af.providers.operator_table import (
-    OperatorTableAFComputeProvider,
-    build_operator_table_af_providers,
+from TokenSim.latency.rank.queries import ComputeQuery
+from TokenSim.latency.rank.operator_table import (
+    RankComputeProvider,
+    build_rank_providers,
 )
-from TokenSim.af.runtime.admission import ResidentKV, rank_kv_bytes
-from TokenSim.af.runtime.compressed import compressed_layout
-from TokenSim.af.serving.service import AFService
+from TokenSim.deployment.layout.admission import ResidentKV, rank_kv_bytes
+from TokenSim.deployment.layout.compressed import compressed_layout
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.weight_memory import packed_weight_memory
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.package import OperatorDataPackage, SourceRecord
-from tests.af.support.config import _cluster
+from tests.protocol.support.config import _cluster
 
 
 def compressed_runtime(a_tp=1, *, device="b200_sxm", topology="hgx_b200_8x_xdr"):
@@ -46,7 +46,7 @@ class CompressedAFTests(unittest.TestCase):
 
     def provider(self):
         r = self.runtime
-        return build_operator_table_af_providers(
+        return build_rank_providers(
             hardware=r.hardware,
             model=r.model,
             cluster_config=r.cluster,
@@ -57,7 +57,7 @@ class CompressedAFTests(unittest.TestCase):
         )[0]
 
     def query(self, layer=0, stage="attention", operation="attention"):
-        return AFComputeQuery(
+        return ComputeQuery(
             iteration_id=0,
             block_id=0,
             layer_id=layer,
@@ -104,42 +104,16 @@ class CompressedAFTests(unittest.TestCase):
         self.assertNotIn("routed_expert", actual)
 
     def test_engine_defaults_to_activation_precision_for_fp8_weights(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from TokenSim.llm.engine.af import AFEngineMixin
+        from TokenSim.config.simulation import SimulationConfig
+        from TokenSim.deployment.compiler import bind_devices
 
-        class CompilationReached(Exception):
-            pass
-
-        engine = SimpleNamespace(
-            env=simpy.Environment(),
-            hardware=self.runtime.hardware,
-            cluster_config=self.runtime.cluster,
-            model_spec=self.runtime.model,
-            config=SimpleNamespace(
-                block_size=256,
-                operator_backend=None,
-                latency_fallback="analytical_only",
-                latency_backend_type="analytical",
-                random_seed=42,
-                gpu_memory_utilization=1,
-            ),
+        r = self.runtime
+        workers, _, layout = bind_devices(
+            r.model, r.cluster, r.hardware, SimulationConfig(block_size=256)
         )
-        with patch(
-            "TokenSim.llm.engine.af.compile_af_runtime_plan",
-            side_effect=CompilationReached,
-        ) as compile_plan:
-            with self.assertRaises(CompilationReached):
-                AFEngineMixin._initialize_workers(
-                    engine,
-                    None,
-                    [SimpleNamespace(capabilities=["prefill"])],
-                    None,
-                    None,
-                    None,
-                )
-        self.assertEqual(self.runtime.model.dtype, "fp8_block")
-        self.assertEqual(compile_plan.call_args.kwargs["dtype"], "bf16")
+        self.assertEqual(r.model.dtype, "fp8_block")
+        self.assertEqual(layout.effective_dtypes.activation_dtype, "bf16")
+        self.assertEqual(len(workers), len(r.workers))
 
     def test_exact_expert_partition_and_scales(self):
         r = self.runtime
@@ -180,11 +154,11 @@ class CompressedAFTests(unittest.TestCase):
         self.assertEqual(sum(memory.reserved.values()), 0)
 
     def test_compressed_pool_does_not_advertise_unconfigured_host_swap(self):
-        from TokenSim.block.hybrid.af_replica import (
+        from TokenSim.block.hybrid.replica import (
             CompressedReplicaKV,
             cache_configuration,
         )
-        from TokenSim.llm.llm_request import Request
+        from TokenSim.workload.request import Request
 
         plan = self.runtime.plan
         original = next(r for r in plan.replicas if r.is_attention)
@@ -322,19 +296,29 @@ class CompressedAFTests(unittest.TestCase):
 
     def test_split_prefill_decode_and_lease_release(self):
         env = simpy.Environment()
-        service = AFService(env, self.runtime, trace=True)
+        service = Cohort(env, self.runtime, trace=True)
         session = service.admit(0, 0, maximum_context=8, current_context=0)
 
         def run():
-            yield from service.forward(
+            iteration = yield from service.forward(
                 [session], phase="prefill", query_tokens=4, context=4
             )
+            block = iteration.blocks[0]
+            self.assertEqual((iteration.phase, block.phase), ("prefill", "prefill"))
+            self.assertEqual((block.query_offsets, block.query_lengths), ((0,), (4,)))
+            route = block.routing_snapshots[0].assignments[0]
+            # Seed 42 and token zero select expert 43 during prefill, 42 during decode.
+            self.assertEqual((route.phase, route.expert_id), ("prefill", 43))
+            self.assertTrue(all(e.phase == "prefill" for e in service.trace.events))
+            self.assertFalse(session.needs_recompute)
+            self.assertEqual(session.generation_idx, 1)
             yield from service.forward([session], phase="decode", context=5)
+            self.assertEqual(session.generation_idx, 2)
             service.release(session)
 
         env.process(run())
         env.run()
-        self.assertEqual(len(service.completed_passes), 2)
+        self.assertEqual(service.completed_passes, 2)
         self.assertFalse(service.memory.leases)
         modules = [
             e
@@ -361,14 +345,14 @@ class CompressedAFTests(unittest.TestCase):
         )
 
     def test_tp_residual_collective_preserves_all_hyper_channels(self):
-        from TokenSim.af.execution.model import ModelAFExecutor
-        from TokenSim.af.providers.operator_table import (
-            build_operator_table_af_providers,
+        from TokenSim.execution.executor import Executor
+        from TokenSim.latency.rank.operator_table import (
+            build_rank_providers,
         )
         from types import SimpleNamespace
 
         runtime = compressed_runtime(a_tp=2)
-        compute, transfer = build_operator_table_af_providers(
+        compute, transfer = build_rank_providers(
             hardware=runtime.hardware,
             model=runtime.model,
             cluster_config=runtime.cluster,
@@ -377,7 +361,7 @@ class CompressedAFTests(unittest.TestCase):
             fallback="analytical_only",
         )
         env = simpy.Environment()
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             runtime.cluster,
             runtime.workers,
@@ -415,7 +399,7 @@ class CompressedAFTests(unittest.TestCase):
             self.assertEqual(event.payload_bytes, 7168 // 2 * 2 * 4)
 
     def test_measured_provenance_clamped_attention_and_dynamic_ffn(self):
-        provider = OperatorTableAFComputeProvider(
+        provider = RankComputeProvider(
             self.runtime.hardware,
             self.runtime.model,
             operator_backend="vllm",
@@ -463,7 +447,7 @@ class CompressedAFTests(unittest.TestCase):
         hw.register_package(
             replace(pkg, meta=meta, tables={**pkg.tables, **norm.tables})
         )
-        providers = build_operator_table_af_providers(
+        providers = build_rank_providers(
             hardware=hw,
             model=model,
             cluster_config=rt.cluster,
@@ -473,7 +457,7 @@ class CompressedAFTests(unittest.TestCase):
             operator_backend="vllm",
         )
         env = simpy.Environment()
-        service = AFService(env, rt, providers=providers)
+        service = Cohort(env, rt, providers=providers)
         session = service.admit(0, 0, maximum_context=1, current_context=0)
         env.process(service.forward([session], phase="prefill"))
         env.run()

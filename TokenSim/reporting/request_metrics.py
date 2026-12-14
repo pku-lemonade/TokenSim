@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import RequestSample
+
 
 def request_tpot(request):
     if request.generation_idx <= 1:
@@ -9,22 +12,21 @@ def request_tpot(request):
     return request.decode_time_sum / (request.generation_idx - 1)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RequestLatencies:
-    end_to_end: float
-    first_token: float
-    tpot: float | None
-    max_gap: float | None
+    """Aligned columns for the completed requests in the observation window."""
+
+    completed: list[Request | RequestSample]
+    end_to_end: list[float]
+    first_token: list[float]
+    tpot: list[float | None]
 
     @classmethod
     def finished(cls, requests):
-        return [
-            cls(
-                req.total_time,
-                req.prefill_latency,
-                request_tpot(req),
-                req.decode_time_max if req.generation_idx > 1 else None,
-            )
-            for req in requests
-            if req.is_done and not req.cancel_requested
-        ]
+        completed = [r for r in requests if r.is_done and not r.cancel_requested]
+        return cls(
+            completed,
+            [r.total_time for r in completed],
+            [r.prefill_latency for r in completed],
+            [request_tpot(r) for r in completed],
+        )

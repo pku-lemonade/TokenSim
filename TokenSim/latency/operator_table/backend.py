@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import Any
+from typing import Any, NamedTuple
 from TokenSim.config.cache_config import (
     local_kv_heads,
     stage_layer_count,
@@ -23,7 +23,7 @@ from TokenSim.latency.base import (
     step_kv_len,
     query_tokens,
 )
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.moe.placement import ExpertPlacement
 from TokenSim.moe.routing import ExpertRouting
 from TokenSim.moe.stats import MoEStats
@@ -32,10 +32,17 @@ from TokenSim.operator_data.lookup import LookupPolicy
 from TokenSim.operator_data.package import OperatorDataPackage
 from TokenSim.operator_data.workload import activation_bytes_for
 from TokenSim.parallel import ParallelCommunicator
-from .stats import OperatorStats, _MOE_DISTRIBUTION_CANDIDATES
+from .stats import OperatorStats
 from .composition import StepComposition
 from .queries import OperatorQueries
 from .resolver import OperatorResolver
+
+
+class ForwardShape(NamedTuple):
+    tokens: int
+    logits: int
+    context: Counter
+    decode: Counter
 
 
 class OperatorTableLatencyBackend(
@@ -219,39 +226,11 @@ class OperatorTableLatencyBackend(
         self.ep_enabled = bool(ep_enabled)
         self.moe_tp = 1 if ep_enabled else tp
         self.moe_ep = self.expert_placement.ep_rank_count if ep_enabled else 1
-        # Every DP replica inside this rank's expert-parallel group dispatches
-        # into the same expert ranks; assume lockstep steps, so the group sees
-        # ``replicas_per_group`` times this rank's tokens (1 with per-DP EP).
-        self.moe_token_multiplier = (
-            self.parallel_config.expert_parallel_replicas_per_group if ep_enabled else 1
-        )
-        routing = model.moe.routing.distribution if model.moe.routing else "uniform"
-        distribution = (
-            model.operator_modules.get("moe", {}).get("key", {}).get("distribution")
-        )
-        self.moe_distributions = (
-            (distribution,)
-            if distribution
-            else _MOE_DISTRIBUTION_CANDIDATES.get(routing, ("uniform", "balanced"))
-        )
-        self.moe_dtype = model.operator_dtype(
-            "routed_experts", model.operator_dtype("routed_expert")
-        )
+        self.defer_experts = False
+        self.bind_expert_costs(model)
 
-    def estimate_step_latency(self, requests: list[Request]) -> float:
-        """Latency of one step: decode tokens and prefill/recompute chunks may mix."""
-        if not requests:
-            return 0.0
-        if self._layer_backends:
-            steps = self.stats.step_count
-            for child in self._layer_backends:
-                child.moe_token_multiplier = self.moe_token_multiplier
-            latency = sum(
-                child.estimate_step_latency(requests) for child in self._layer_backends
-            )
-            self.stats.step_count = steps + 1
-            return latency
-        self.stats.step_count += 1
+    def forward_shape(self, requests) -> ForwardShape:
+        """Resolve the scheduled rows once before placing or aggregating kernels."""
         tokens = 0
         sampling = 0
         decode_logits_rows = 0
@@ -300,6 +279,24 @@ class OperatorTableLatencyBackend(
             self.target_logits_counts["decode_rows"] += decode_logits_rows
             self.target_logits_counts["prefill_rows"] += prefill_logits_rows
             self.target_logits_counts["rows"] += sampling
+        return ForwardShape(tokens, sampling, context_groups, decode_buckets)
+
+    def estimate_step_latency(self, requests: list[Request]) -> float:
+        """Latency of one step: decode tokens and prefill/recompute chunks may mix."""
+        if not requests:
+            return 0.0
+        if self._layer_backends:
+            steps = self.stats.step_count
+            for child in self._layer_backends:
+                child.moe_step = self.moe_step
+            latency = sum(
+                child.estimate_step_latency(requests) for child in self._layer_backends
+            )
+            self.stats.step_count = steps + 1
+            return latency
+        self.stats.step_count += 1
+        shape = self.forward_shape(requests)
+        tokens, sampling, context_groups, decode_buckets = shape
         if self.native_attention:
             forward_rows = self._target_forward_rows(tokens, requests)
             attention_us = self.native_attention.estimate_batch(
@@ -311,10 +308,7 @@ class OperatorTableLatencyBackend(
                 projection_rows=forward_rows,
             )
         else:
-            attention_us = sum(
-                self._attention_prefill(count, q_len, kv_len)
-                for (q_len, kv_len), count in context_groups.items()
-            ) + self._attention_decode_batch(decode_buckets)
+            attention_us = self.attention_cost(shape)
         return self._compose(
             tokens=tokens,
             requests=sampling,

@@ -196,6 +196,11 @@ class NativePageStore:
             )
         return True
 
+    def validate_drained(self):
+        self.validate()
+        if self._unpinned_count != len(self.pages):
+            raise SimulationStateError("External storage still owns unfinished I/O")
+
     def describe(self):
         return {
             "scope": self.scope,
@@ -260,6 +265,6 @@ def validate_external_stores(connectors):
         store = connector.store
         owner = getattr(store, "validation_owner", store)
         if id(owner) not in validated:
-            store.validate()
+            getattr(owner, "validate_drained", store.validate)()
             validated.add(id(owner))
     return len(validated)

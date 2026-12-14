@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 import simpy
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
+from TokenSim.workload.session import Session, is_child
 
 
 @dataclass(frozen=True)
@@ -15,7 +16,8 @@ class UniformSnapshot:
     hashes: tuple
     cache_salt: str
     reuse_group: str
-    chat_id: str
+    chat_id: str | None
+    session: Session | None
     session_key: object
     keys: tuple
     blocks: tuple
@@ -24,7 +26,8 @@ class UniformSnapshot:
     def compatible(self, req):
         return (
             req.cache_salt == self.cache_salt
-            and tuple(req.hash_ids[: len(self.hashes)]) == self.hashes
+            and req.reuse_group == self.reuse_group
+            and tuple((req.hash_ids or ())[: len(self.hashes)]) == self.hashes
         )
 
 
@@ -53,7 +56,7 @@ class UniformPrefetch:
         self.pages = {}
 
     def capture(self, scheduler, req):
-        if getattr(req, "parent_chat_id", None) is not None or not req.hash_ids:
+        if is_child(req) or not req.hash_ids:
             return
         connector = scheduler.connector
         keys = tuple(connector._keys_for_request(req))
@@ -72,6 +75,7 @@ class UniformPrefetch:
             req.cache_salt,
             req.reuse_group,
             req.chat_id,
+            getattr(req, "session", None),
             getattr(req, "session_key", None),
             keys,
             blocks,
@@ -143,6 +147,8 @@ class UniformPrefetch:
                 cache_salt=snapshot.cache_salt,
                 reuse_group=snapshot.reuse_group,
                 chat_id=snapshot.chat_id,
+                session=snapshot.session,
+                session_key=snapshot.session_key,
                 record_timing=False,
             )
             self.next_id -= 1
@@ -183,8 +189,8 @@ class UniformPrefetch:
                 request_id=req.id,
                 bytes=len(keys) * connector.block_bytes,
             )
-            connector.begin_load(req, boundary, keys)
-            yield connector.loads[req.id]
+            state["transfer"] = connector.begin_load(req, boundary, keys)
+            yield state["transfer"].completion
             if req.cancel_requested:
                 self.stats["discarded_read_bytes"] += len(keys) * connector.block_bytes
         except simpy.Interrupt:
@@ -261,8 +267,8 @@ class UniformPrefetch:
         state = self.jobs.get(owner)
         if state:
             if state["phase"] == "loading":
-                state["request"].cancel_requested = True
-                self.stats["cancelled"] += 1
+                if state["transfer"].cancel():
+                    self.stats["cancelled"] += 1
             elif state["process"].is_alive:
                 state["process"].interrupt()
 

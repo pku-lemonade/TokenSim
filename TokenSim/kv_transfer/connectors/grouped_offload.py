@@ -1,9 +1,10 @@
 """DMA ownership and asynchronous import/export for grouped KV slots."""
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
 from .base import BaseKVConnector
+from .transfer import check_load, release_load, start_load, submit
 
 
 class AsyncOffloadConnector(BaseKVConnector):
@@ -31,7 +32,7 @@ class AsyncOffloadConnector(BaseKVConnector):
             or self.scheduler.waiting
             or self.scheduler.loaded_waiting
         ):
-            from TokenSim.llm.llm_engine import Task, WorkerStatus
+            from TokenSim.scheduler.engine import Task, WorkerStatus
 
             if self.worker.status == WorkerStatus.WAITING:
                 self.worker.status = WorkerStatus.RUNNING
@@ -45,19 +46,26 @@ class AsyncOffloadConnector(BaseKVConnector):
         )
 
     def begin_load(self, req, boundary, hits):
-        pages = [p for _, pairs in hits for _, p in pairs]
+        check_load(self, req)
         acquired = []
+        targets = ()
+        pinned = 0
         try:
-            for page in pages:
-                self.store.acquire(page)
-                acquired.append(page)
+            for _, pairs in hits:
+                for _, page in pairs:
+                    self.store.acquire(page)
+                    acquired.append(page)
             targets = self.manager.allocate_external_destinations(req, hits)
+            for _, _, _, block in targets:
+                self.manager.pin_transfer(block)
+                pinned += 1
         except Exception:
+            for _, _, _, block in reversed(targets[:pinned]):
+                self.manager.unpin_transfer(block)
             for page in reversed(acquired):
                 self.store.release(page)
+            self.manager.release_request_blocks(req)
             raise
-        for _, _, _, block in targets:
-            self.manager.pin_transfer(block)
         req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
         req.gpu_cached_prefill_tokens = min(
             req.prefill_len, req.gpu_cached_context_tokens
@@ -69,9 +77,7 @@ class AsyncOffloadConnector(BaseKVConnector):
         req.cached_prefill_tokens = min(req.prefill_len, boundary)
         req.cached_prefill_blocks = req.cached_prefill_tokens // req.block_size
         req.effective_prefill_tokens = max(0, req.prefill_len - boundary)
-        req.status = RequestStatus.WAITING_FOR_KV
-        self.scheduler.loading[req.id] = req
-        self.loads[req.id] = self.env.process(self._load(req, targets, boundary))
+        return start_load(self, req, self._load(req, targets, boundary))
 
     def _load(self, req, targets, boundary):
         issued = self.env.now
@@ -82,7 +88,11 @@ class AsyncOffloadConnector(BaseKVConnector):
             bytes_ = self._transfer_bytes(page for _, _, page, _ in targets)
             yield self.env.process(self.transfer_load(targets))
             transferred = True
-            if not req.cancel_requested and req.id in self.manager.tables:
+            if (
+                not req.cancel_requested
+                and self.scheduler.loading.get(req.id) is req
+                and req.id in self.manager.tables
+            ):
                 self.manager.finish_external_import(req, targets, boundary)
                 if req.needs_recompute:
                     req.recompute_tokens = max(0, req.context_len - boundary)
@@ -95,10 +105,7 @@ class AsyncOffloadConnector(BaseKVConnector):
                     ready = True
         finally:
             if not ready:
-                self.manager.release_request_blocks(req)
-                self.scheduler.loading.pop(req.id, None)
-                if control:
-                    req.release_logical_blocks()
+                release_load(self, req)
             for _, _, page, block in targets:
                 self.store.release(page)
                 self.manager.unpin_transfer(block)
@@ -125,14 +132,25 @@ class AsyncOffloadConnector(BaseKVConnector):
         page = self.store.reserve_write(block.block_hash, group.group_bytes)
         if page is None:
             return
-        self.manager.pin_transfer(block)
+        self._stage_write(page, block)
+
+    def _stage_write(self, page, block):
+        try:
+            self.manager.pin_transfer(block)
+        except Exception:
+            self.store.abort_write(page)
+            raise
         self.pending_writes.append((page, block))
 
+    def submit_save(self):
+        if not self.pending_writes:
+            return None
+        batch, self.pending_writes = self.pending_writes, []
+        self.write_jobs += 1
+        return submit(self, self._save(batch))
+
     def wait_for_save(self):
-        if self.pending_writes:
-            batch, self.pending_writes = self.pending_writes, []
-            self.write_jobs += 1
-            self.env.process(self._save(batch))
+        self.submit_save()
         return 0.0
 
     def _save(self, batch):

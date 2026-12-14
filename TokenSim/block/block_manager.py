@@ -7,7 +7,7 @@ from TokenSim.block.block_table import BlockTable
 from TokenSim.block.kv_cache_manager import KVCacheManager, PrefixReusePlan
 from TokenSim.block.pool.allocator import BlockAllocator
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 class BlockManager:
@@ -28,7 +28,6 @@ class BlockManager:
         self.num_total_cpu_blocks = num_cpu_blocks
 
         self._reserved_gpu_blocks: list[PhysicalTokenBlock] = []
-        self.transfer_reservations: dict[int, int] = {}
         self.transfer_references: dict[Any, Any] = {}
         self.pd_handoff: Any = None
         self.block_table = BlockTable()
@@ -52,18 +51,15 @@ class BlockManager:
             plan = self.plan_reuse(req)
         num_required_blocks = plan.miss_block_count
         num_free_gpu_blocks = self.gpu_allocator.get_num_free_blocks()
-        num_free_gpu_blocks += self.transfer_reservations.get(req.id, 0)
         num_free_gpu_blocks -= plan.zero_ref_hit_blocks
         return num_free_gpu_blocks - num_required_blocks >= self.watermark_blocks
 
-    def allocate(self, req: Request, *, plan: PrefixReusePlan | None = None):
+    def allocate(self, req: Request, *, plan: PrefixReusePlan | None = None) -> int:
+        """Acquire this request's pages, returning the pinned prefix in tokens."""
         if self.block_table.get_num_blocks(req.id):
             raise SimulationStateError(
                 f"request {req.id} already has blocks in this block manager"
             )
-        transferred = self.transfer_reservations.pop(req.id, 0)
-        if transferred:
-            self.release_reserved_blocks(transferred)
         if plan is None:
             plan = self.plan_reuse(req)
         blocks: list[PhysicalTokenBlock] = []
@@ -81,8 +77,7 @@ class BlockManager:
         self.block_table.add_blocks(req.id, blocks)
         self._sync_request_blocks(req, blocks)
         self._mark_input_blocks_pending(req, blocks, plan)
-        if transferred and self.pd_handoff is not None:
-            self.pd_handoff.admitted(req)
+        return plan.hit_tokens
 
     def get_num_free_blocks(self):
         return self.gpu_allocator.get_num_free_blocks()
@@ -118,7 +113,10 @@ class BlockManager:
         for block in blocks:
             self.gpu_allocator.free(block)
         req._physical_token_blocks.clear()
-        self.kv_cache_manager.forget_request(req.id)
+        self.forget_request(req.id)
+
+    def forget_request(self, request_id):
+        self.kv_cache_manager.forget_request(request_id)
 
     def can_append_slot(self, req: Request, reserved_blocks: int = 0) -> bool:
         required_blocks = int(
@@ -170,7 +168,7 @@ class BlockManager:
                 + f"only {len(self._reserved_gpu_blocks)} are reserved"
             )
         for _ in range(num_blocks):
-            self.gpu_allocator.free(self._reserved_gpu_blocks.pop(0))
+            self.gpu_allocator.free(self._reserved_gpu_blocks.pop())
 
     @staticmethod
     def _sync_request_blocks(req: Request, blocks: list[PhysicalTokenBlock]) -> None:
@@ -193,15 +191,20 @@ class BlockManager:
                 continue
             block = blocks[index]
             block.block_hash = key
-            block.is_full = True
+            block.is_full = False
             block.cached = False
 
     def commit_input_cache(self, req: Request) -> None:
-        if req.input_cache_committed:
+        if req.cancel_requested or req.input_cache_committed:
             return
-        blocks = self.block_table.get_blocks(req.id)
-        if req.input_cache_keys:
-            self.kv_cache_manager.register_blocks(
-                blocks[: len(req.input_cache_keys)], req.input_cache_keys
-            )
-        req.input_cache_committed = True
+        keys = req.input_cache_keys
+        # A reserved page can still contain rows for a future recompute chunk.
+        # Only the contiguous, completed prefix is safe to publish.
+        end = min(len(keys), req.num_computed_tokens // self.block_size)
+        if end:
+            blocks = self.block_table.get_blocks(req.id)
+            start = end
+            while start and not blocks[start - 1].cached:
+                start -= 1
+            self.kv_cache_manager.register_blocks(blocks[start:end], keys[start:end])
+        req.input_cache_committed = end == len(keys)

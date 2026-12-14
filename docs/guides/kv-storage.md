@@ -40,6 +40,14 @@ Uniform caches publish prompt blocks once prompt processing finishes, and `outpu
 Grouped KV caches store multiple page granularities (such as full, sliding-window and compressed-attention groups) and reuse the longest prefix resident across every required group.
 
 Result JSON files report `reuse_hit_blocks`, `reuse_miss_blocks`, `reuse_hit_tokens`, `effective_prefill_tokens` and `prefix_cache_hit_rate`.
+These fields describe the initial prefill admission.
+Decode admission and later recomputation preserve the original counters.
+During recovery the cache publishes each full page after its final row completes.
+The executor copies any missing prefix rows to the decode layout before resuming attention.
+A recovering decode request keeps its decode phase in the trace.
+The event details identify recovering requests in `recompute_request_ids` and all context builders in `context_build_request_ids`.
+When one scheduler owns two KV layouts, it can reuse a prompt page on the decode ranks after its copy completes.
+A page generated only in the decode layout stays out of the prefill index until prefill computes a compatible copy.
 
 ## Programmable cache policies
 
@@ -59,6 +67,20 @@ Set `--kv_cache_memory_bytes` to cap per-rank physical KV memory on ordinary wor
 
 Pass a connector file via `--kv_transfer_config` or set `kv_transfer` on the cluster or worker group.
 Explicit worker-group `kv_transfer` blocks take precedence over `--kv_transfer_config`, which overrides the cluster default.
+
+For uniform paged KV, the prefill-to-decode transfer charges the valid tokens missing at the receiver.
+The receiver pins reusable pages and reserves space for the sampled token before the copy.
+A 17-token prompt with one resident 16-token page transfers one token of KV.
+The `transfer_start` record in `pd_transport.lifecycle` reports `receiver_reused_pages` and `transferred_tokens`.
+With a topology-based transfer, each completed flow also reports its ready time and physical resource IDs.
+Blocking P2P and Mooncake connectors wait for receiver capacity and check the resident prefix when they reserve the pages.
+A source page that contributes data stays pinned through the copy, including the time needed to acknowledge an in-flight cancellation.
+
+Uniform paged caches retain logical page capacity for the full context.
+Each sliding-window layer transfers only the missing rows in its current window.
+For example, a 1,024-token window at position 2,048 covers positions 1,024 through 2,047.
+Reusing that prefix at position 1,536 can require copying the earlier positions 512 through 1,023.
+Grouped compressed caches account for physical slots according to their page layout.
 
 | Connector | Role | Layout and media | Timing model |
 | --- | --- | --- | --- |
@@ -121,6 +143,26 @@ Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
 Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.
+
+## Queued transfer lifetime
+
+For grouped caches and `UniformAsyncStore`, `connector.begin_load(request, boundary, hits)` returns a transfer handle.
+Wait on `handle.completion` for the SimPy event that releases the source and destination references.
+Calling `handle.cancel()` detaches the requesting reader and prevents publication of its destination.
+The copy retains its own references until the active service finishes.
+A repeated cancellation or a cancellation after completion returns `False`.
+
+Grouped connectors submit pending pages with `submit_save()`.
+Uniform connectors return one handle per accepted batch from `queue_save(keys, blocks)`.
+Accepted writebacks own the source pages independently of the producer, so their handles reject cancellation.
+A failed batch releases its reservations and discards newly inserted objects.
+Previously completed batches stay visible.
+A cutoff at the final page's completion time leaves that page pending until SimPy processes the completion event.
+
+A queued connector owns the service duration and returns zero blocking save latency to the worker.
+The default `online_policy.backend_includes_transport: true` uses the backend estimate directly.
+Set it to `false` to add one fixed transport latency and one transfer time per transaction.
+Synchronous connectors return the blocking duration to the worker, which waits once before advancing.
 
 ## Storage backend plugins
 

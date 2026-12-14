@@ -10,7 +10,7 @@ from TokenSim.latency.projection import attention_projections
 from TokenSim.latency.output import ResidualOutputEstimator
 from TokenSim.latency.residual import ResidualMixingEstimator
 from TokenSim.latency.moe import MegaMoEEstimator
-from TokenSim.llm.forward import ForwardPass, RankShape, uniform_decode_rows
+from TokenSim.execution.forward import ForwardPass, RankShape, uniform_decode_rows
 
 
 class SpeculativeEstimator:
@@ -174,20 +174,12 @@ class SpeculativeEstimator:
         if estimator:
             estimator.set_step(step)
             return estimator.estimate(rows, layers=1)[0]
-        # Explicit generic kernel path, preserving that backend's group-token
-        # convention. It is not substituted for a requested native MegaMoE.
-        routed = b.moe_query(
-            {
-                "dtype": b.moe_dtype,
-                "hidden_size": self.model.hidden_size,
-                "inter_size": self.model.moe_intermediate_size,
-                "top_k": self.model.moe.num_experts_per_tok,
-                "num_experts": self.model.moe.num_experts,
-                "tp_size": b.moe_tp,
-                "ep_size": b.moe_ep,
-                "num_tokens": max(1, int(rows * b.moe_token_multiplier)),
-            }
-        ).latency_us
+        tokens = b.routed_rows(rows, step)
+        if not tokens:
+            return 0.0
+        routed = b.routed_experts(tokens, b.moe_tp, b.moe_ep).latency_us
+        if step is not None:
+            rows = step.ranks[b.rank_info.dp_rank].routed_tokens
         if self.sp:
             return routed + b.shared_experts(math.ceil(rows / b.tp))
         return routed + b.shared_experts(rows, tp=b.tp)

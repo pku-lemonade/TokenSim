@@ -1,11 +1,13 @@
 """Simulation result schema and latency summaries."""
 
-from pydantic import ConfigDict
-from pydantic.dataclasses import dataclass
+import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
-import json
+
 import numpy as np
+from pydantic import ConfigDict, TypeAdapter, field_validator
+from pydantic.dataclasses import dataclass
 
 from TokenSim.config.config import ClusterConfig
 
@@ -53,6 +55,10 @@ class LLMResult:
     max_num_batched_tokens: int | None = None
     simulator_wall_time: float = 0
     simulated_time: float = 0
+    # The simulation clock may include cleanup after request observation ends.
+    simulation_elapsed_s: float | None = None
+    pd_transport: dict[str, Any] | None = None
+    trace: dict[str, Any] | None = None
     reuse_hit_blocks: int = 0
     reuse_miss_blocks: int = 0
     reuse_hit_tokens: int = 0
@@ -163,6 +169,54 @@ class LLMResult:
     termination_reason: str = "completed"
     failure: str | None = None
 
+    @field_validator("cluster", mode="before")
+    @classmethod
+    def _restore_cluster(cls, value):
+        # A saved cluster includes defaults. The input parser treats an explicit
+        # null dtype as an override, so remove only those placeholders on read.
+        if not isinstance(value, dict) or not isinstance(value.get("af"), dict):
+            return value
+
+        def restore(record):
+            return {
+                key: item
+                for key, item in record.items()
+                if item is not None or not key.endswith("_dtype")
+            }
+
+        settings = restore(value["af"])
+        if "links" in settings:
+            settings["links"] = [restore(link) for link in settings["links"]]
+        return {**value, "af": settings}
+
+    def summary(self) -> dict[str, Any]:
+        """Return the timing and throughput summary without expanding traces."""
+        return {
+            "termination_reason": self.termination_reason,
+            "request_count": self.request_count,
+            "duration": self.duration,
+            "simulation_elapsed_s": self.simulation_elapsed_s,
+            "simulator_wall_time": self.simulator_wall_time,
+            "output_qps": self.output_qps,
+            "output_token_ps": self.output_token_ps,
+            "request_time": asdict(self.request_time),
+            "prefill_time": asdict(self.prefill_time),
+            "decode_time": asdict(self.decode_time),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the legacy JSON schema, including a null rate for bursts."""
+        data = _RESULT.dump_python(self, mode="json")
+        return {
+            name: value
+            for name, value in data.items()
+            if (value is not None or name == "qps")
+            and (self.af_enabled or not name.startswith("af_"))
+        }
+
     @classmethod
     def from_file(cls, filename):
         return cls(**json.loads(Path(filename).read_text()))
+
+
+_RESULT = TypeAdapter(LLMResult)

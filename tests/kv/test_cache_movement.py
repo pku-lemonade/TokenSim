@@ -14,7 +14,8 @@ from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.queue import StorageQueue
 from TokenSim.kv_transfer.policies.movement import MovementRuntime, PrefixSnapshot
 from TokenSim.kv_transfer.policies.child import reclaim_child, skip_write
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
+from TokenSim.errors import SimulationStateError
 
 
 class CacheMovementTest(unittest.TestCase):
@@ -131,6 +132,45 @@ class CacheMovementTest(unittest.TestCase):
         self.assertFalse(self.manager.transfer_references)
         self.assertEqual(self.manager.get_num_allocated_blocks(), 1)
         self.assertEqual(self.movement.stats["prefetch_cancelled"], 1)
+
+    def test_pin_failure_rolls_back_grouped_targets_and_store_references(self):
+        req = self.request(7)
+        manager, connector = self.manager, self.connector
+        boundary, hits = connector.probe(req, manager.plan_reuse(req))
+        manager.allocate(req)
+        pin = manager.pin_transfer
+
+        def fail_after_first(block):
+            if manager.transfer_references:
+                raise RuntimeError("pin failed")
+            pin(block)
+
+        manager.pin_transfer = fail_after_first
+        with self.assertRaisesRegex(RuntimeError, "pin failed"):
+            connector.begin_load(req, boundary, hits)
+        self.assertNotIn(req.id, manager.tables)
+        self.assertFalse(manager.transfer_references)
+        self.assertFalse(connector.loads)
+        connector.store.validate_drained()
+        manager.validate_conservation()
+
+    def test_prefetch_handle_retains_pins_until_read_failure(self):
+        def fail_read(_):
+            yield self.env.timeout(1.0)
+            raise RuntimeError("read failed")
+
+        self.connector.read_link.transfer = fail_read
+        process, state = self.start()
+        self.env.run(until=1.0)
+        self.assertFalse(state["transfer"].completion.triggered)
+        with self.assertRaisesRegex(SimulationStateError, "unfinished"):
+            self.connector.store.validate_drained()
+        with self.assertRaisesRegex(RuntimeError, "read failed"):
+            self.env.run(until=process)
+        self.assertFalse(self.manager.transfer_references)
+        self.assertEqual(self.manager.plan_reuse(self.request(102)).hit_tokens, 0)
+        self.connector.store.validate_drained()
+        self.manager.validate_conservation()
 
     def test_byte_budget_rejects_before_target_allocation(self):
         self.movement.controller.engine.config.cache_prefetch_budget_bytes = 1

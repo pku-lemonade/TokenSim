@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import random
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import WorkloadValidationError
 from TokenSim.moe.routing import normalize_expert_histogram
 from TokenSim.utils import get_decode_lens, get_prefill_lens
+from TokenSim.workload.session import bind_sessions
 from TokenSim.workload.user_request import (
     _timestamp,
     UserRequest,
@@ -202,6 +204,10 @@ def load_json_pairs_workload(
             )
         )
 
+    bind_sessions(
+        user_requests,
+        (row[2] if len(row) > 2 and row[2] is not None else {} for row in data),
+    )
     _print_dataset_summary(path, user_requests)
     return user_requests
 
@@ -213,12 +219,13 @@ def load_qwen_jsonl_workload(
     num_experts: int = 0,
 ) -> UserRequestList:
     path = _validate_dataset_path(dataset_path)
-    rows: list[dict[str, Any]] = []
+    count = _validate_request_count(request_count)
+    start = nonnegative_int(dataset_skip_count, "dataset_skip_count")
+    stop = start + count if count is not None else None
+    rows = []
     with path.open("r") as file:
-        for line_number, line in enumerate(file, start=1):
-            line = line.strip()
-            if not line:
-                continue
+        records = ((i, line) for i, line in enumerate(file, start=1) if line.strip())
+        for line_number, line in islice(records, start, stop):
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as exc:
@@ -231,7 +238,10 @@ def load_qwen_jsonl_workload(
                 )
             rows.append(row)
 
-    rows = _slice_dataset(rows, request_count, dataset_skip_count)
+    if not rows:
+        raise WorkloadValidationError(
+            "dataset is empty after applying dataset_skip_count"
+        )
     timestamps = [
         (
             _timestamp(row["timestamp"], f"timestamp of record {index} in {path}")
@@ -281,6 +291,7 @@ def load_qwen_jsonl_workload(
             )
         )
 
+    bind_sessions(user_requests, rows)
     _print_dataset_summary(path, user_requests)
     return user_requests
 

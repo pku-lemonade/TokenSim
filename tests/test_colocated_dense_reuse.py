@@ -8,12 +8,12 @@ from unittest.mock import patch
 import numpy as np
 import simpy
 
-from TokenSim.af.factory import build_model_runtime
-from TokenSim.af.planning.batching import AFBlock
-from TokenSim.af.planning.dag import AFExecutionDAG
-from TokenSim.af.planning.planner import ParallelExecutionPlanner
-from TokenSim.af.serving.service import AFService
-from TokenSim.config.af.links import AFLinkConfig
+from TokenSim.execution.resident import build_model_runtime
+from TokenSim.deployment.planning.batching import Microbatch
+from TokenSim.deployment.planning.dependencies import OperationGroup
+from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
+from TokenSim.workload.cohorts import Cohort
+from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.hardware import HardwareContext
 from scripts.lpx_runtime import Layout
@@ -138,7 +138,7 @@ class ColocatedDenseReuseTest(unittest.TestCase):
         binding = runtime.plan.bindings_for_layer(
             a.name, a.logical_instances[owner].name, 0
         )[0]
-        block = AFBlock(
+        block = Microbatch(
             iteration_id=iteration,
             block_id=0,
             request_ids=(1 + iteration * 2, 2 + iteration * 2),
@@ -157,13 +157,13 @@ class ColocatedDenseReuseTest(unittest.TestCase):
 
     def execute(self, runtime, *, count=1):
         env = simpy.Environment()
-        service = AFService(env, runtime, seed=42, retain_trace=True)
+        service = Cohort(env, runtime, seed=42, retain_trace=True)
         sessions = [
             service.admit(i, 0, maximum_context=24, current_context=16)
             for i in range(count)
         ]
         for session in sessions:
-            session.generated = 1
+            session.generation_idx = 1
         env.run(until=env.process(service.forward(sessions, phase="decode")))
         return service
 
@@ -237,7 +237,7 @@ class ColocatedDenseReuseTest(unittest.TestCase):
             original, tensor_slices=(broken_slice, *original.tensor_slices[1:])
         )
         with self.assertRaisesRegex(ConfigurationError, "slice count|complete local"):
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == original else node for node in dag.nodes)
             )
         collective = next(
@@ -249,14 +249,14 @@ class ColocatedDenseReuseTest(unittest.TestCase):
                 predecessor_ids=collective.predecessor_ids[:1],
                 input_producer_ids=collective.input_producer_ids[:1],
             )
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == collective else node for node in dag.nodes)
             )
         broken = replace(
             collective, operation="reduce_scatter", target_layout="sharded"
         )
         with self.assertRaisesRegex(ConfigurationError, "complete AllReduce"):
-            AFExecutionDAG(
+            OperationGroup(
                 tuple(broken if node == collective else node for node in dag.nodes)
             )
 
@@ -310,10 +310,10 @@ class ColocatedDenseReuseTest(unittest.TestCase):
     ):
         runtime = self.runtime(cache=True)
         env = simpy.Environment()
-        service = AFService(env, runtime, seed=42, retain_trace=True)
+        service = Cohort(env, runtime, seed=42, retain_trace=True)
         for i in range(2):
             session = service.admit(i, 0, maximum_context=24, current_context=16)
-            session.generated = 1
+            session.generation_idx = 1
             env.process(service.forward([session], phase="decode"))
         env.run()
         for iteration in (0, 1):

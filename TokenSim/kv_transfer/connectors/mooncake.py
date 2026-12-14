@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.mooncake import Segment
 from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
@@ -39,13 +39,21 @@ class MooncakeConnector(BaseKVConnector):
         kind: str,
         latency: float | None = None,
         request_block_counts: dict[int, int] | None = None,
+        payload_bytes: int | None = None,
+        request_block_indices: dict[int, tuple[int, ...]] | None = None,
     ) -> ConnectorTransferPlan:
+        if request_block_indices is not None:
+            request_block_counts = {
+                key: len(indices) for key, indices in request_block_indices.items()
+            }
         if request_block_counts is None:
             request_block_counts = {
                 req.id: req.num_physical_token_blocks for req in requests
             }
         blocks = sum(request_block_counts.values())
-        bytes_ = self._bytes_for_blocks(blocks)
+        bytes_ = (
+            self._bytes_for_blocks(blocks) if payload_bytes is None else payload_bytes
+        )
         topology = "local" if source_worker_id == target_worker_id else "cross_node"
         transfer = self.transfer_engine.create_transfer(
             source_segment=Segment(
@@ -65,7 +73,9 @@ class MooncakeConnector(BaseKVConnector):
         )
         if latency is None:
             latency = transfer.latency
-        keys = self._keys_for_requests(requests, request_block_counts)
+        keys = self._keys_for_requests(
+            requests, request_block_counts, request_block_indices
+        )
         return ConnectorTransferPlan(
             request_ids=[req.id for req in requests],
             request_block_counts=dict(request_block_counts),
@@ -140,6 +150,7 @@ class MooncakeConnector(BaseKVConnector):
         self,
         requests: list[Request],
         request_block_counts: dict[int, int],
+        request_block_indices: dict[int, tuple[int, ...]] | None = None,
     ) -> list[str]:
         keys: list[str] = []
         for req in requests:
@@ -148,13 +159,23 @@ class MooncakeConnector(BaseKVConnector):
                 req.num_physical_token_blocks,
             )
             physical_blocks = list(getattr(req, "_physical_token_blocks", []))
-            for block_index in range(block_count):
+            size = req.block_size
+            start = max(0, -(-req.num_computed_tokens // size) - block_count)
+            # A shorter prompt can need an earlier slice of a sliding window.
+            indices = (
+                request_block_indices[req.id]
+                if request_block_indices is not None
+                else range(start, start + block_count)
+            )
+            for block_index in indices:
                 block = (
                     physical_blocks[block_index]
                     if block_index < len(physical_blocks)
                     else None
                 )
                 block_hash = getattr(block, "block_hash", None)
+                if block_hash is None and block_index < len(req.input_cache_keys):
+                    block_hash = req.input_cache_keys[block_index]
                 if block_hash is not None:
                     keys.append(str(block_hash))
                     continue

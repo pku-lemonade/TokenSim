@@ -1,12 +1,12 @@
 """Shared request lifecycle for endpoint-mode P/D handoffs."""
 
-from TokenSim.llm.llm_request import RequestStatus
+from TokenSim.workload.request import RequestStatus
 
-from .fabric import EndpointFabric
+from .fabric import EndpointFabric, TopologyFabric
 
 
 def uses_decode_coordinates(engine):
-    return getattr(engine, "af_runtime_plan", None) is not None or any(
+    return getattr(engine, "rank_layout", None) is not None or any(
         getattr(worker, "execution_domain", None) is not None
         for worker in getattr(engine, "request_workers", ())
     )
@@ -27,7 +27,11 @@ def assign_decode_coordinate(engine, req, target):
 class EndpointHandoff:
     def __init__(self, engine, specification):
         self.engine, self.env = engine, engine.env
-        self.fabric = EndpointFabric(self.env, **specification)
+        self.fabric = (
+            TopologyFabric(engine)
+            if specification is None
+            else EndpointFabric(self.env, **specification)
+        )
         self.jobs = {}
         self.events = []
         self.blocked_workers = set()
@@ -70,12 +74,14 @@ class EndpointHandoff:
                 error.add_note(f"P/D cleanup failed: {cleanup_error}")
             self.engine.record_worker_failure(job["sender"].id, error)
 
-    def _copy(self, source_id, payloads):
+    def _copy(self, payloads):
         copies = []
         try:
-            for target_id, size in payloads:
+            for item in payloads:
                 copies.append(
-                    self.env.process(self.fabric.transfer(source_id, target_id, size))
+                    self.env.process(
+                        self.fabric.transfer(item.source, item.target, item.nbytes)
+                    )
                 )
             yield self.env.all_of(copies)
         except Exception:

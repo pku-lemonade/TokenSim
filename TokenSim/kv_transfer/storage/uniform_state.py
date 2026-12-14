@@ -13,7 +13,7 @@ class UniformStoreState:
         self.service = service
         self.policy = policy
         self.queue = StorageQueue(env, policy)
-        self.pending_keys = set()
+        self.pending_keys = Counter()
         self.read_pins = Counter()
         self.frequency = OrderedDict()
         self.latest_program = {}
@@ -49,18 +49,30 @@ class UniformStoreState:
 
     def pin(self, keys):
         store = self.service.store
-        for key in keys:
-            name = key.to_string()
-            obj = store.objects[name]
-            self.read_pins[name] += 1
-            obj.in_use_until = float("inf")
-            if store.offload is not None and obj.tier != "memory":
-                store.offload.pin(name, float("inf"))
+        pinned = 0
+        try:
+            for key in keys:
+                name = key.to_string()
+                obj = store.objects.get(name)
+                if obj is None or obj.ready_at > self.env.now:
+                    raise SimulationStateError(
+                        "Uniform read needs a ready resident object"
+                    )
+                self.read_pins[name] += 1
+                pinned += 1
+                obj.in_use_until = float("inf")
+                if store.offload is not None and obj.tier != "memory":
+                    store.offload.pin(name, float("inf"))
+        except Exception:
+            self.unpin(keys[:pinned])
+            raise
 
     def unpin(self, keys):
         store = self.service.store
         for key in keys:
             name = key.to_string()
+            if not self.read_pins[name]:
+                raise SimulationStateError("Invalid uniform read reference release")
             self.read_pins[name] -= 1
             if not self.read_pins[name]:
                 del self.read_pins[name]
@@ -69,17 +81,42 @@ class UniformStoreState:
                 if store.offload is not None:
                     store.offload.release_pin(name)
 
-    def transaction(self, kind, nbytes, operation, *, prefetch=False, tags=None):
+    def _begin_write(self, keys, operation, publish):
+        store = self.service.store
+        fresh = [name for key in keys if (name := key.to_string()) not in store.objects]
+        try:
+            duration = operation()
+        except Exception:
+            store.abort_write(fresh)
+            raise
+        # Earlier objects keep their own media times. The final object(s)
+        # must wait for the queue callback even at the exact run deadline.
+        end = self.env.now + duration
+        for name in fresh:
+            obj = store.objects.get(name)
+            if obj is not None and obj.ready_at >= end:
+                obj.ready_at = float("inf")
+                publish.append(obj)
+        return duration
+
+    def transaction(
+        self, kind, nbytes, operation, *, write_keys=(), prefetch=False, tags=None
+    ):
         context = dict(write=[], read=[])
+        publish = []
 
         def execute():
             self.media_context = context
             try:
+                if write_keys:
+                    return self._begin_write(write_keys, operation, publish)
                 return operation()
             finally:
                 self.media_context = None
 
         def completed():
+            for obj in publish:
+                obj.ready_at = self.env.now
             for key, size in context["write"]:
                 self.program_bytes += size
                 self.unread_program_bytes += size

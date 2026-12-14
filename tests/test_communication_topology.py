@@ -14,7 +14,7 @@ from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.links import LinkCatalog, LinkClass
 from TokenSim.hardware.topology import TopologyLevel, TopologyPlacement, TopologySpec
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.llm.forward import ForwardPass, RankShape
+from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.parallel import ParallelCommunicator
 
 ROOT = Path(__file__).resolve().parents[1]

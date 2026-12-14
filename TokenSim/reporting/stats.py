@@ -6,26 +6,32 @@ from typing import TYPE_CHECKING
 
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
 from typing import Any
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
+from TokenSim.workload.request_time import RequestSample
 from TokenSim.moe.stats import MoEStats
 from TokenSim.mooncake.metrics import MooncakeStats
 
 if TYPE_CHECKING:
-    from TokenSim.llm.llm_engine import LLMEngine
+    from TokenSim.scheduler.engine import LLMEngine
 
 
-def get_prefix_reuse_stats(requests: list[Request]) -> dict[str, float | int]:
-    reuse_hit_blocks = sum(req.reuse_hit_blocks for req in requests)
-    reuse_miss_blocks = sum(req.reuse_miss_blocks for req in requests)
-    reuse_hit_tokens = sum(req.cached_prefill_tokens for req in requests)
-    effective_prefill_tokens = sum(
-        (
-            req.prefill_compute_len
-            if req.effective_prefill_tokens is not None
-            else req.prefill_len
+def get_prefix_reuse_stats(
+    requests: list[Request | RequestSample],
+) -> dict[str, float | int]:
+    reuse_hit_blocks = reuse_miss_blocks = reuse_hit_tokens = (
+        effective_prefill_tokens
+    ) = 0
+    for req in requests:
+        hits, misses, cached, computed = getattr(req, "initial_reuse", None) or (
+            req.reuse_hit_blocks,
+            req.reuse_miss_blocks,
+            req.cached_prefill_tokens,
+            req.effective_prefill_tokens,
         )
-        for req in requests
-    )
+        reuse_hit_blocks += hits
+        reuse_miss_blocks += misses
+        reuse_hit_tokens += cached
+        effective_prefill_tokens += req.prefill_len if computed is None else computed
     total_blocks = reuse_hit_blocks + reuse_miss_blocks
     prefix_cache_hit_rate = reuse_hit_blocks / total_blocks if total_blocks else 0
     return {
@@ -187,6 +193,18 @@ def get_latency_stats(engine: LLMEngine) -> dict[str, Any]:
     for worker in getattr(engine, "workers", []):
         backend = getattr(worker, "latency_backend", None)
         if backend is None:
+            resolver = getattr(worker, "operation_resolver", None)
+            if resolver is not None:
+                aggregate = aggregate.aggregate(resolver.stats)
+                descriptions.setdefault(
+                    resolver.device.device_id,
+                    dict(
+                        backend="operator_table",
+                        operator_backend=resolver.operator_backend,
+                        dataset_version=resolver.dataset_version,
+                        fallback=resolver.fallback,
+                    ),
+                )
             continue
         _add_module_stats(modules, backend)
         scheduler = getattr(worker, "scheduler", None)

@@ -15,6 +15,8 @@ def build_topology_placement(
     cluster_config: Any,
     worker_configs: Sequence[Any],
     hardware: HardwareContext,
+    *,
+    allow_shared=False,
 ) -> TopologyPlacement:
     """Resolve the cluster's topology and each worker's device index.
 
@@ -41,7 +43,7 @@ def build_topology_placement(
         for rank, worker in enumerate(worker_configs)
         if (slot := getattr(worker, "device_index", None)) is not None
     }
-    if len(set(explicit.values())) != len(explicit):
+    if not allow_shared and len(set(explicit.values())) != len(explicit):
         raise ConfigurationError("two workers are placed on the same device index")
 
     if topology_id:

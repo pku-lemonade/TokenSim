@@ -19,8 +19,8 @@ from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
 from TokenSim.kv_transfer.connectors.mooncake_store import MooncakeStoreConnector
-from TokenSim.llm.llm_engine import LLMEngine
-from TokenSim.llm.llm_request import Request
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 from TokenSim.kv_transfer.connectors.store_pages import _SharedService, _StoreView
 from TokenSim.kv_transfer.storage.native import (
     NativePageStore,
@@ -344,7 +344,7 @@ class ExternalStorageTest(unittest.TestCase):
             worker_groups=[group(1000), group(), group(500)],
         )
         with patch(
-            "TokenSim.llm.engine.worker.build_latency_backend",
+            "TokenSim.scheduler.engine.worker.build_latency_backend",
             return_value=_DeterministicBackend(),
         ):
             engine = LLMEngine(

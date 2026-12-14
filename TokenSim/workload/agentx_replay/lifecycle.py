@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import uuid
 import simpy
 from TokenSim.errors import SimulationStateError
-from TokenSim.llm.llm_request import Request
-from .records import engine_hashes, TraceTurn
+from TokenSim.workload.request import Request
+from .records import engine_hashes, ReplaySample, TraceTurn
 
 
 class RequestLifecycle:
@@ -39,17 +38,14 @@ class RequestLifecycle:
         )
 
     def _make_request(self, play, turn, *, warmup):
+        session = play.session_for(turn.key.conversation_id, self.workload_seed)
         req = Request(
             self._next_id,
             turn.request.input_length,
             1 if warmup else turn.requested_output_tokens,
             self.block_size,
-            chat_id=str(
-                uuid.uuid5(
-                    uuid.NAMESPACE_URL,
-                    f"agentx:{self.workload_seed}:{play.graph.trace_id}:{play.pass_index}:{play.lane}:{turn.key.conversation_id}",
-                )
-            ),
+            session=session,
+            chat_id=session.id,
             parent_chat_id=(
                 None if turn.source_kind == "weka_main" else play.graph.trace_id
             ),
@@ -62,7 +58,7 @@ class RequestLifecycle:
             ),
             cache_salt=play.scope,
             reuse_group=play.graph.trace_id,
-            session_key=(play.graph.trace_id, play.pass_index, play.lane),
+            session_key=play.session_key,
             measurement_phase="warmup" if warmup else "profile",
             record_timing=not warmup,
         )
@@ -82,7 +78,7 @@ class RequestLifecycle:
         # Only explicit application metadata permits one-shot reclamation.
         conversation = play.streams[turn.key.conversation_id].conversation
         req.cache_one_shot = (
-            req.parent_chat_id is not None and conversation.cache_one_shot
+            session.parent_id is not None and conversation.cache_one_shot
         )
         req.trace_hash_ids = turn.request.hash_ids
         req.trace_block_size = play.graph.block_size
@@ -107,15 +103,17 @@ class RequestLifecycle:
             play.idle_cap_expired = False
             play.streams[cid].in_flight = req
         self._global_idle_started = None
+        position = len(self.requests) if phase == "profiling" else None
         req.completion_event.callbacks.append(
-            lambda event, rid=req.id: self._completed(rid, event)
+            lambda event, rid=req.id: self._completed(rid, event, position)
         )
         submit = getattr(self.engine, "add_requests_burst", self.engine.add_requests)
         controller = getattr(self.engine, "cache_controller", None)
         if controller is not None:
             controller.client_resuming(req)
         submit([req])
-        (self.warmup_requests if phase == "warmup" else self.requests).append(req)
+        if position is not None:
+            self.requests.append(req)
         self._event(
             "issued",
             request_id=req.id,
@@ -124,7 +122,7 @@ class RequestLifecycle:
             primer=primer,
         )
 
-    def _completed(self, request_id, event):
+    def _completed(self, request_id, event, position):
         wire = self._in_flight.pop(request_id, None)
         if wire is None:
             return
@@ -193,9 +191,16 @@ class RequestLifecycle:
             )
             controller = getattr(self.engine, "cache_controller", None)
             if controller is not None:
-                controller.play_finished(
-                    (play.graph.trace_id, play.pass_index, play.lane)
-                )
+                controller.play_finished(play.session_key)
+            ids = tuple(
+                c.session.id for c in play.streams.values() if c.session is not None
+            )
+            for name in ("prefill_workers", "decode_workers", "router"):
+                target = getattr(self.engine, name, None)
+                if target is not None:
+                    target.release_sessions(ids)
+        if position is not None:
+            self.requests[position] = ReplaySample.capture(req)
         req.release_logical_blocks()
         req.hash_ids = None
         self._notify()

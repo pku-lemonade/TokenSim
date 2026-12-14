@@ -3,7 +3,7 @@
 import unittest
 
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.operator_data.lookup import MissingOperatorDataError
 from TokenSim.operator_data.package import (
     OperatorDataPackage,

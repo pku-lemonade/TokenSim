@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 from TokenSim.mooncake import PoolKey
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from ..metadata import (

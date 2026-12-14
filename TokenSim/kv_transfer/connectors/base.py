@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 from .metadata import ConnectorStats, KVConnectorMetadata, KVConnectorWorkerMetadata
 

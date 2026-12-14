@@ -1,0 +1,13 @@
+hardware:
+  device: h100_sxm
+  count: 8
+  topology: hgx_h100_8x_ndr
+  network: ib_ndr400
+
+pools:
+  model:
+    devices: [0, 1, 2, 3, 4, 5, 6, 7]
+    tp: 8
+
+placement:
+  default: model

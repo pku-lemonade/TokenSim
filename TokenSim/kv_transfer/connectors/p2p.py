@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
 from .metadata import ConnectorTransferPlan
@@ -18,15 +18,15 @@ class P2PConnector(BaseKVConnector):
         kind: str,
         latency: float,
         request_block_counts: dict[int, int] | None = None,
+        payload_bytes: int | None = None,
     ) -> ConnectorTransferPlan:
         if request_block_counts is None:
             request_block_counts = {
                 req.id: req.num_physical_token_blocks for req in requests
             }
         blocks = sum(request_block_counts.values())
-        bytes_ = 0
-        if self.cache_config is not None:
-            bytes_ = int(
+        if payload_bytes is None and self.cache_config is not None:
+            payload_bytes = int(
                 blocks * self.cache_config.block_size * self.cache_config.size_per_token
             )
         return ConnectorTransferPlan(
@@ -35,7 +35,7 @@ class P2PConnector(BaseKVConnector):
             source_worker_id=source_worker_id,
             target_worker_id=target_worker_id,
             blocks=blocks,
-            bytes=bytes_,
+            bytes=payload_bytes or 0,
             latency=latency,
             kind=kind,
         )

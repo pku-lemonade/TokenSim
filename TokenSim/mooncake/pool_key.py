@@ -6,7 +6,7 @@ import json
 
 from TokenSim.block.prefix_cache import build_prefix_keys, next_parent_hash
 from TokenSim.config.parallel_config import ParallelRankInfo
-from TokenSim.llm.llm_request import Request
+from TokenSim.workload.request import Request
 
 
 @dataclass(frozen=True, order=True)
