@@ -6,6 +6,8 @@ import socket
 from functools import wraps
 from pathlib import Path
 
+import torch
+
 
 def module_annotation(name):
     boundaries = {"model.norm": "final_norm", "model.embed_tokens": "embedding_lookup"}
@@ -47,9 +49,6 @@ class AnnotationSession:
         self.labels = []
 
     def module(self, module, label):
-        # deferred optional: GPU collection requires PyTorch.
-        import torch  # noqa: PLC0415
-
         contexts = []
 
         def before(module, args):
@@ -66,9 +65,6 @@ class AnnotationSession:
         self.labels.append(label)
 
     def method(self, owner, name, label):
-        # deferred optional: GPU collection requires PyTorch.
-        import torch  # noqa: PLC0415
-
         original = getattr(owner, name, None)
         if original is None:
             return
@@ -144,9 +140,6 @@ class ProfilerWorkerExtension:
         return self.tokensim_identity()
 
     def tokensim_identity(self):
-        # deferred optional: GPU collection requires PyTorch.
-        import torch  # noqa: PLC0415
-
         torch.cuda.synchronize()
 
         def read(path):

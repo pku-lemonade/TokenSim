@@ -58,7 +58,7 @@ known-first-party = ["TokenSim", "tests", "scripts", "tokensim_hbf"]
 [tool.tokensim.quality]
 max-file-lines = 500
 review-function-lines = 100
-optional-imports = ["matplotlib", "msgpack", "pyarrow", "torch", "vllm"]
+optional-imports = ["matplotlib", "msgpack", "pyarrow", "vllm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

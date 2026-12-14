@@ -124,8 +124,8 @@ class SourceChecks(unittest.TestCase):
                 "def render():\n"
                 "    # deferred optional: Rendering needs the plot extra.\n"
                 "    import matplotlib  # noqa: PLC0415\n"
-                "    import json  # noqa: PLC0415\n"
-                "    return matplotlib, json\n"
+                "    from torch import cuda  # noqa: PLC0415\n"
+                "    return matplotlib, cuda\n"
             )
             (root / "benchmark.py").write_text("a=1\nimport sys  # noqa\n")
             count, issues = check(root)

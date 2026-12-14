@@ -81,7 +81,8 @@ An error or a failed tool returns a nonzero exit status.
 For a deferred import, put a reason directly above the import group and mark each import with `# noqa: PLC0415`.
 The checker ignores other lint suppressions.
 Use `optional` for packages listed in `optional-imports`, `initialization` for required project initialization order, or `startup` with a measured cost in milliseconds or seconds.
-Import an optional package directly where it is used.
+Import packages required by a standalone script at module scope, even when the simulator can run without them.
+For example, the GPU collectors import PyTorch at the top of each module.
 Avoid helpers that only return the imported module.
 
 ```python

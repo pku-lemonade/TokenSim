@@ -1,4 +1,4 @@
-"""Shared helpers for the TokenSim collection scripts (torch is imported lazily)."""
+"""Shared helpers for GPU measurements and shape manifests."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
+
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -23,17 +25,11 @@ TORCH_DTYPES = {
 
 
 def torch_dtype(name: str):
-    # deferred optional: GPU collection requires PyTorch.
-    import torch  # noqa: PLC0415
-
     return getattr(torch, TORCH_DTYPES[name])
 
 
 def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> float:
     """Median wall time of ``fn`` in microseconds, measured with CUDA events."""
-    # deferred optional: GPU collection requires PyTorch.
-    import torch  # noqa: PLC0415
-
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
@@ -50,9 +46,6 @@ def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> f
 
 
 def environment_record() -> dict[str, str]:
-    # deferred optional: GPU collection requires PyTorch.
-    import torch  # noqa: PLC0415
-
     record = {
         "device_name": torch.cuda.get_device_name(0),
         "torch": torch.__version__,
