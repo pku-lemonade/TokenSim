@@ -176,6 +176,10 @@ class TieredStore:
         self.remote.validate()
         return True
 
+    def validate_drained(self):
+        self.local.validate_drained()
+        self.remote.validate_drained()
+
     def describe(self):
         return dict(
             l2=self.local.describe(),

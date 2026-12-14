@@ -189,8 +189,8 @@ class UniformPrefetch:
                 request_id=req.id,
                 bytes=len(keys) * connector.block_bytes,
             )
-            connector.begin_load(req, boundary, keys)
-            yield connector.loads[req.id]
+            state["transfer"] = connector.begin_load(req, boundary, keys)
+            yield state["transfer"].completion
             if req.cancel_requested:
                 self.stats["discarded_read_bytes"] += len(keys) * connector.block_bytes
         except simpy.Interrupt:
@@ -267,8 +267,8 @@ class UniformPrefetch:
         state = self.jobs.get(owner)
         if state:
             if state["phase"] == "loading":
-                state["request"].cancel_requested = True
-                self.stats["cancelled"] += 1
+                if state["transfer"].cancel():
+                    self.stats["cancelled"] += 1
             elif state["process"].is_alive:
                 state["process"].interrupt()
 

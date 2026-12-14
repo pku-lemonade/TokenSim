@@ -217,7 +217,7 @@ class MovementRuntime:
         state["request"] = req
         try:
             manager.allocate(req)
-            connector.begin_load(req, boundary, hits)
+            state["transfer"] = connector.begin_load(req, boundary, hits)
         except OutOfBlocksError:
             if req.id in manager.tables:
                 manager.release_request_blocks(req)
@@ -229,7 +229,7 @@ class MovementRuntime:
         self.controller.record(
             "copy_started", owner=snapshot.owner, request_id=req.id, bytes=size
         )
-        yield connector.loads[req.id]
+        yield state["transfer"].completion
         if req.cancel_requested:
             self.stats["prefetch_cancelled"] += 1
         else:
@@ -273,7 +273,7 @@ class MovementRuntime:
             and state["request"] is not None
             and not state["snapshot"].compatible(req)
         ):
-            state["request"].cancel_requested = True
+            state["transfer"].cancel()
 
     def blocked(self, scheduler, req):
         state = self.jobs.get(self.controller.owner(req))
@@ -296,7 +296,7 @@ class MovementRuntime:
         state = self.jobs.pop(owner, None)
         if state is not None:
             if state["phase"] == "prefetch" and state["request"] is not None:
-                state["request"].cancel_requested = True
+                state["transfer"].cancel()
             elif state["process"].is_alive:
                 state["process"].interrupt()
         self.snapshots.pop(owner, None)

@@ -105,10 +105,11 @@ def bind_sessions(requests, records):
     parents, roots, selected = {}, {}, []
     declared, required = set(), set()
     for req, record in zip(requests, records, strict=True):
-        if any(
+        explicit = not req._legacy_session and any(
             record.get(key) is not None
             for key in ("session", "session_id", "parent_session_id", "root_session_id")
-        ):
+        )
+        if explicit:
             meta = _declaration(record)
             key = meta["id"]
             if req.chat_id and req.chat_id != key:
@@ -143,7 +144,7 @@ def bind_sessions(requests, records):
         if has_parent:
             parents[key] = parent
         declared.add(key)
-        selected.append((req, key))
+        selected.append((req, key, explicit))
     if required - declared:
         raise WorkloadValidationError(
             f"missing parent sessions: {sorted(required - declared)}"
@@ -151,5 +152,6 @@ def bind_sessions(requests, records):
     for key in declared:
         parents.setdefault(key, None)
     sessions = _resolve(parents, roots)
-    for req, key in selected:
+    for req, key, explicit in selected:
         req.session = sessions[key]
+        req._legacy_session = not explicit

@@ -303,20 +303,24 @@ class PageStore(AsyncOffloadConnector):
                 self.mooncake_stats.admission_count += 1
 
     def begin_load(self, req, boundary, hits):
-        super().begin_load(req, boundary, hits)
+        transfer = super().begin_load(req, boundary, hits)
         self._refresh_pending_jobs()
+        return transfer
 
-    def wait_for_save(self):
-        latency = super().wait_for_save()
+    def submit_save(self):
+        transfer = super().submit_save()
         self._refresh_pending_jobs()
-        return latency
+        return transfer
+
+    def notify(self):
+        self._refresh_pending_jobs()
+        super().notify()
 
     def _refresh_pending_jobs(self):
         self.mooncake_stats.pending_async_jobs = len(self.loads) + self.write_jobs
 
     def _record_transfer(self, **values):
         super()._record_transfer(**values)
-        self._refresh_pending_jobs()
         kind = values["kind"]
         if kind == "save":
             self.mooncake_stats.put_count += 1

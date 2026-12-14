@@ -92,6 +92,7 @@ class Request:
     cache_salt: str | None = None
     reuse_group: str | None = None
     session: "Session | None" = field(default=None, kw_only=True)
+    legacy_session: bool = field(default=False, kw_only=True, repr=False)
     session_key: Any = field(default=None, repr=False)
     cache_one_shot: bool = field(default=False, repr=False)
     control_prefetch: bool = field(default=False, repr=False)
@@ -164,6 +165,7 @@ class Request:
                     self.parent_chat_id if self.parent_chat_id != self.chat_id else None
                 )
                 self.session = Session(self.chat_id, parent)
+                self.legacy_session = True
             elif not isinstance(self.session, Session):
                 raise ConfigurationError("request.session must be a Session")
         self._physical_token_blocks: list[PhysicalTokenBlock] = []

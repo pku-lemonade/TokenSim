@@ -2,6 +2,8 @@
 
 from TokenSim.llm.llm_request import RequestStatus
 
+from .transfer import check_load, release_load, start_load
+
 
 class UniformLoadMixin:
     def probe(self, req, local_plan):
@@ -20,21 +22,29 @@ class UniformLoadMixin:
         return boundary, tuple(selected)
 
     def begin_load(self, req, boundary, keys):
+        check_load(self, req)
         offset = req.gpu_cached_context_tokens // self.block_size
         blocks = self.manager.block_table.get_blocks(req.id)[
             offset : offset + len(keys)
         ]
-        if len(blocks) != len(keys):
-            raise ValueError(
-                "Uniform load destination does not cover its source prefix"
-            )
-        self.state.pin(keys)
-        self.pin_gpu(blocks)
+        try:
+            if not keys or len(blocks) != len(keys):
+                raise ValueError(
+                    "Uniform load destination does not cover its source prefix"
+                )
+            self.state.pin(keys)
+            try:
+                self.pin_gpu(blocks)
+            except Exception:
+                self.state.unpin(keys)
+                raise
+        except Exception:
+            self.manager.release_request_blocks(req)
+            self.on_request_released(req)
+            raise
         req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
-        req.status = RequestStatus.WAITING_FOR_KV
-        self.scheduler.loading[req.id] = req
-        self.loads[req.id] = self.env.process(
-            self._load(req, offset, tuple(keys), blocks, boundary)
+        return start_load(
+            self, req, self._load(req, offset, tuple(keys), blocks, boundary)
         )
 
     def _load(self, req, offset, keys, blocks, boundary):
@@ -65,8 +75,10 @@ class UniformLoadMixin:
                     tags=dict(request_id=req.id, worker_id=self.worker.id),
                 )
             )
-            restored = not req.cancel_requested and self.manager.block_table.get_blocks(
-                req.id
+            restored = (
+                not req.cancel_requested
+                and self.scheduler.loading.get(req.id) is req
+                and self.manager.block_table.get_blocks(req.id)
             )
             if restored:
                 target_keys = req.input_cache_keys[offset : offset + len(keys)]
@@ -107,11 +119,7 @@ class UniformLoadMixin:
             self.observation.read(req, issued, self.env.now, prefetch=control)
         finally:
             if not ready:
-                self.manager.release_request_blocks(req)
-                self.scheduler.loading.pop(req.id, None)
-                self.on_request_released(req)
-                if control:
-                    req.release_logical_blocks()
+                release_load(self, req)
             self.state.unpin(keys)
             self.unpin_gpu(blocks)
             self.loads.pop(req.id, None)

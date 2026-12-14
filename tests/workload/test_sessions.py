@@ -70,6 +70,35 @@ class SessionTest(unittest.TestCase):
         a, b = users.to_requests(16)
         self.assertIs(a.session, b.session)
 
+    def test_typed_session_rows_validate_the_graph_once(self):
+        from TokenSim.workload.user_request import UserRequest, UserRequestList
+
+        rows = UserRequestList(
+            UserRequest(i, 16, 1, session=session)
+            for i, session in enumerate((Session("a", "b"), Session("b", "a")))
+        )
+        with self.assertRaisesRegex(WorkloadValidationError, "cycle"):
+            rows.to_requests(16)
+        rows[1].session = Session("b")
+        first = rows.to_requests(16)
+        repeated = rows.to_requests(16)
+        self.assertIs(first[0].session, repeated[0].session)
+        self.assertEqual(session_id(first[0]), session_id(first[1]))
+
+    def test_explicit_session_quota_is_independent_of_chat_and_cache_salt(self):
+        rows = load_rows(
+            {"session_id": "a", "cache_salt": "one"},
+            {"session": {"id": "a"}, "chat_id": "a", "cache_salt": "two"},
+            {"chat_id": "legacy", "cache_salt": "one"},
+        )
+        plain, matching, legacy = rows.to_requests(16)
+        direct = Request(5, 16, 1, 16, session=Session("a"), chat_id="a")
+        self.assertIs(plain.session, matching.session)
+        self.assertEqual(session_id(plain), session_id(matching))
+        self.assertEqual(session_id(plain), session_id(direct))
+        self.assertEqual(session_id(legacy), "one")
+        self.assertNotEqual(session_id(plain), session_id(legacy))
+
     def test_legacy_continuation_is_neither_a_cycle_nor_a_new_session(self):
         data = load_qwen_jsonl_workload(ROOT / "dataset/qwen_example.jsonl", 3)
         a, b, c = data.to_requests(16)

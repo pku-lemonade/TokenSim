@@ -30,6 +30,8 @@ class UserRequest:
     cache_salt: str | None = None
     reuse_group: str | None = None
     session: Session | None = field(default=None, kw_only=True)
+    # None until this row has been normalized as part of a workload.
+    _legacy_session: bool | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self):
         self.request_id = nonnegative_int(self.request_id, "request_id")
@@ -66,6 +68,7 @@ class UserRequest:
             inter_arrival_time=self.inter_arrival_time,
             chat_id=self.chat_id,
             session=self.session,
+            legacy_session=self._legacy_session is True,
             parent_chat_id=self.parent_chat_id,
             turn=self.turn,
             hash_ids=self.hash_ids,
@@ -85,7 +88,10 @@ class UserRequest:
 
 class UserRequestList(list[UserRequest]):
     def to_requests(self, block_size: int, tqdm_submit_func=None) -> list[Request]:
-        if any(req.chat_id and req.session is None for req in self):
+        if any(
+            req._legacy_session is None and (req.session is not None or req.chat_id)
+            for req in self
+        ):
             bind_sessions(self, (vars(req) for req in self))
         return [
             user_request.to_request(

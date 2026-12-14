@@ -122,6 +122,26 @@ Supported `write_policy` modes are `write_through`, `write_back` (`high_watermar
 
 Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.
 
+## Queued transfer lifetime
+
+For grouped caches and `UniformAsyncStore`, `connector.begin_load(request, boundary, hits)` returns a transfer handle.
+Wait on `handle.completion` for the SimPy event that releases the source and destination references.
+Calling `handle.cancel()` detaches the requesting reader and prevents publication of its destination.
+The copy retains its own references until the active service finishes.
+A repeated cancellation or a cancellation after completion returns `False`.
+
+Grouped connectors submit pending pages with `submit_save()`.
+Uniform connectors return one handle per accepted batch from `queue_save(keys, blocks)`.
+Accepted writebacks own the source pages independently of the producer, so their handles reject cancellation.
+A failed batch releases its reservations and discards newly inserted objects.
+Previously completed batches stay visible.
+A cutoff at the final page's completion time leaves that page pending until SimPy processes the completion event.
+
+A queued connector owns the service duration and returns zero blocking save latency to the worker.
+The default `online_policy.backend_includes_transport: true` uses the backend estimate directly.
+Set it to `false` to add one fixed transport latency and one transfer time per transaction.
+Synchronous connectors return the blocking duration to the worker, which waits once before advancing.
+
 ## Storage backend plugins
 
 Uniform Mooncake and `UniformAsyncStore` accept custom offload media via `offload` inside `kv_connector_extra_config`:
