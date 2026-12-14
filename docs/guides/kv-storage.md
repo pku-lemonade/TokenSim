@@ -42,6 +42,10 @@ Grouped KV caches store multiple page granularities (such as full, sliding-windo
 Result JSON files report `reuse_hit_blocks`, `reuse_miss_blocks`, `reuse_hit_tokens`, `effective_prefill_tokens` and `prefix_cache_hit_rate`.
 These fields describe the initial prefill admission.
 Decode admission and later recomputation preserve the original counters.
+During recovery the cache publishes each full page after its final row completes.
+The executor copies any missing prefix rows to the decode layout before resuming attention.
+A recovering decode request keeps its decode phase in the trace.
+The event details identify recovering requests in `recompute_request_ids` and all context builders in `context_build_request_ids`.
 When one scheduler owns two KV layouts, it can reuse a prompt page on the decode ranks after its copy completes.
 A page generated only in the decode layout stays out of the prefill index until prefill computes a compatible copy.
 
@@ -69,7 +73,14 @@ The receiver pins reusable pages and reserves space for the sampled token before
 A 17-token prompt with one resident 16-token page transfers one token of KV.
 The `transfer_start` record in `pd_transport.lifecycle` reports `receiver_reused_pages` and `transferred_tokens`.
 With a topology-based transfer, each completed flow also reports its ready time and physical resource IDs.
-Blocking peer connectors can deduct a cached prefix only when the receiver can pin it immediately.
+Blocking P2P and Mooncake connectors wait for receiver capacity and check the resident prefix when they reserve the pages.
+A source page that contributes data stays pinned through the copy, including the time needed to acknowledge an in-flight cancellation.
+
+Uniform paged caches retain logical page capacity for the full context.
+Each sliding-window layer transfers only the missing rows in its current window.
+For example, a 1,024-token window at position 2,048 covers positions 1,024 through 2,047.
+Reusing that prefix at position 1,536 can require copying the earlier positions 512 through 1,023.
+Grouped compressed caches account for physical slots according to their page layout.
 
 | Connector | Role | Layout and media | Timing model |
 | --- | --- | --- | --- |

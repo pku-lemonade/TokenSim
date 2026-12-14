@@ -80,6 +80,50 @@ Half-duplex links share one lane per endpoint.
 The operation scheduler uses independent replicas and the generic expert backend.
 Keep fused compressed attention and multi-head latent attention (MLA) on a complete forward or a supported [rank protocol](attention-ffn.md).
 
+### Shared devices and operation batches
+
+With uniform paged KV, a prefill pool on devices `[0, 1]` and a decode pool on devices `[1, 2]` can share device 1.
+The two schedulers own distinct request queues and KV allocations.
+Their compute and communication reservations use the same physical device and ports.
+The compiler counts shared weight shards once and budgets the peak live tensors of each concurrent owner.
+A physical KV byte limit applies to the combined allocations on the device.
+An explicit token quota that exceeds physical capacity fails during compilation.
+
+The following deployment sends the feed-forward work of two replicas to one device.
+
+```yaml
+hardware:
+  device: h100_sxm
+  count: 3
+  topology: hgx_h100_8x_ndr
+pools:
+  attention:
+    devices: [0, 1]
+    dp: 2
+  ffn:
+    devices: [2]
+    batching:
+      wait_us: 20
+      max_tokens: 32
+      max_inflight: 2
+placement:
+  default: attention
+  ffn: ffn
+```
+
+The queue starts the waiting window when a slice has received its inputs.
+Two 16-row projections can share one launch if both become ready within 20 microseconds.
+The queue closes the batch when it reaches 32 rows or the deadline expires.
+Each owner receives its own output rows.
+The pool allows two in-flight slices, including slices waiting for input transfers.
+A cancellation removes a waiting owner and lets any running shared kernel finish.
+
+The `batching` settings apply to individually placed row operations and asynchronous expert groups shared by data-parallel replicas.
+An attention kernel retains the request and context shapes of its scheduler batch.
+By default a shared queue combines simultaneously ready inputs, derives the row limit from the owners' scheduling budgets and imposes no additional in-flight limit.
+Each trace member retains its own dependencies.
+Count events with the same `execution_group_id` once when measuring physical service or resource occupancy.
+
 ## Existing worker groups
 
 Existing cluster configurations retain their role, parallel layout, transport and protocol settings.
@@ -131,6 +175,11 @@ Global rank order varies tensor parallelism (TP) fastest, followed by pipeline p
 - **Data parallelism**: schedules requests on each replica's `TP=0, PP=0` leader within the smallest rank KV pool.
   Use `--sticky_sessions`, `--router_policy consistent_hash` or `--router_policy fixed_mapping --router_mapping_path FILE` for conversation affinity.
   `--dp_lockstep` synchronizes steps across hybrid PP1 replicas (checking completion every `--dp_sync_interval` steps, default 16).
+
+Asynchronous expert groups price the rows that have reached dispatch for the layer.
+Synchronized groups sum valid rows and expert assignments across participating replicas in each group.
+Idle replicas contribute zero routed rows even when the synchronized step runs a dummy batch.
+A tensor-parallel shard of a replica shares that replica's input rows.
 
 ## Independent prefill and decode domains
 
