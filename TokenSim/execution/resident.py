@@ -8,7 +8,8 @@ import simpy
 
 from TokenSim.workload.cohorts import Cohort
 from TokenSim.deployment.layout.plan import RankLayout
-from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.deployment.compiler import bind_devices
+from TokenSim.config.simulation import SimulationConfig
 from TokenSim.trace.archive import ArchivedTraceRecorder
 from TokenSim.trace.config import TraceConfig
 from TokenSim.trace.formats import make_trace_recorder, validate_trace_format
@@ -18,7 +19,6 @@ from TokenSim.config.cluster_config import WorkerConfig
 from TokenSim.config.model_config import ModelSpec
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
-from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 
 
@@ -28,7 +28,7 @@ class ResidentModel:
     hardware: HardwareContext
     model: ModelSpec
     cluster: ClusterConfig
-    workers: list[WorkerConfig]
+    workers: tuple[WorkerConfig, ...]
     placement: TopologyPlacement
     plan: RankLayout
 
@@ -36,16 +36,11 @@ class ResidentModel:
 def build_model_runtime(doc, *, hardware, model, block_size=None):
     block_size = block_size or (256 if model.components is not None else 16)
     cluster = ClusterConfig(**doc)
-    workers = cluster.workers()
-    placement = build_topology_placement(cluster, workers, hardware)
-    plan = compile_rank_layout(
-        cluster_config=cluster,
-        worker_configs=workers,
-        model=model,
-        hardware=hardware,
-        block_size=block_size,
-        dtype=model.activation_dtype,
+    workers, placement, plan = bind_devices(
+        model, cluster, hardware, SimulationConfig(block_size=block_size)
     )
+    if plan is None:
+        raise ConfigurationError("fixed-batch decode requires explicit rank bindings")
     return ResidentModel(doc, hardware, model, cluster, workers, placement, plan)
 
 

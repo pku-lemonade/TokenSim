@@ -2,13 +2,13 @@
 
 from dataclasses import replace
 
-from TokenSim.execution import iteration as run_iteration
+from .boundaries import run_block
 from TokenSim.trace.rank_metrics import RankTraceEvent
 
 
 def run_admitted_block(executor, block, slots):
     if slots is None:
-        yield from run_iteration.run_block(executor, block)
+        yield from run_block(executor, block)
         return
     queued_at = executor.env.now
     with slots.request() as reservation:
@@ -61,7 +61,7 @@ def run_admitted_block(executor, block, slots):
                     },
                 )
             )
-        yield from run_iteration.run_block(executor, block)
+        yield from run_block(executor, block)
         if trace.enabled:
             for index in indices.get(block.iteration_id, ())[offset:]:
                 event = trace.events[index]

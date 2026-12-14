@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import simpy
 
-from TokenSim.execution import iteration as run_iteration
+from TokenSim.execution.dependencies import run_dag
 from TokenSim.comm.resources import ResourceRegistry
 from TokenSim.execution.executor import Executor
 from TokenSim.deployment.planning.batching import Microbatch
@@ -270,7 +270,7 @@ class SubgroupAndContractTests(unittest.TestCase):
         executor, *_ = subgroup_fixture(cache=True, timing=True)
         block = Microbatch(1, 0, (0,), 1, 1, (1,), 0, "af-link")
         executor.env.process(
-            run_iteration.run_dag(
+            run_dag(
                 executor,
                 block,
                 -1,
@@ -289,9 +289,7 @@ class SubgroupAndContractTests(unittest.TestCase):
         executor.trace.validate_invariants(1)
         ex2, *_ = subgroup_fixture()
         op = ex2.env.process(
-            run_iteration.run_dag(
-                ex2, block, -1, ex2.cluster_config.af.links[0], dag_for(ex2)
-            )
+            run_dag(ex2, block, -1, ex2.cluster_config.af.links[0], dag_for(ex2))
         )
 
         def cancel():

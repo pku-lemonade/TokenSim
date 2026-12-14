@@ -105,14 +105,10 @@ class DAGTemplate:
             return recipe
 
         try:
-            indices = {node.node_id: i for i, node in enumerate(dag.nodes)}
             return cls(
                 tuple(compile_value(node) for node in dag.nodes),
-                tuple(
-                    tuple(indices[p] for p in node.predecessor_ids)
-                    for node in dag.nodes
-                ),
-                tuple(indices[node_id] for node_id in dag.terminal_node_ids),
+                dag.predecessor_indices,
+                dag.terminal_indices,
             )
         finally:
             # The recursive closure otherwise retains its memo until cyclic GC.

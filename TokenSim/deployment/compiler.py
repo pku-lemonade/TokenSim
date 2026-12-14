@@ -7,7 +7,11 @@ from types import MappingProxyType
 from typing import Mapping
 
 from TokenSim.config.cache_config import local_kv_heads
-from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
+from TokenSim.config.cluster_config import (
+    ClusterConfig,
+    WorkerConfig,
+    WorkerGroupConfig,
+)
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
@@ -15,6 +19,8 @@ from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
 from .definition import Deployment
+from .layout.compiler import compile_rank_layout
+from .layout.plan import RankLayout
 from .tensors import Budget, Instruction, budgets, instructions
 from .placement import Placement, LayerBindings
 
@@ -34,7 +40,9 @@ class ExecutionPlan:
     deployment: Deployment
     placement: Placement
     cluster: ClusterConfig
+    workers: tuple[WorkerConfig, ...]
     topology: TopologyPlacement
+    rank_layout: RankLayout | None
     worker_ids: Mapping[int, int]
     prefill: PhasePlan
     decode: PhasePlan
@@ -145,6 +153,26 @@ def _inventory(deployment, prefill, decode, hardware):
     )
 
 
+def bind_devices(model, cluster, hardware, config, parallel=None, dtype=None):
+    """Resolve physical ranks once for both serving and resident decode."""
+    workers = tuple(cluster.workers(parallel))
+    topology = build_topology_placement(cluster, workers, hardware)
+    for worker in workers:
+        hardware.device(worker.hardware)
+    layout = None
+    if cluster.af.enabled:
+        layout = compile_rank_layout(
+            cluster_config=cluster,
+            worker_configs=workers,
+            model=model,
+            hardware=hardware,
+            block_size=config.block_size,
+            dtype=dtype or model.activation_dtype,
+            usable_memory_fraction=config.gpu_memory_utilization,
+        )
+    return workers, topology, layout
+
+
 def compile_plan(
     model: ModelSpec,
     deployment: Deployment,
@@ -152,11 +180,19 @@ def compile_plan(
     hardware: HardwareContext | None = None,
     config: SimulationConfig | None = None,
     parallel=None,
+    dtype: str | None = None,
 ) -> ExecutionPlan:
     """Compile static bindings. Replica choice and routing stay dynamic."""
     hardware = hardware or HardwareContext.load()
     config = config or SimulationConfig()
     original_cluster = deployment.cluster
+    if original_cluster is not None and original_cluster.af.enabled:
+        if config.dp_lockstep:
+            raise ConfigurationError("dp_lockstep cannot be combined with AF execution")
+        if config.runtime_memory_profile is not None:
+            raise ConfigurationError(
+                "runtime memory profiles currently require ordinary workers"
+            )
     if (
         original_cluster is not None
         and parallel is not None
@@ -165,13 +201,20 @@ def compile_plan(
         effective = replace(original_cluster, parallel_config=parallel)
         deployment = Deployment.from_cluster(effective)
     resolved = deployment.resolve(model)
+    if (
+        not resolved.prefill
+        and original_cluster is not None
+        and original_cluster.af.enabled
+    ):
+        raise ConfigurationError(
+            "AF serving requires a complete-model worker with 'prefill' capability"
+        )
     prefill = _phase(resolved.prefill, deployment.pools)
     decode = _phase(resolved.decode, deployment.pools)
     cluster = original_cluster or _inventory(deployment, prefill, decode, hardware)
-    workers = cluster.workers(parallel)
-    topology = build_topology_placement(cluster, workers, hardware)
-    for worker in workers:
-        hardware.device(worker.hardware)
+    workers, topology, layout = bind_devices(
+        model, cluster, hardware, config, parallel, dtype
+    )
     ids = {
         i if deployment.cluster is not None else worker.device_index: i
         for i, worker in enumerate(workers)
@@ -185,7 +228,9 @@ def compile_plan(
         deployment,
         resolved,
         cluster,
+        workers,
         topology,
+        layout,
         MappingProxyType(ids),
         prefill,
         decode,

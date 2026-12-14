@@ -181,8 +181,8 @@ class AFServingCorrectnessTest(unittest.TestCase):
             config=SimulationConfig(
                 block_size=4, batching="paged-attn", gpu_memory_utilization=utilization
             ),
-            af_compute_provider=FixedComputeProvider(0.001, 0.001),
-            af_transfer_provider=FixedTransferProvider(0.001, 0.001),
+            compute_provider=FixedComputeProvider(0.001, 0.001),
+            transfer_provider=FixedTransferProvider(0.001, 0.001),
         )
 
     def test_memory_utilization_limits_every_physical_budget(self):
@@ -243,8 +243,8 @@ class MixedServingTest(unittest.TestCase):
             config=SimulationConfig(
                 block_size=4, batching="paged-attn", max_num_seqs=2
             ),
-            af_compute_provider=compute,
-            af_transfer_provider=FixedTransferProvider(0.001, 0.001),
+            compute_provider=compute,
+            transfer_provider=FixedTransferProvider(0.001, 0.001),
         )
         return env, engine, compute
 

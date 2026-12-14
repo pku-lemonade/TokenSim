@@ -301,8 +301,8 @@ def _build_engine(cluster, compute=None, transfer=None):
         model_spec=hardware.model("TestModel"),
         cluster_config=cluster,
         hardware=hardware,
-        af_compute_provider=compute,
-        af_transfer_provider=transfer,
+        compute_provider=compute,
+        transfer_provider=transfer,
         config=SimulationConfig(
             block_size=4,
             batching="paged-attn",

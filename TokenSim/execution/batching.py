@@ -7,20 +7,14 @@ from dataclasses import dataclass, fields, replace
 
 import simpy
 
-from TokenSim.execution import services as run_services
+from . import services
+from .events import StepBoundary
 from TokenSim.errors import ConfigurationError
 
 from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.latency.estimates import PreparedQuery
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.nodes import ExecutionNode
-
-
-def _timestamp_boundary(env):
-    event = simpy.Event(env)
-    event._ok, event._value = True, None
-    env.schedule(event, priority=2)
-    return event
 
 
 def merge_queries(members):
@@ -225,7 +219,7 @@ class FFNBatcher:
                     yield self.env.timeout(
                         self.executor.cluster_config.af.ffn_batch_wait_us / 1e6
                     )
-                yield _timestamp_boundary(self.env)
+                yield StepBoundary(self.env)
                 members = self._select(key)
                 if not members:
                     continue
@@ -253,7 +247,7 @@ class FFNBatcher:
                     submit_id = None
                     if submit_us:
                         submit_id = first.step.node_id + ":batch_submit"
-                        yield from run_services.run_communication_host_stage(
+                        yield from services.run_communication_host_stage(
                             self.executor,
                             first.block,
                             first.layer,

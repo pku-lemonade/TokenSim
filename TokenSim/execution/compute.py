@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from TokenSim.execution import services as run_services
+from . import services
 from TokenSim.latency.estimates import prepare_query
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.nodes import ExecutionNode
@@ -19,15 +19,15 @@ def run_planned_compute(
     layer_id: int,
     step: ExecutionNode,
 ):
-    preparation_ids = yield from run_services.wait_step_preparation(
+    preparation_ids = yield from services.wait_step_preparation(
         executor, block, step.physical_workers
     )
     control = executor._native_controls.get(block.iteration_id)
     if control is not None and not step.predecessor_ids:
         preparation_ids = (*preparation_ids, control["a_node"])
     timing = executor.cluster_config.af.communication_timing
-    compute_cost_field = run_services.native_call_cost_field(executor, step, "compute")
-    compute_submit_us = run_services.host_cost_us(executor, compute_cost_field, block)
+    compute_cost_field = services.native_call_cost_field(executor, step, "compute")
+    compute_submit_us = services.host_cost_us(executor, compute_cost_field, block)
     if (
         step.operation in ("routed_expert", "f_weighted_combine")
         and executor.overhead_profile is not None
@@ -53,7 +53,7 @@ def run_planned_compute(
     batched = fused is None and executor.ffn_batcher.eligible(step)
     if timing.enabled and compute_submit_us and not batched:
         submit_id = f"{step.node_id}:compute_submit"
-        yield from run_services.run_communication_host_stage(
+        yield from services.run_communication_host_stage(
             executor,
             block,
             layer_id,
@@ -181,31 +181,29 @@ def run_planned_compute(
         if submit_id is not None:
             step = replace(step, predecessor_ids=(submit_id,))
     else:
-        ready_at, start_at, end_at, estimate = (
-            yield from run_services.run_resources_stage(
-                executor,
-                block,
-                layer_id,
-                step.node_id,
-                tuple(resource for _, resource in resources),
-                lambda: (
-                    ServiceEstimate(
-                        0,
-                        fused.source_id,
-                        dataset_version=fused.dataset_version,
-                        match_type=fused.match_type,
-                        details={
-                            "timing_scope": "device_service",
-                            "covered_by": "routed_experts",
-                            "semantic_completion_only": True,
-                        },
-                    )
-                    if fused is not None
-                    else executor._estimate(
-                        executor.compute_provider, query, block, layer_id, stage_name
-                    )
-                ),
-            )
+        ready_at, start_at, end_at, estimate = yield from services.run_resources_stage(
+            executor,
+            block,
+            layer_id,
+            step.node_id,
+            tuple(resource for _, resource in resources),
+            lambda: (
+                ServiceEstimate(
+                    0,
+                    fused.source_id,
+                    dataset_version=fused.dataset_version,
+                    match_type=fused.match_type,
+                    details={
+                        "timing_scope": "device_service",
+                        "covered_by": "routed_experts",
+                        "semantic_completion_only": True,
+                    },
+                )
+                if fused is not None
+                else executor._estimate(
+                    executor.compute_provider, query, block, layer_id, stage_name
+                )
+            ),
         )
     if (
         executor.cluster_config.af.execution_protocol == "vllm_afd"

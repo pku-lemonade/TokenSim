@@ -8,6 +8,7 @@ import heapq
 
 import simpy
 
+from TokenSim.execution.events import StepBoundary
 from TokenSim.latency.estimates import snapshot
 from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
@@ -73,12 +74,7 @@ class DomainScheduler:
     def _wake(self):
         if not self._scheduled:
             self._scheduled = True
-            # A later priority than normal SimPy events gathers every release
-            # and readiness event at this timestamp before tie arbitration.
-            event = simpy.Event(self.env)
-            event._ok, event._value = True, None
-            event.callbacks.append(lambda _: self._arbitrate())
-            self.env.schedule(event, priority=2, delay=0)
+            StepBoundary(self.env).callbacks.append(lambda _: self._arbitrate())
 
     def _arbitrate(self):
         self._scheduled = False

@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from TokenSim.execution import control as run_control
-from TokenSim.execution import iteration as run_iteration
-from TokenSim.execution import pipeline as run_pipeline
-from TokenSim.execution import services as run_services
+from . import control as protocol
+from .dependencies import run_dag
+from . import pipeline
+from . import services
 from TokenSim.deployment.planning.dependencies import OperationGroup
 from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
 from TokenSim.latency.rank.queries import RankEndpoint
@@ -154,9 +154,12 @@ def _boundary_collective(executor, block, name, operation, after_stage, payload)
 
 
 def _run_model_dag(executor, block, layer, link, dag, previous):
+    if executor.model is None:
+        yield from run_dag(executor, block, layer, link, dag)
+        return ()
     indices = executor.trace.iteration_event_indices
     offset = len(indices.get(block.iteration_id, ())) if executor.trace.enabled else 0
-    yield from run_iteration.run_dag(executor, block, layer, link, dag)
+    yield from run_dag(executor, block, layer, link, dag)
     if executor.trace.enabled and previous:
         # Only this DAG's newly emitted roots; unrelated blocks may interleave.
         for index in indices.get(block.iteration_id, ())[offset:]:
@@ -184,13 +187,9 @@ def _run_model_dag(executor, block, layer, link, dag, previous):
     return dag.terminal_node_ids
 
 
-def run_model_block(executor, block):
-    link = executor._links[block.link_name]
+def _embedding(executor, block, link):
     previous = ()
     bytes_per_element = dtype_size_bytes(executor.dtype, role="activation_dtype")
-    bindings = executor.runtime_plan.bindings_for_layer(
-        block.placement.a_domain, block.placement.a_instance, executor.total_layers - 1
-    )
     previous = yield from _run_model_dag(
         executor,
         block,
@@ -209,9 +208,19 @@ def run_model_block(executor, block):
     )
     if dag is not None:
         previous = yield from _run_model_dag(executor, block, -1, link, dag, previous)
+    return previous
+
+
+def run_block(executor, block):
+    """Apply the same layer schedule with or without model boundary costs."""
+    link = executor._links[block.link_name]
+    previous = ()
+    if executor.model is not None:
+        previous = yield from _embedding(executor, block, link)
     for layer in range(executor.total_layers):
-        previous = yield from executor.layer_barrier.wait(block, layer, previous)
-        handoff = run_pipeline.pipeline_handoff(executor, block, layer)
+        if executor.model is not None:
+            previous = yield from executor.layer_barrier.wait(block, layer, previous)
+        handoff = pipeline.pipeline_handoff(executor, block, layer)
         if handoff is not None:
             previous = yield from _run_model_dag(
                 executor, block, layer, link, handoff, previous
@@ -222,6 +231,17 @@ def run_model_block(executor, block):
             executor, block, layer, link, dag, previous
         )
         executor.transport_effects.release_layer(block, layer)
+    if executor.model is not None:
+        yield from _output(executor, block, link, previous)
+    iteration = executor.active_iterations[block.iteration_id]
+    iteration.block_completed_at[block.block_id] = executor.env.now
+
+
+def _output(executor, block, link, previous):
+    bytes_per_element = dtype_size_bytes(executor.dtype, role="activation_dtype")
+    bindings = executor.runtime_plan.bindings_for_layer(
+        block.placement.a_domain, block.placement.a_instance, executor.total_layers - 1
+    )
     for operation in ("final_norm", "lm_head"):
         nodes = _boundary_nodes(executor, block, operation)
         if nodes:
@@ -266,7 +286,7 @@ def run_model_block(executor, block):
         # Sampling's device completion is a predecessor, never fitted into
         # the ready-input readback constant. Iteration completion follows it.
         identity = bindings[0].physical_identity
-        output = yield from run_control.control_stage(
+        output = yield from protocol.control_stage(
             executor,
             block,
             output_anchor,
@@ -278,12 +298,12 @@ def run_model_block(executor, block):
             node_id=f"i{block.iteration_id}:output:sampled_token_readback",
         )
         previous = (output,)
-    bookkeeping_cost = run_services.host_cost_us(
+    bookkeeping_cost = services.host_cost_us(
         executor, "engine_runner_bookkeeping_us", block
     )
     if bookkeeping_cost:
         node_id = f"i{block.iteration_id}:output:bookkeeping"
-        yield from run_services.run_communication_host_stage(
+        yield from services.run_communication_host_stage(
             executor,
             block,
             -1,
@@ -299,9 +319,9 @@ def run_model_block(executor, block):
             },
         )
         previous = (node_id,)
-    output_cost = run_services.host_cost_us(executor, "engine_output_process_us", block)
+    output_cost = services.host_cost_us(executor, "engine_output_process_us", block)
     if output_cost:
-        yield from run_services.run_communication_host_stage(
+        yield from services.run_communication_host_stage(
             executor,
             block,
             -1,
@@ -316,6 +336,3 @@ def run_model_block(executor, block):
                 "cost_scope": "per_step_per_worker",
             },
         )
-    executor.active_iterations[block.iteration_id].block_completed_at[
-        block.block_id
-    ] = executor.env.now

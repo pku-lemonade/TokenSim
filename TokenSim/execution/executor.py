@@ -80,9 +80,19 @@ class Executor(ConfigurationOwner):
         self.resources = resources
         self.trace = trace_recorder
         self._next_iteration_id = 0
+        self.compute_provider = compute_provider
+        self.transfer_provider = transfer_provider
+        self.model_id = model_id
+        self.dtype = (
+            runtime_plan.effective_dtypes.activation_dtype
+            if runtime_plan is not None
+            else dtype
+        )
+        self.total_layers = total_layers
+        self.hidden_size = hidden_size
+        self.costs = None
         if plan is not None and runtime_plan is None:
             self.cluster_config = cluster_config
-            self.costs = None
             return
         cluster_config = snapshot(cluster_config)
         # Compiled RankLayout is already a graph of frozen records/tuples.
@@ -97,16 +107,6 @@ class Executor(ConfigurationOwner):
             hidden_size,
         )
         self.cluster_config = cluster_config
-        self.compute_provider = compute_provider
-        self.transfer_provider = transfer_provider
-        self.model_id = model_id
-        self.dtype = (
-            runtime_plan.effective_dtypes.activation_dtype
-            if runtime_plan is not None
-            else dtype
-        )
-        self.total_layers = total_layers
-        self.hidden_size = hidden_size
         configure_services(self, worker_configs)
         if self.model is not None:
             validate_boundaries(self)
@@ -167,6 +167,12 @@ class Executor(ConfigurationOwner):
         from TokenSim.execution.batch import execute_batch
 
         return execute_batch(self, worker, requests)
+
+    def execute_synchronized(self, workers, batches, dummies):
+        """Time a lockstep pass across all ranks, including idle participants."""
+        from .batch import execute_synchronized
+
+        return execute_synchronized(self, workers, batches, dummies)
 
     def _effective_dtypes(self, link_name: str) -> dict[str, str]:
         cached = self._effective_dtype_bindings.get(link_name)

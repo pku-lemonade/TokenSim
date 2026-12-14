@@ -284,8 +284,8 @@ def _engine(cluster, *, moe_config=None, trace=None):
         cluster_config=cluster,
         hardware=hardware,
         parallel_config=ParallelConfig(tensor_parallel_size=1),
-        af_compute_provider=FixedComputeProvider(0.001, 0.001),
-        af_transfer_provider=FixedTransferProvider(
+        compute_provider=FixedComputeProvider(0.001, 0.001),
+        transfer_provider=FixedTransferProvider(
             0.001, 0.001, dispatch=0.001, combine=0.001, collective=0.001
         ),
         config=SimulationConfig(

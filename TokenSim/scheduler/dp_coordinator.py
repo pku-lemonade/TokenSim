@@ -9,26 +9,16 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-import simpy
+from TokenSim.execution.events import StepBoundary
 
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.workload.request import Request
-from TokenSim.execution.forward import ForwardPass, RankShape
 from TokenSim.scheduler.engine.messages import Task, WorkerStatus
 from TokenSim.scheduler.engine.worker_step import (
     accept_requests,
     finish_worker_step,
     update_worker_status,
 )
-
-
-class StepBoundary(simpy.Event):
-    """Settle all normal callbacks at this timestamp before scheduling a pass."""
-
-    def __init__(self, env):
-        super().__init__(env)
-        self._ok, self._value = True, None
-        env.schedule(self, priority=simpy.events.NORMAL + 1)
 
 
 @dataclass
@@ -138,7 +128,7 @@ class DPStepCoordinator:
                 self.step_counter = 0
                 self.stats.waves_started += 1
             self.busy = True
-            batches, estimates = {}, {}
+            batches = {}
             try:
                 save_latencies = []
                 load_latencies = []
@@ -156,63 +146,11 @@ class DPStepCoordinator:
                                     worker, latency
                                 )
                     yield self.env.timeout(load_duration)
-                # Kept visible for native MegaMoE estimators added later:
-                # every rank's routes belong to this same global iteration.
-                token_counts = {
-                    w.dp_rank: sum(r.query_tokens for r in batches[w.id])
-                    for w in self.workers
-                }
-                shapes = {}
-                for worker in self.workers:
-                    batch = batches[worker.id]
-                    widths = {r.query_tokens for r in batch}
-                    context = any(not r.decode_graph_eligible for r in batch)
-                    dummy_width = self.dummies[worker.id].query_tokens
-                    shapes[worker.dp_rank] = RankShape(
-                        token_counts[worker.dp_rank] if batch else dummy_width,
-                        (
-                            (
-                                next(iter(widths))
-                                if len(widths) == 1 and not context
-                                else None
-                            )
-                            if batch
-                            else dummy_width
-                        ),
-                        context,
-                        len(batch) if batch else 1,
-                        token_counts[worker.dp_rank],
-                        len(batch),
+                duration, estimates = (
+                    yield from self.engine.executor.execute_synchronized(
+                        self.workers, batches, self.dummies
                     )
-                moe_step = ForwardPass(shapes)
-                for worker in self.workers:
-                    worker.dp_step_token_counts = token_counts
-                    if hasattr(worker.latency_backend, "set_moe_step"):
-                        worker.latency_backend.set_moe_step(moe_step)
-                    batch = batches[worker.id]
-                    estimates[worker.id] = worker.dynamic_batch(
-                        batch or [self.dummies[worker.id]]
-                    )
-                    if batch:
-                        self.stats.real_batches[worker.dp_rank] += 1
-                    else:
-                        self.stats.dummy_batches[worker.dp_rank] += 1
-                duration = max(estimates.values())
-                if duration <= 0:
-                    raise SimulationStateError(
-                        "DP passes need positive modeled duration to advance the busy wave"
-                    )
-                if self.engine.trace_session is not None:
-                    for worker in self.workers:
-                        self.engine.trace_session.mark_started(
-                            worker.id, self.env.now, duration
-                        )
-                yield self.env.timeout(duration)
-                if self.engine.trace_session is not None:
-                    for worker in self.workers:
-                        self.engine.trace_session.finish(
-                            worker.id, self.env.now - duration, duration
-                        )
+                )
                 for worker in self.workers:
                     self.stats.local_compute_seconds[worker.dp_rank] += estimates[
                         worker.id
@@ -222,7 +160,10 @@ class DPStepCoordinator:
                     )
                     batch = batches[worker.id]
                     if batch:
+                        self.stats.real_batches[worker.dp_rank] += 1
                         save_latencies.append(worker.complete_step(batch, duration))
+                    else:
+                        self.stats.dummy_batches[worker.dp_rank] += 1
                 # Wait for the slowest blocking save before publishing or handing over KV.
                 save_duration = max(save_latencies, default=0.0)
                 if save_duration:

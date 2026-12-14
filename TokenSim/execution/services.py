@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.execution import control as run_control
+from . import control as protocol
 from TokenSim.latency.calibration.host import COMPUTE_CALL_FIELDS, MESSAGE_CALL_FIELDS
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.latency.rank.queries import ServiceEstimate
@@ -171,7 +171,7 @@ def run_a_step_preparation(executor, block, identity, node_id, duration):
         schedule = host_cost_us(executor, "engine_step_schedule_us", block)
         if schedule:
             scheduled = node_id + ":schedule"
-            template = run_control.control_nodes(executor, block)[0]
+            template = protocol.control_nodes(executor, block)[0]
             yield from run_communication_host_stage(
                 executor,
                 block,
@@ -200,7 +200,7 @@ def run_a_step_preparation(executor, block, identity, node_id, duration):
                 executor,
                 block,
                 -1,
-                run_control.control_nodes(executor, block)[0],
+                protocol.control_nodes(executor, block)[0],
                 node_id,
                 predecessors,
                 (identity,),
@@ -223,10 +223,10 @@ def run_input_preparation(executor, block, identity, node_id, predecessors=()):
             if name in executor.operation_profile.document["operations"]
         ]
         for index, name in enumerate(names):
-            completed = yield from run_control.control_stage(
+            completed = yield from protocol.control_stage(
                 executor,
                 block,
-                run_control.control_nodes(executor, block)[0],
+                protocol.control_nodes(executor, block)[0],
                 name,
                 predecessors,
                 identity,

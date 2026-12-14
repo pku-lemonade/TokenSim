@@ -5,8 +5,8 @@ import json
 
 import simpy
 
-from TokenSim.execution import communication as run_communication
-from TokenSim.execution import services as run_services
+from . import communication
+from . import services
 from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.latency.rank.queries import ServiceEstimate
 from TokenSim.trace.rank_metrics import RankTraceEvent
@@ -111,7 +111,7 @@ def control_stage(
                 "limitation": "calling thread approximation; independent copy engine contention unmodeled",
             },
         )
-        ready, start, end, _ = yield from run_services.run_resources_stage(
+        ready, start, end, _ = yield from services.run_resources_stage(
             executor, block, -1, node_id, tuple(r for _, r in keyed), lambda: estimate
         )
         if executor.trace.enabled:
@@ -150,7 +150,7 @@ def control_stage(
             )
         executor.active_stages.pop((block.iteration_id, block.block_id, node_id), None)
     elif not device:
-        yield from run_services.run_communication_host_stage(
+        yield from services.run_communication_host_stage(
             executor,
             block,
             -1,
@@ -178,7 +178,7 @@ def control_stage(
                 "calibrated": False,
             },
         )
-        ready, start, end, _ = yield from run_services.run_resources_stage(
+        ready, start, end, _ = yield from services.run_resources_stage(
             executor, block, -1, node_id, tuple(r for _, r in keyed), lambda: estimate
         )
         if executor.trace.enabled:
@@ -217,7 +217,7 @@ def run_native_control(executor, block, state):
     timing = executor.cluster_config.af.communication_timing
     length, payload = control_nodes(executor, block)
     a, f = length.physical_workers
-    prepared = yield from run_services.wait_step_preparation(executor, block, (a,))
+    prepared = yield from services.wait_step_preparation(executor, block, (a,))
     encoded = yield from control_stage(
         executor,
         block,
@@ -225,7 +225,7 @@ def run_native_control(executor, block, state):
         "encode",
         prepared,
         a,
-        run_services.host_cost_us(executor, "control_encode_us", block),
+        services.host_cost_us(executor, "control_encode_us", block),
     )
     staged = yield from control_stage(
         executor,
@@ -238,7 +238,7 @@ def run_native_control(executor, block, state):
         device=True,
     )
     link = executor._links[block.link_name]
-    yield from run_communication.run_planned_communication(
+    yield from communication.run_planned_communication(
         executor, block, -1, link, replace(length, predecessor_ids=(staged,))
     )
     read_size = yield from control_stage(
@@ -253,7 +253,7 @@ def run_native_control(executor, block, state):
     )
     # The receiving allocation depends on the CPU-visible length. The
     # aggregate delivery model starts payload transport only after this.
-    yield from run_communication.run_planned_communication(
+    yield from communication.run_planned_communication(
         executor,
         block,
         -1,
@@ -278,7 +278,7 @@ def run_native_control(executor, block, state):
         "decode",
         (copied,),
         f,
-        run_services.host_cost_us(executor, "control_decode_us", block),
+        services.host_cost_us(executor, "control_decode_us", block),
     )
     if (
         executor.operation_profile is not None
@@ -292,9 +292,7 @@ def run_native_control(executor, block, state):
 
 def native_control_message(executor, *args, **kwargs):
     try:
-        yield from run_communication.run_planned_communication(
-            executor, *args, **kwargs
-        )
+        yield from communication.run_planned_communication(executor, *args, **kwargs)
     except simpy.Interrupt:
         return
     except Exception as exc:
@@ -343,14 +341,14 @@ def native_receive_call(executor, block, layer, node, state, dependencies):
             else:
                 yield state["calls"][dependency]["submitted"]
                 predecessors.append(dependency + ":host_submit")
-        field = run_services.native_call_cost_field(executor, node, "receive")
-        yield from run_services.run_receiver_submit(
+        field = services.native_call_cost_field(executor, node, "receive")
+        yield from services.run_receiver_submit(
             executor,
             block,
             layer,
             replace(node, predecessor_ids=tuple(predecessors)),
             node.node_id + ":receive_submit",
-            run_services.host_cost_us(executor, field, block) / 1e6,
+            services.host_cost_us(executor, field, block) / 1e6,
             field,
         )
     except simpy.Interrupt:
@@ -364,7 +362,7 @@ def run_native_order_control(executor, block, state):
     timing = executor.cluster_config.af.communication_timing
     length, payload = control_nodes(executor, block)
     a, f = length.physical_workers
-    prepared = yield from run_services.wait_step_preparation(executor, block, (a,))
+    prepared = yield from services.wait_step_preparation(executor, block, (a,))
     encoded = yield from control_stage(
         executor,
         block,
@@ -372,7 +370,7 @@ def run_native_order_control(executor, block, state):
         "encode",
         prepared,
         a,
-        run_services.host_cost_us(executor, "control_encode_us", block),
+        services.host_cost_us(executor, "control_encode_us", block),
     )
     staged = yield from control_stage(
         executor,
@@ -443,7 +441,7 @@ def run_native_order_control(executor, block, state):
             "decode",
             (copied,),
             f,
-            run_services.host_cost_us(executor, "control_decode_us", block),
+            services.host_cost_us(executor, "control_decode_us", block),
         )
         if (
             executor.operation_profile is not None

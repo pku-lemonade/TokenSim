@@ -9,11 +9,8 @@ from TokenSim.latency.rank.queries import ComputeLatencyProvider
 from TokenSim.latency.rank.queries import TransferLatencyProvider
 from TokenSim.execution.executor import Executor
 from TokenSim.comm.resources import ResourceRegistry
-from TokenSim.deployment.layout.plan import RankLayout
-from TokenSim.deployment.layout.compiler import compile_rank_layout
 from TokenSim.block.replica_kv import ReplicaKVBlockManager
 from TokenSim.config.config import WorkerConfig
-from TokenSim.errors import ConfigurationError
 from .worker import LLMWorker
 from .replicas import bind_ordinary_replicas
 from .bindings import ComputeRank
@@ -23,41 +20,17 @@ def initialize_workers(
     engine,
     kv_transfer_config,
     worker_configs,
-    af_compute_provider,
-    af_transfer_provider,
-    af_dtype,
+    compute_provider,
+    transfer_provider,
+    dtype,
 ):
     config = engine.config
     env, hardware, cluster_config = engine.env, engine.hardware, engine.cluster_config
-    block_size = config.block_size
-    operator_backend = config.operator_backend
-    latency_fallback = config.latency_fallback
-    latency_backend_type = config.latency_backend_type
-    random_seed = config.random_seed
-    af_dtype = af_dtype or engine.model_spec.activation_dtype
-    if cluster_config.af.enabled and not any(
-        "prefill" in worker.capabilities for worker in worker_configs
-    ):
-        raise ConfigurationError(
-            "AF serving requires a complete-model worker with 'prefill' capability"
-        )
-    engine.rank_layout: RankLayout | None = (
-        compile_rank_layout(
-            cluster_config=cluster_config,
-            worker_configs=worker_configs,
-            model=engine.model_spec,
-            hardware=hardware,
-            block_size=block_size,
-            dtype=af_dtype,
-            usable_memory_fraction=config.gpu_memory_utilization,
-        )
-        if cluster_config.af.enabled
-        else None
-    )
+    dtype = dtype or engine.model_spec.activation_dtype
     engine.replica_block_managers: dict[tuple[str, int], ReplicaKVBlockManager] = {}
     resources = (
         ResourceRegistry(env, cluster_config, worker_configs, engine.placement)
-        if cluster_config.af.enabled
+        if engine.rank_layout is not None
         else None
     )
     engine.af_iteration_summaries: list[dict[str, Any]] = []
@@ -172,21 +145,18 @@ def initialize_workers(
         worker.connector.bind_runtime(worker)
         worker.parallel_communicator.workers = engine.workers
 
-    engine.af_compute_provider: ComputeLatencyProvider | None = None
     recorder = None
-    if cluster_config.af.enabled:
-        af_compute_provider, af_transfer_provider = _resolve_af_providers(
+    if engine.rank_layout is not None:
+        compute_provider, transfer_provider = _resolve_providers(
             engine,
-            af_compute_provider,
-            af_transfer_provider,
+            compute_provider,
+            transfer_provider,
             worker_configs,
-            af_dtype=af_dtype,
-            operator_backend=operator_backend,
-            latency_fallback=latency_fallback,
-            latency_backend_type=latency_backend_type,
+            dtype=dtype,
+            operator_backend=config.operator_backend,
+            latency_fallback=config.latency_fallback,
+            latency_backend_type=config.latency_backend_type,
         )
-        engine.af_compute_provider = af_compute_provider
-        engine.af_transfer_provider = af_transfer_provider
         from TokenSim.trace.archive import ArchivedTraceRecorder
         from TokenSim.trace.recorder import TraceRecorder
         from TokenSim.trace.transient import ValidationTraceRecorder
@@ -208,15 +178,15 @@ def initialize_workers(
         env=env,
         cluster_config=cluster_config,
         worker_configs=worker_configs,
-        compute_provider=af_compute_provider,
-        transfer_provider=af_transfer_provider,
+        compute_provider=compute_provider,
+        transfer_provider=transfer_provider,
         model_id=engine.model_spec.model_id,
-        dtype=af_dtype,
+        dtype=dtype,
         total_layers=engine.model_spec.num_layers,
         hidden_size=engine.model_spec.hidden_size,
         resources=resources,
         moe_config=engine.moe_config,
-        random_seed=random_seed,
+        random_seed=config.random_seed,
         runtime_plan=engine.rank_layout,
         model=engine.model_spec,
         trace_recorder=recorder,
@@ -230,13 +200,13 @@ def initialize_workers(
         bind_operations(engine.executor, engine)
 
 
-def _resolve_af_providers(
+def _resolve_providers(
     engine,
     compute_provider: ComputeLatencyProvider | None,
     transfer_provider: TransferLatencyProvider | None,
     worker_configs: list[WorkerConfig],
     *,
-    af_dtype: str,
+    dtype: str,
     operator_backend: str | None,
     latency_fallback: str,
     latency_backend_type: str,
@@ -257,7 +227,7 @@ def _resolve_af_providers(
         cluster_config=engine.cluster_config,
         worker_configs=worker_configs,
         placement=engine.placement,
-        dtype=af_dtype,
+        dtype=dtype,
         operator_backend=af_config.operator_backend or operator_backend,
         fallback=af_config.latency_fallback or latency_fallback,
         latency_backend_type=latency_backend_type,

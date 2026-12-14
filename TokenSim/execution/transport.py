@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from TokenSim.execution import services as run_services
+from . import services
 from TokenSim.execution.jitter import perturb_service
 
 import simpy
@@ -21,7 +21,7 @@ def run_flat_transport(
     endpoint = executor.resources.endpoint_resources
     if endpoint is None:
         return (
-            yield from run_services.run_resources_stage(
+            yield from services.run_resources_stage(
                 executor,
                 block,
                 layer_id,
@@ -319,7 +319,7 @@ def run_communication_reorder(
     estimate = executor._estimate(
         executor.compute_provider, query, block, layer_id, node_id
     )
-    ready, start, end, _ = yield from run_services.run_resources_stage(
+    ready, start, end, _ = yield from services.run_resources_stage(
         executor,
         block,
         layer_id,

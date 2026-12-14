@@ -1,8 +1,8 @@
-"""Planning dag."""
+"""Validate rank dependencies and compile predecessor and terminal slots."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.deployment.planning.reuse_validation import validate_dense_reuse
@@ -14,6 +14,8 @@ from TokenSim.errors import ConfigurationError
 class OperationGroup:
     nodes: tuple[ExecutionNode, ...]
     terminal_node_ids: tuple[str, ...] = ()
+    predecessor_indices: tuple[tuple[int, ...], ...] = field(init=False, repr=False)
+    terminal_indices: tuple[int, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         nodes = tuple(self.nodes)
@@ -69,6 +71,15 @@ class OperationGroup:
                     f"expected={list(sink_ids)!r}, got={list(supplied_terminals)!r}"
                 )
         object.__setattr__(self, "terminal_node_ids", sink_ids)
+        indices = {node_id: i for i, node_id in enumerate(ids)}
+        object.__setattr__(
+            self,
+            "predecessor_indices",
+            tuple(tuple(indices[p] for p in node.predecessor_ids) for node in nodes),
+        )
+        object.__setattr__(
+            self, "terminal_indices", tuple(indices[t] for t in sink_ids)
+        )
         self.validate_runtime_semantics()
 
     def validate_runtime_semantics(self) -> None:

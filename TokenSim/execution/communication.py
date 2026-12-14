@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from TokenSim.execution import services as run_services
-from TokenSim.execution import transport as run_transport
+from . import services
+from . import transport
 from TokenSim.execution.readiness import TransferReadiness
 from TokenSim.latency.estimates import prepare_query
 from TokenSim.deployment.planning.batching import Microbatch
@@ -193,17 +193,15 @@ def run_planned_communication(
     if native_call is not None:
         receiver_process = native_call["receiver"]
     elif needs_receiver:
-        receive_cost_field = run_services.native_call_cost_field(
-            executor, step, "receive"
-        )
+        receive_cost_field = services.native_call_cost_field(executor, step, "receive")
         receiver_process = executor.env.process(
-            run_services.run_receiver_submit(
+            services.run_receiver_submit(
                 executor,
                 block,
                 layer_id,
                 step,
                 receiver_id,
-                run_services.host_cost_us(executor, receive_cost_field, block) / 1e6,
+                services.host_cost_us(executor, receive_cost_field, block) / 1e6,
                 receive_cost_field,
             )
         )
@@ -219,10 +217,8 @@ def run_planned_communication(
             step.physical_workers if is_collective else (step.physical_workers[0],)
         )
         try:
-            send_cost_field = run_services.native_call_cost_field(
-                executor, step, "send"
-            )
-            yield from run_services.run_communication_host_stage(
+            send_cost_field = services.native_call_cost_field(executor, step, "send")
+            yield from services.run_communication_host_stage(
                 executor,
                 block,
                 layer_id,
@@ -236,7 +232,7 @@ def run_planned_communication(
                     not in {producer for producer, _ in input_readiness[0].values()}
                 ),
                 submitters,
-                run_services.host_cost_us(executor, send_cost_field, block) / 1e6,
+                services.host_cost_us(executor, send_cost_field, block) / 1e6,
                 "host_submit",
                 details={"cost_field": send_cost_field},
             )
@@ -294,7 +290,7 @@ def run_planned_communication(
                     "provider and executor use different communication domain placement"
                 )
             multiple_phases = len(plan.phases) > 1
-            ready_at, start_at, end_at = yield from run_transport.run_domain_plan(
+            ready_at, start_at, end_at = yield from transport.run_domain_plan(
                 executor,
                 block,
                 layer_id,
@@ -322,7 +318,7 @@ def run_planned_communication(
                 layer_id,
                 step,
                 estimate,
-                lambda: run_transport.run_flat_transport(
+                lambda: transport.run_flat_transport(
                     executor,
                     block,
                     layer_id,
@@ -459,7 +455,7 @@ def run_planned_communication(
         completers = (
             step.physical_workers if is_collective else (step.physical_workers[-1],)
         )
-        yield from run_services.run_communication_host_stage(
+        yield from services.run_communication_host_stage(
             executor,
             block,
             layer_id,
@@ -470,8 +466,7 @@ def run_planned_communication(
             (
                 0.0
                 if is_control
-                else run_services.host_cost_us(executor, "host_completion_us", block)
-                / 1e6
+                else services.host_cost_us(executor, "host_completion_us", block) / 1e6
             ),
             "synchronize",
             details=(

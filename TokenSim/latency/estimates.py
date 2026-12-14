@@ -2,12 +2,28 @@
 
 from collections import OrderedDict
 from collections.abc import Mapping
-from dataclasses import MISSING, fields, is_dataclass, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from functools import lru_cache, wraps
 import hashlib
 from operator import itemgetter
 
-from TokenSim.latency.namespace import EstimateNamespace
+
+@dataclass(frozen=True, slots=True)
+class EstimateNamespace:
+    """Keep configuration equality while hashing once per namespace extension."""
+
+    values: tuple
+    digest: int = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "digest", hash(self.values))
+
+    def __hash__(self):
+        return self.digest
+
+    def __add__(self, values):
+        return type(self)(self.values + values)
+
 
 _SCALARS = (str, int, type(None))
 _TAGGED_SCALARS = (bool, float)

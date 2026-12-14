@@ -104,42 +104,16 @@ class CompressedAFTests(unittest.TestCase):
         self.assertNotIn("routed_expert", actual)
 
     def test_engine_defaults_to_activation_precision_for_fp8_weights(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from TokenSim.scheduler.engine.workers import initialize_workers
+        from TokenSim.config.simulation import SimulationConfig
+        from TokenSim.deployment.compiler import bind_devices
 
-        class CompilationReached(Exception):
-            pass
-
-        engine = SimpleNamespace(
-            env=simpy.Environment(),
-            hardware=self.runtime.hardware,
-            cluster_config=self.runtime.cluster,
-            model_spec=self.runtime.model,
-            config=SimpleNamespace(
-                block_size=256,
-                operator_backend=None,
-                latency_fallback="analytical_only",
-                latency_backend_type="analytical",
-                random_seed=42,
-                gpu_memory_utilization=1,
-            ),
+        r = self.runtime
+        workers, _, layout = bind_devices(
+            r.model, r.cluster, r.hardware, SimulationConfig(block_size=256)
         )
-        with patch(
-            "TokenSim.scheduler.engine.workers.compile_rank_layout",
-            side_effect=CompilationReached,
-        ) as compile_plan:
-            with self.assertRaises(CompilationReached):
-                initialize_workers(
-                    engine,
-                    None,
-                    [SimpleNamespace(capabilities=["prefill"])],
-                    None,
-                    None,
-                    None,
-                )
-        self.assertEqual(self.runtime.model.dtype, "fp8_block")
-        self.assertEqual(compile_plan.call_args.kwargs["dtype"], "bf16")
+        self.assertEqual(r.model.dtype, "fp8_block")
+        self.assertEqual(layout.effective_dtypes.activation_dtype, "bf16")
+        self.assertEqual(len(workers), len(r.workers))
 
     def test_exact_expert_partition_and_scales(self):
         r = self.runtime

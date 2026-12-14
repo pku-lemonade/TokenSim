@@ -43,17 +43,12 @@ class LLMEngine(Worker):
         parallel_config: ParallelConfig | None = None,
         config: SimulationConfig | None = None,
         workload_config: WorkloadConfig | None = None,
-        af_compute_provider=None,
-        af_transfer_provider=None,
-        af_dtype: str | None = None,
+        compute_provider=None,
+        transfer_provider=None,
+        dtype: str | None = None,
         plan=None,
     ):
         config = config or SimulationConfig()
-        if config.dp_lockstep and cluster_config.af.enabled:
-            raise ConfigurationError(
-                "dp_lockstep cannot be combined with AF execution; "
-                "AF replicas synchronize through their execution DAG"
-            )
         self.config = config
         self.workload_config = workload_config or WorkloadConfig()
         from TokenSim.workload.request_time import TimingRecorder
@@ -80,7 +75,16 @@ class LLMEngine(Worker):
         self.latency_fallback = config.latency_fallback
         self.max_num_batched_tokens = config.max_num_batched_tokens
 
-        worker_configs = cluster_config.workers(self.parallel_config)
+        self.plan = plan or compile_plan(
+            model_spec,
+            Deployment.from_cluster(cluster_config),
+            hardware=hardware,
+            config=config,
+            parallel=self.parallel_config,
+            dtype=dtype,
+        )
+        worker_configs = self.plan.workers
+        self.rank_layout = self.plan.rank_layout
         validate_layouts(
             cluster_config,
             worker_configs,
@@ -89,22 +93,15 @@ class LLMEngine(Worker):
             config,
             kv_transfer_config,
         )
-        self.plan = plan or compile_plan(
-            model_spec,
-            Deployment.from_cluster(cluster_config),
-            hardware=hardware,
-            config=config,
-            parallel=self.parallel_config,
-        )
         self.placement = self.plan.topology
         self.cluster_config = cluster_config
         initialize_workers(
             self,
             kv_transfer_config,
             worker_configs,
-            af_compute_provider,
-            af_transfer_provider,
-            af_dtype,
+            compute_provider,
+            transfer_provider,
+            dtype,
         )
 
         self.prefill_workers = self._build_worker_pool(
@@ -201,9 +198,11 @@ class LLMEngine(Worker):
         self.timing_recorder.reset()
         if self.trace_session is not None:
             self.trace_session.set_run_phase("profiling")
-        reset_af = getattr(self.af_compute_provider, "reset_profile_stats", None)
-        if reset_af is not None:
-            reset_af()
+        reset_provider = getattr(
+            self.executor.compute_provider, "reset_profile_stats", None
+        )
+        if reset_provider is not None:
+            reset_provider()
         self.connector_stats = ConnectorStats()
         if self.router is not None:
             self.router.reset_stats()

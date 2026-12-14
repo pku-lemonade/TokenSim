@@ -71,13 +71,10 @@ class Simulation:
             hardware=hardware,
             config=self.config,
             parallel=self.parallel,
+            dtype=dtype,
         )
         cluster = plan.cluster
-        if cluster.af.enabled:
-            if self.config.runtime_memory_profile is not None:
-                raise ConfigurationError(
-                    "runtime memory profiles currently require ordinary workers"
-                )
+        if plan.rank_layout is not None:
             compute_provider, transfer_provider = resolve_latency_providers(
                 cluster.af, compute_provider, transfer_provider
             )
@@ -92,9 +89,9 @@ class Simulation:
             parallel_config=self.parallel,
             kv_transfer_config=cluster.effective_kv_transfer(self.kv_transfer),
             config=self.config,
-            af_compute_provider=compute_provider,
-            af_transfer_provider=transfer_provider,
-            af_dtype=dtype,
+            compute_provider=compute_provider,
+            transfer_provider=transfer_provider,
+            dtype=dtype,
         )
         run = RunReport(
             results_path=Path(self.results_path),

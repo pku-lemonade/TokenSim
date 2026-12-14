@@ -41,13 +41,11 @@ def get_af_stats(engine) -> dict[str, Any]:
     # the step-level backend reports.
     providers: dict[str, Any] = {}
     for name in ("compute", "transfer"):
-        provider = getattr(engine, f"af_{name}_provider", None)
+        provider = getattr(executor, f"{name}_provider", None)
         describe = getattr(provider, "describe", None)
         if callable(describe):
             providers[name] = describe()
     stats["af_latency_providers"] = providers or None
-    stats_dict = getattr(
-        getattr(engine, "af_compute_provider", None), "stats_dict", None
-    )
+    stats_dict = getattr(executor.compute_provider, "stats_dict", None)
     stats["af_operator_stats"] = stats_dict() if callable(stats_dict) else None
     return stats

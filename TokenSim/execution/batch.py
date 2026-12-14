@@ -1,5 +1,55 @@
 """Execute a scheduler batch on its compiled phase and resources."""
 
+from TokenSim.errors import SimulationStateError
+from .forward import ForwardPass, RankShape
+
+
+def execute_synchronized(executor, workers, batches, dummies):
+    """Share one global MoE shape and one completion time across a DP wave."""
+    trace = workers[0].engine.trace_session
+    estimates = {}
+    token_counts = {
+        w.dp_rank: sum(r.query_tokens for r in batches[w.id]) for w in workers
+    }
+    shapes = {}
+    for worker in workers:
+        batch = batches[worker.id]
+        widths = {r.query_tokens for r in batch}
+        context = any(not r.decode_graph_eligible for r in batch)
+        dummy_width = dummies[worker.id].query_tokens
+        shapes[worker.dp_rank] = RankShape(
+            token_counts[worker.dp_rank] if batch else dummy_width,
+            (
+                (next(iter(widths)) if len(widths) == 1 and not context else None)
+                if batch
+                else dummy_width
+            ),
+            context,
+            len(batch) if batch else 1,
+            token_counts[worker.dp_rank],
+            len(batch),
+        )
+    moe_step = ForwardPass(shapes)
+    for worker in workers:
+        worker.dp_step_token_counts = token_counts
+        if hasattr(worker.latency_backend, "set_moe_step"):
+            worker.latency_backend.set_moe_step(moe_step)
+        batch = batches[worker.id]
+        estimates[worker.id] = worker.dynamic_batch(batch or [dummies[worker.id]])
+    duration = max(estimates.values())
+    if duration <= 0:
+        raise SimulationStateError(
+            "DP passes need positive modeled duration to advance the busy wave"
+        )
+    if trace is not None:
+        for worker in workers:
+            trace.mark_started(worker.id, executor.env.now, duration)
+    yield executor.env.timeout(duration)
+    if trace is not None:
+        for worker in workers:
+            trace.finish(worker.id, executor.env.now - duration, duration)
+    return duration, estimates
+
 
 def _forward(executor, worker, requests):
     elapsed = 0.0
