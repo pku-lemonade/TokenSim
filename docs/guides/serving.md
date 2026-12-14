@@ -1,8 +1,79 @@
 # Parallelism and worker layouts
 
-TokenSim configures cluster serving through `worker_groups`, `parallel_config` and hierarchical interconnect topologies.
+TokenSim accepts an explicit deployment in YAML or JSON and existing cluster files with `worker_groups`.
+The [simulation architecture](../design/architecture.md) describes the shared SimPy executor and the [comparison report](../design/validation.md) gives the tested configurations.
 
-## Worker roles
+## Place model operations
+
+Run the three requests in the example trace on eight devices.
+
+```bash
+tokensim \
+  --model llama-3-8b \
+  --cluster data/deployments/paf.yaml \
+  --workload_type qwen_jsonl \
+  --dataset_path dataset/qwen_example.jsonl \
+  --request_count 3 \
+  --latency_backend analytical \
+  --verbose none \
+  --results_path results/paf
+```
+
+[The deployment file](../../data/deployments/paf.yaml) assigns devices 0–1 to prefill, devices 2–3 to decode and devices 4–7 to the decode feed-forward network (FFN).
+The FFN rule covers all layers.
+The model stays unchanged when you replace this deployment with [one tensor-parallel pool](../../data/deployments/tp8.yaml).
+`Deployment.load` reads the supplied path relative to the current working directory.
+Use `Deployment.from_mapping` for a Python dictionary.
+
+```python
+from TokenSim import Deployment, Model, Simulation, Workload, compile_plan
+
+model = Model.load("data/models/llama-3-8b.yaml")
+deployment = Deployment.load("data/deployments/paf.yaml")
+plan = compile_plan(model, deployment)
+print(plan.placement.lookup("decode", 0, "gate_proj").devices)
+print(plan.transfers("decode", 0, "ffn_norm", "gate_proj"))
+
+result = Simulation(
+    model=model,
+    deployment=deployment,
+    workload=Workload.load(
+        "dataset/qwen_example.jsonl",
+        format="qwen_jsonl",
+        request_count=3,
+    ),
+    results_path="results/paf-python",
+).run()
+print(result.termination_reason, result.request_count)
+```
+
+Calling `compile_plan` is optional when running a simulation.
+The inspection above returns devices `(4, 5, 6, 7)` and one 8,192-byte activation copy per receiving rank.
+Each copy carries a complete row of 4,096 bfloat16 values to one rank that executes a shard of the projection.
+`plan.transfers` describes one intra-layer dependency for the chosen replicas and row count.
+Its endpoints are worker IDs, which `plan.worker_ids` maps from device indices.
+Use `rows` for the rows selected by a route, `expert` for a routed expert and `source_replica` or `target_replica` for a different replica.
+For rank protocols, inspect `plan.rank_layout` and the configured links.
+
+`placement.default` selects a pool for every otherwise unassigned operation.
+An entry under `prefill` or `decode` restricts the rule to that phase.
+The [selector rules](../design/architecture.md#rule-resolution-and-validation) allow explicit layer ranges, expert subsets and individual operations.
+A narrower rule wins by set inclusion.
+If two rules overlap without either covering the other, assign the intersection explicitly.
+The compiler reports missing assignments and incompatible splits.
+
+Use paged attention for mapped prefill/decode handoffs.
+The default connector and `P2PConnector` use the device topology when no endpoint limits are supplied.
+An explicit `pd_endpoint_limits` configures shared bandwidth limits.
+The operation scheduler uses independent replicas and the generic expert backend.
+Keep fused compressed attention and multi-head latent attention (MLA) on a complete forward or a supported [rank protocol](attention-ffn.md).
+
+## Existing worker groups
+
+Existing cluster configurations retain their role, parallel layout, transport and protocol settings.
+The following options describe those files.
+
+### Worker roles
 
 | Role | Scheduling behavior |
 | --- | --- |

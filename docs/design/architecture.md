@@ -5,9 +5,12 @@
 This document specifies the target Python interfaces and execution semantics.
 The [refactoring plan](refactoring-plan.md) maps the design to the current implementation and defines the checks required before each change can replace an existing path.
 
+The [serving guide](../guides/serving.md#place-model-operations) shows the shipped interface.
+The [validation report](validation.md) records the supported combinations, changes in simulated behavior and measured host costs.
+
 ## One simulation
 
-TokenSim will run one model, deployment and workload on a single SimPy environment.
+TokenSim runs one model, deployment and workload on a single SimPy environment.
 The model describes the computation independently of the hardware.
 Changing where an operation runs can introduce communication, synchronization or a new batching opportunity without changing the executor.
 
@@ -24,26 +27,27 @@ The scheduler consults the key-value (KV) cache manager during admission.
 The executor queries service times, acquires physical resources and reports completion to the scheduler.
 Metrics and optional traces observe those transitions without scheduling additional model work.
 
-The proposed Python entry point accepts explicit paths from the caller's working directory.
-The deployment example below supplies the contents of `paf.yaml`.
+The Python entry point accepts explicit paths from the caller's working directory.
+The deployment example below matches [paf.yaml](../../data/deployments/paf.yaml).
 
 ```python
 from TokenSim import Deployment, Model, Simulation, Workload
 
 simulation = Simulation(
     model=Model.load("data/models/llama-3-8b.yaml"),
-    deployment=Deployment.load("paf.yaml"),
+    deployment=Deployment.load("data/deployments/paf.yaml"),
     workload=Workload.load(
         "dataset/qwen_example.jsonl",
         format="qwen_jsonl",
+        request_count=3,
     ),
 )
 result = simulation.run()
 ```
 
-The command-line interface (CLI) will accept this deployment through `--cluster paf.yaml` and use the same validation, simulation loop and result construction as Python.
-The public model loader will reuse the existing [model catalog](../reference/models.md) and `ModelSpec`.
-Deployment files in YAML or JSON and Python mappings will normalize to the same data.
+The command-line interface (CLI) accepts this deployment through `--cluster data/deployments/paf.yaml` and uses the same validation, simulation loop and result construction as Python.
+The public model loader reuses the existing [model catalog](../reference/models.md) and `ModelSpec`.
+Deployment files in YAML or JSON and Python mappings normalize to the same data.
 Names such as `af_split` carry no hidden defaults.
 
 ## Model and deployment
@@ -72,7 +76,7 @@ All such references share its memory budget and execution queues.
 
 ### A deployment on eight devices
 
-This proposed configuration uses the [Llama 3 8B model](../../data/models/llama-3-8b.yaml) and the [eight-device H100 topology](../../data/topologies/hgx_h100_8x_ndr.yaml).
+This configuration uses the [Llama 3 8B model](../../data/models/llama-3-8b.yaml) and the [eight-device H100 topology](../../data/topologies/hgx_h100_8x_ndr.yaml).
 Pool names are local to the file.
 
 ```yaml

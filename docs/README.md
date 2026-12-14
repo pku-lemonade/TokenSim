@@ -12,6 +12,12 @@ Commands referencing repository files run from a checkout.
 | Reuse prefixes, apply cache policies, transfer KV pages and extend storage backends | [KV caching, transfer and storage](guides/kv-storage.md) |
 | Split attention and feed-forward network (FFN) execution across pools | [Attention/FFN disaggregation](guides/attention-ffn.md) |
 
+## Architecture
+
+- [Execution model, operation placement and sessions](design/architecture.md)
+- [Implementation stages and compatibility requirements](design/refactoring-plan.md)
+- [Regression checks, timing and memory measurements](design/validation.md)
+
 ## Reference
 
 - [Operator latency and data packages](reference/operator-latency.md): table lookup, analytical roofline models, communication models, AIConfigurator imports and result provenance.

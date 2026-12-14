@@ -4,7 +4,7 @@
 
 This plan implements the [simulation architecture](architecture.md).
 The source inventory refers to TokenSim revision `37b9110389aaf3cf3223f2a1911610d05827bd45`.
-Record the actual starting revision and any local changes when implementation begins.
+The [validation report](validation.md) records the starting revision, implementation commits, reference checks and host measurements.
 
 The target is a single Python executor for colocated and disaggregated serving on SimPy.
 This plan covers independent model descriptions, operation placement, sessions, runtime efficiency and removal of experiment orchestration from the package.

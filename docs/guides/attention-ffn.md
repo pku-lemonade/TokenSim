@@ -1,9 +1,30 @@
 # Attention-FFN disaggregation (AFD)
 
-Attention-FFN disaggregation (AFD) places attention (`A`) and feed-forward network (`F`) computation on independently configured execution domains.
-For each decode layer and micro-batch, TokenSim schedules a directed acyclic graph (DAG) of attention kernels, cross-pool activation transfers, expert or dense FFN execution, collectives and output return.
+Attention and feed-forward network (FFN) disaggregation places these operations on different devices.
+The [operation placement example](serving.md#place-model-operations) combines it with prefill/decode separation in one deployment.
+The scheduler submits each batch to the same executor used for a colocated model.
+
+To move only the prefill FFN, keep the hardware and pools from [paf.yaml](../../data/deployments/paf.yaml) and replace its placement section with the following mapping.
+
+```yaml
+placement:
+  default: token
+  prefill:
+    default: prompt
+    ffn: dense
+```
+
+The prompt keeps its key-value (KV) pages on devices 0–1.
+The FFN receives the prompt activations on devices 4–7 and returns its result for the residual addition.
+After the prompt, TokenSim moves KV pages to devices 2–3 for the remaining tokens.
+The entire decode step then runs there.
 
 ## Placement and execution protocols
+
+Use the existing `af` section when the simulation needs an explicit return protocol, cross-owner batching, directional precision or calibrated host costs.
+For example, the [half-duplex cluster](../../data/clusters/af/decode_half_duplex.json) defines the shared fabric and the two execution domains.
+The compiler retains the rank bindings, peer dependencies and link capacities for these protocols.
+The compact placement format and the worker-group format are separate input formats.
 
 | Pool | Responsibilities |
 | --- | --- |
