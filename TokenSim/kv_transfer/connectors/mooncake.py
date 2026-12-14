@@ -39,13 +39,16 @@ class MooncakeConnector(BaseKVConnector):
         kind: str,
         latency: float | None = None,
         request_block_counts: dict[int, int] | None = None,
+        payload_bytes: int | None = None,
     ) -> ConnectorTransferPlan:
         if request_block_counts is None:
             request_block_counts = {
                 req.id: req.num_physical_token_blocks for req in requests
             }
         blocks = sum(request_block_counts.values())
-        bytes_ = self._bytes_for_blocks(blocks)
+        bytes_ = (
+            self._bytes_for_blocks(blocks) if payload_bytes is None else payload_bytes
+        )
         topology = "local" if source_worker_id == target_worker_id else "cross_node"
         transfer = self.transfer_engine.create_transfer(
             source_segment=Segment(
@@ -148,13 +151,17 @@ class MooncakeConnector(BaseKVConnector):
                 req.num_physical_token_blocks,
             )
             physical_blocks = list(getattr(req, "_physical_token_blocks", []))
-            for block_index in range(block_count):
+            size = req.block_size
+            start = max(0, -(-req.num_computed_tokens // size) - block_count)
+            for block_index in range(start, start + block_count):
                 block = (
                     physical_blocks[block_index]
                     if block_index < len(physical_blocks)
                     else None
                 )
                 block_hash = getattr(block, "block_hash", None)
+                if block_hash is None and block_index < len(req.input_cache_keys):
+                    block_hash = req.input_cache_keys[block_index]
                 if block_hash is not None:
                     keys.append(str(block_hash))
                     continue

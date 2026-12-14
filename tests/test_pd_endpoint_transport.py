@@ -3,9 +3,8 @@
 from collections import Counter
 from fractions import Fraction
 import math
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import simpy
 
@@ -18,9 +17,8 @@ from TokenSim.kv_transfer.transport.uniform import PDHandoff
 from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
-from tests.protocol.runtime import test_kv as kv_tests
 from tests.protocol.support.config import _cluster as _af_cluster
-from tests.protocol.support.model import _engine as _af_engine, _request as _af_request
+from tests.protocol.support.model import _engine as _af_engine
 from tests.support.hardware import make_hardware
 from tests.support.pd import (
     _pd_cluster,
@@ -94,9 +92,11 @@ class EndpointFabricTest(unittest.TestCase):
         self.assertFalse(fabric.active)
 
 
-def setup_transport(capacity=None, requests=None, *, transfer=None):
+def setup_transport(capacity=None, requests=None, *, transfer=None, decode_workers=1):
     env = simpy.Environment()
     cluster = _pd_cluster()
+    cluster.num_workers = 1 + decode_workers
+    cluster.worker_groups[-1].num_workers = decode_workers
     cluster.kv_cache_capacity_tokens_per_dp_rank = capacity
     transfer = transfer or KVTransferConfig(
         kv_connector="P2PConnector",
@@ -148,6 +148,10 @@ class PDTransportIntegrationTest(unittest.TestCase):
         engine.raise_if_failed()
         self.assertTrue(second.is_done)
         self.assertEqual(second.first_prefill_source.gpu_hit_tokens, 31)
+        starts = [e for e in engine.pd_handoff.events if e["kind"] == "transfer_start"]
+        self.assertEqual([e["bytes"] for e in starts], [128, 0])
+        self.assertEqual(starts[1]["receiver_reused_pages"], 2)
+        self.assertEqual(len(engine.pd_handoff.fabric.completed), 1)
 
     def test_capacity_backpressure_yields_until_dma_and_decode_release(self):
         requests = [
@@ -165,19 +169,6 @@ class PDTransportIntegrationTest(unittest.TestCase):
             )
 
     def test_af_decode_replica_delivery_and_tp_shard_reservations(self):
-        manager = kv_tests.ReplicaKVBlockManagerTest()._manager(gpu=(2, 2))
-        request = _af_request(0, prefill_len=8)
-        manager.transfer_reservations[request.id] = 2
-        manager.pd_handoff = SimpleNamespace(admitted=Mock())
-        manager.reserve_gpu_blocks(2)
-        self.assertTrue(manager.can_allocate(request))
-        manager.allocate(request)
-        manager.pd_handoff.admitted.assert_called_once_with(request)
-        manager.release_request_blocks(request)
-        self.assertTrue(
-            all(m.get_num_free_blocks() == 2 for m in manager.rank_managers.values())
-        )
-
         env, engine = _af_engine(_af_cluster(a_tp=1, a_dp=4, f_tp=1, f_dp=1, f_ep=1))
         engine.pd_handoff = PDHandoff(
             engine,
@@ -275,61 +266,6 @@ class PDTransportIntegrationTest(unittest.TestCase):
                 worker.scheduler.block_manager.get_num_allocated_blocks(), 0
             )
 
-    def test_af_decode_replica_delivery_and_tp_shard_reservations(self):
-        manager = kv_tests.ReplicaKVBlockManagerTest()._manager(gpu=(2, 2))
-        request = _af_request(0, prefill_len=8)
-        manager.transfer_reservations[request.id] = 2
-        manager.pd_handoff = SimpleNamespace(admitted=Mock())
-        manager.reserve_gpu_blocks(2)
-        self.assertTrue(manager.can_allocate(request))
-        manager.allocate(request)
-        manager.pd_handoff.admitted.assert_called_once_with(request)
-        manager.release_request_blocks(request)
-        self.assertTrue(
-            all(m.get_num_free_blocks() == 2 for m in manager.rank_managers.values())
-        )
-
-        env, engine = _af_engine(_af_cluster(a_tp=1, a_dp=4, f_tp=1, f_dp=1, f_ep=1))
-        engine.pd_handoff = PDHandoff(
-            engine,
-            dict(
-                send_bytes_per_second=1e6,
-                receive_bytes_per_second=1e6,
-                fabric_bytes_per_second=4e6,
-            ),
-        )
-        requests = [Request(i, 8, 3, block_size=4) for i in range(4)]
-        for r in requests:
-            r.dp_rank = 0
-        env.process(LLMSource(env, engine, requests, 1, "burst"))
-        env.run()
-        engine.raise_if_failed()
-        starts = [
-            row for row in engine.pd_handoff.events if row["kind"] == "transfer_start"
-        ]
-        self.assertEqual(
-            Counter(row["target_dp_rank"] for row in starts), Counter(range(4))
-        )
-        self.assertEqual(engine.pd_handoff.report()["receiver_reserved_pages"], 0)
-
-        env2, tp_engine = _af_engine(
-            _af_cluster(a_tp=2, a_dp=1, f_tp=1, f_dp=1, f_ep=1)
-        )
-        tp_engine.pd_handoff = PDHandoff(
-            tp_engine,
-            dict(
-                send_bytes_per_second=1e6,
-                receive_bytes_per_second=1e6,
-                fabric_bytes_per_second=2e6,
-            ),
-        )
-        tp_req = Request(0, 8, 3, block_size=4)
-        env2.process(LLMSource(env2, tp_engine, [tp_req], 1, "burst"))
-        env2.run()
-        tp_engine.raise_if_failed()
-        self.assertTrue(tp_req.is_done)
-        self.assertEqual(len(tp_engine.pd_handoff.fabric.completed), 2)
-
     def test_storage_connectors_do_not_absorb_legacy_pd_transfer(self):
         baseline, _, prior = setup_transport(
             transfer=KVTransferConfig(kv_connector="P2PConnector")
@@ -388,61 +324,6 @@ class PDTransportIntegrationTest(unittest.TestCase):
             self.assertEqual(
                 worker.scheduler.block_manager.get_num_allocated_blocks(), 0
             )
-
-    def test_af_decode_replica_delivery_and_tp_shard_reservations(self):
-        manager = kv_tests.ReplicaKVBlockManagerTest()._manager(gpu=(2, 2))
-        request = _af_request(0, prefill_len=8)
-        manager.transfer_reservations[request.id] = 2
-        manager.pd_handoff = SimpleNamespace(admitted=Mock())
-        manager.reserve_gpu_blocks(2)
-        self.assertTrue(manager.can_allocate(request))
-        manager.allocate(request)
-        manager.pd_handoff.admitted.assert_called_once_with(request)
-        manager.release_request_blocks(request)
-        self.assertTrue(
-            all(m.get_num_free_blocks() == 2 for m in manager.rank_managers.values())
-        )
-
-        env, engine = _af_engine(_af_cluster(a_tp=1, a_dp=4, f_tp=1, f_dp=1, f_ep=1))
-        engine.pd_handoff = PDHandoff(
-            engine,
-            dict(
-                send_bytes_per_second=1e6,
-                receive_bytes_per_second=1e6,
-                fabric_bytes_per_second=4e6,
-            ),
-        )
-        requests = [Request(i, 8, 3, block_size=4) for i in range(4)]
-        for r in requests:
-            r.dp_rank = 0
-        env.process(LLMSource(env, engine, requests, 1, "burst"))
-        env.run()
-        engine.raise_if_failed()
-        starts = [
-            row for row in engine.pd_handoff.events if row["kind"] == "transfer_start"
-        ]
-        self.assertEqual(
-            Counter(row["target_dp_rank"] for row in starts), Counter(range(4))
-        )
-        self.assertEqual(engine.pd_handoff.report()["receiver_reserved_pages"], 0)
-
-        env2, tp_engine = _af_engine(
-            _af_cluster(a_tp=2, a_dp=1, f_tp=1, f_dp=1, f_ep=1)
-        )
-        tp_engine.pd_handoff = PDHandoff(
-            tp_engine,
-            dict(
-                send_bytes_per_second=1e6,
-                receive_bytes_per_second=1e6,
-                fabric_bytes_per_second=2e6,
-            ),
-        )
-        tp_req = Request(0, 8, 3, block_size=4)
-        env2.process(LLMSource(env2, tp_engine, [tp_req], 1, "burst"))
-        env2.run()
-        tp_engine.raise_if_failed()
-        self.assertTrue(tp_req.is_done)
-        self.assertEqual(len(tp_engine.pd_handoff.fabric.completed), 2)
 
 
 if __name__ == "__main__":

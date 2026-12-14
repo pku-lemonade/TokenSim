@@ -63,14 +63,50 @@ def _arrive_after_copy(engine, worker, requests, plan):
     if trace is not None and plan.latency:
         trace._record_load(worker, (plan,), plan.latency)
     yield engine.env.timeout(plan.latency)
-    worker.connector.stats.record_transfer(
-        blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind="load"
-    )
-    ready = [request for request in requests if not request.cancel_requested]
+    if plan.bytes:
+        worker.connector.stats.record_transfer(
+            blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind="load"
+        )
+    ready = []
+    manager = getattr(worker.scheduler, "block_manager", None)
+    for request in requests:
+        if not request.cancel_requested:
+            ready.append(request)
+        elif manager is not None:
+            if manager.block_table.get_num_blocks(request.id):
+                manager.release_request_blocks(request)
+            else:
+                manager.forget_request(request.id)
     if ready:
         for req in ready:
             assign_decode_coordinate(engine, req, worker)
         engine.send_task(worker, Task.ADD, ready)
+
+
+def _release_and_measure(sender, target, requests):
+    manager = getattr(sender.scheduler, "block_manager", None)
+    destination = getattr(target.scheduler, "block_manager", None)
+    counts = {}
+    tokens = 0
+    for req in requests:
+        if manager is not None:
+            manager.commit_finished_cache(req)
+            manager.release_request_blocks(req)
+        sender.connector.on_request_released(req)
+        req.status = RequestStatus.WAITING_FOR_KV
+        missing = req.num_computed_tokens
+        # Blocking transports can reuse a prefix only after securing the
+        # receiver pages. A busy receiver can still accept a full payload.
+        if (
+            destination is not None
+            and req.hash_ids
+            and destination.plan_reuse(req).hit_tokens
+            and destination.can_allocate(req)
+        ):
+            missing -= destination.allocate(req)
+        tokens += missing
+        counts[req.id] = ceil(missing / sender.block_size)
+    return counts, ceil(tokens * sender.cache_config.size_per_token)
 
 
 def dispatch_legacy_handoff(engine, sender, requests):
@@ -84,21 +120,13 @@ def dispatch_legacy_handoff(engine, sender, requests):
             raise ConfigurationError(
                 "Independent legacy P/D requires TP1/PP1 on both sides"
             )
-        manager = getattr(sender.scheduler, "block_manager", None)
-        block_counts = (
-            manager.get_request_block_counts(batch)
-            if manager is not None
-            else {
-                req.id: ceil(req.num_computed_tokens / sender.block_size)
-                for req in batch
-            }
-        )
+        block_counts, payload_bytes = _release_and_measure(sender, target, batch)
         source = _direct_sender(sender.connector)
         transport = source or P2PConnector(
             sender.kv_transfer_config, sender.cache_config
         )
         latency = (
-            sender.estimate_transfer_latency(target.id, sum(block_counts.values()))
+            sender.estimate_transfer_latency(target.id, payload_bytes=payload_bytes)
             if isinstance(transport, P2PConnector)
             else None
         )
@@ -109,22 +137,17 @@ def dispatch_legacy_handoff(engine, sender, requests):
             kind="local" if sender is target else "load",
             latency=latency,
             request_block_counts=block_counts,
+            payload_bytes=payload_bytes,
         )
-        if source is None:
+        if plan.bytes and source is None:
             sender.connector.stats.record_transfer(
                 blocks=plan.blocks, bytes_=plan.bytes, latency=plan.latency, kind="save"
             )
-        else:
+        elif plan.bytes:
             source.bind_connector_metadata(
                 KVConnectorMetadata(connector_name=source.name, saves=[plan])
             )
             source.wait_for_save()
-        for req in batch:
-            if manager is not None:
-                manager.commit_finished_cache(req)
-                manager.release_request_blocks(req)
-            sender.connector.on_request_released(req)
-            req.status = RequestStatus.WAITING_FOR_KV
 
         path = _receiver_path(target.connector, transport)
         if target is sender or path is not None:
@@ -132,7 +155,7 @@ def dispatch_legacy_handoff(engine, sender, requests):
                 plan = replace(plan, extra={**plan.extra, "connector_path": path})
             metadata = KVConnectorMetadata(
                 connector_name=transport.name,
-                loads=[] if sender is target else [plan],
+                loads=[] if sender is target or not plan.bytes else [plan],
             )
             for req in batch:
                 assign_decode_coordinate(engine, req, target)

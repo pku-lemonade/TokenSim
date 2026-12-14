@@ -76,7 +76,9 @@ class KVCacheManager:
         )
 
     def apply_plan(self, req: Request, plan: PrefixReusePlan) -> None:
-        self.apply_reuse_metrics(req, plan)
+        # A decode receiver owns a fresh block table for the same prefill.
+        if req.is_context_build:
+            self.apply_reuse_metrics(req, plan)
         req.input_cache_keys = list(plan.input_keys)
         req.input_cache_committed = False
 

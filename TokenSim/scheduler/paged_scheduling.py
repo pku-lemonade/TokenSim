@@ -106,6 +106,16 @@ class PagedSchedulingMixin:
             step.scheduled.append(req)
             self.running.append(req)
 
+    def _enqueue(self, req):
+        # A receiver that already owns the full context and next query slot
+        # resumes ahead of requests which still need to allocate capacity.
+        if has_handoff_prefix(req) and self.block_manager.block_table.get_num_blocks(
+            req.id
+        ):
+            self.loaded_waiting.append(req)
+        else:
+            self.waiting.append(req)
+
     def _schedule_waiting(self, step):
         """Admissions while budget and KV blocks last (head-of-line order).
 

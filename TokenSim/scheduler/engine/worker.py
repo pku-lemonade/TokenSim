@@ -326,14 +326,13 @@ class LLMWorker(Worker):
             if request.is_done:
                 self.engine.record_request_completion("decode", request)
 
-    def estimate_transfer_latency(self, remote_id: int, num_blocks: int) -> float:
-        """Seconds to move ``num_blocks`` KV blocks to another worker."""
-        if num_blocks == 0 or self.id == remote_id:
+    def estimate_transfer_latency(self, remote_id: int, *, payload_bytes: int) -> float:
+        """Charge the valid KV payload once across the selected worker link."""
+        if not payload_bytes or self.id == remote_id:
             return 0.0
-        bytes_ = int(
-            num_blocks * self.cache_config.block_size * self.cache_config.size_per_token
+        return self.parallel_communicator.estimate_point_to_point(
+            payload_bytes, remote_id
         )
-        return self.parallel_communicator.estimate_point_to_point(bytes_, remote_id)
 
     def run(self):
         coordinator = getattr(self.engine, "dp_coordinator", None)

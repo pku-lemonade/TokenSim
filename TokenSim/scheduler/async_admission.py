@@ -12,7 +12,6 @@ def has_handoff_prefix(req):
 
 
 def admit_async(scheduler, req, local_plan, external):
-    transferred = req.num_computed_tokens if has_handoff_prefix(req) else None
     manager = scheduler.block_manager
     manager.allocate(req)
     local = local_plan.hit_tokens
@@ -29,7 +28,7 @@ def admit_async(scheduler, req, local_plan, external):
         return
     if req.needs_recompute:
         req.recompute_tokens = max(0, req.context_len - local)
-    req.start_context_build(local if transferred is None else transferred)
+    req.start_context_build(local)
     req.record_context_admission(local, 0)
     req.status = RequestStatus.RUNNING
 
@@ -38,9 +37,15 @@ def resume_uniform(scheduler, req, tokens, query_tokens, step):
     # Uniform admission already owns every page of this request's context.
     scheduler.loaded_waiting.pop(0)
     scheduler.loading.pop(req.id, None)
+    if has_handoff_prefix(req):
+        scheduler.last_admitted.append(req)
+        handoff = scheduler.block_manager.pd_handoff
+        if handoff is not None:
+            handoff.admitted(req)
+    else:
+        scheduler.stats["loaded_kv_resumptions"] += 1
     req.status = RequestStatus.RUNNING
     scheduler._assign_waiting(req, tokens, query_tokens, step)
-    scheduler.stats["loaded_kv_resumptions"] += 1
     controller = getattr(scheduler, "cache_controller", None)
     if controller is not None:
         controller.resumed(req)

@@ -41,7 +41,6 @@ class PDHandoff(EndpointHandoff):
             raise ConfigurationError("Endpoint P/D transport requires uniform GPU KV")
         super().__init__(engine, specification)
         for worker in workers:
-            worker.scheduler.block_manager.transfer_reservations.clear()
             worker.scheduler.block_manager.pd_handoff = self
 
     def notify(self):
@@ -82,21 +81,20 @@ class PDHandoff(EndpointHandoff):
     def _payloads(self, job):
         target = job["target"]
         source = job["sender"]
+        tokens = job["missing_tokens"]
+        if not tokens:
+            return ()
         if _mapped(self.engine):
             return kv_transfers(
                 self.engine.plan,
                 self.engine.model_spec,
                 source.dp_rank,
                 target.dp_rank,
-                len(job["blocks"]) * target.block_size,
+                tokens,
             )
         manager = target.scheduler.block_manager
         if not hasattr(manager, "rank_keys"):
-            size = int(
-                len(job["blocks"])
-                * target.block_size
-                * target.cache_config.size_per_token
-            )
+            size = math.ceil(tokens * target.cache_config.size_per_token)
             return [Copy(source.id, target.id, size)]
         workers = {
             w.physical_worker_ref.identity: w.id
@@ -106,7 +104,7 @@ class PDHandoff(EndpointHandoff):
         payloads = []
         for key in manager.rank_keys:
             binding = self.engine.rank_layout.binding(*key)
-            size = len(job["blocks"]) * binding.kv_partition.bytes_per_block
+            size = tokens * binding.kv_partition.bytes_per_token
             payloads.append(
                 Copy(source.id, workers[binding.physical_identity], int(size))
             )
@@ -116,30 +114,42 @@ class PDHandoff(EndpointHandoff):
         req = job["request"]
         destination = job["target"].scheduler.block_manager
         self._record(job, "receiver_wait")
-        while (
-            destination.get_gpu_status()[0]
-            < job["count"] + destination.watermark_blocks
-        ):
-            if req.cancel_requested:
-                self._finish_cancel(job)
-                return
+        while not req.cancel_requested and not destination.can_allocate(req):
             yield self.changed
         if req.cancel_requested:
             self._finish_cancel(job)
             return
-        destination.reserve_gpu_blocks(job["count"])
-        destination.transfer_reservations[req.id] = job["count"]
+
+        # The allocation pins the resident prefix before taking free pages.
+        # It also owns the sampled token's slot, which has no KV to transmit yet.
+        reused = destination.allocate(req)
         job["reserved"] = job["count"]
+        job["missing_tokens"] = req.num_computed_tokens - reused
+        if reused:
+            sender = job["sender"].scheduler.block_manager
+            prefix = reused // sender.block_size
+            for block in job["blocks"][:prefix]:
+                sender.gpu_allocator.free(block)
+            del job["blocks"][:prefix]
+            if self.blocked_workers:
+                self.notify()
         payloads = self._payloads(job)
         bytes_ = sum(item.nbytes for item in payloads)
         self._record(
-            job, "transfer_start", bytes=bytes_, receiver_reserved_blocks=job["count"]
+            job,
+            "transfer_start",
+            bytes=bytes_,
+            receiver_reserved_blocks=job["count"],
+            receiver_reused_pages=reused // destination.block_size,
+            transferred_tokens=job["missing_tokens"],
         )
-        yield from self._copy(payloads)
+        if payloads:
+            yield from self._copy(payloads)
         self._unpin(job)
         if req.cancel_requested:
             self._finish_cancel(job)
             return
+        destination.commit_input_cache(req)
         self._deliver(job, bytes_)
 
     def _enqueue_decode(self, job):
@@ -157,9 +167,14 @@ class PDHandoff(EndpointHandoff):
         req = job["request"]
         scheduler = job["target"].scheduler
         destination = scheduler.block_manager
-        reserved = destination.transfer_reservations.pop(req.id, 0)
-        destination.release_reserved_blocks(reserved)
-        scheduler.waiting = [r for r in scheduler.waiting if r.id != req.id]
+        reserved = job["reserved"]
+        if reserved:
+            destination.release_request_blocks(req)
+        else:
+            destination.forget_request(req.id)
+        scheduler.loaded_waiting = [
+            r for r in scheduler.loaded_waiting if r.id != req.id
+        ]
         return {"receiver_reserved_blocks": reserved}
 
     def report(self):
@@ -168,10 +183,7 @@ class PDHandoff(EndpointHandoff):
             lifecycle=self.events,
             pending_requests=len(self.jobs),
             pinned_source_pages=sum(len(j["blocks"]) for j in self.jobs.values()),
-            receiver_reserved_pages=sum(
-                sum(w.scheduler.block_manager.transfer_reservations.values())
-                for w in self.engine.request_workers
-            ),
+            receiver_reserved_pages=sum(j["reserved"] for j in self.jobs.values()),
         )
 
 

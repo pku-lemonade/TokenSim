@@ -82,11 +82,17 @@ class DPStepCoordinator:
             for w in self.workers
         )
 
+    def _notify_receiver_waiters(self):
+        handoff = getattr(self.engine, "pd_handoff", None)
+        if handoff is not None and handoff.changed.callbacks:
+            handoff.notify()
+
     def cancel_at_boundary(self, worker, request):
         if worker.scheduler.cancel_request(request):
             request.acknowledge_cancel(self.env, worker.id)
         else:
             self.env.process(worker._wait_for_cancel_release(request))
+        self._notify_receiver_waiters()
 
     def consume_messages(self, worker):
         while True:
@@ -174,6 +180,9 @@ class DPStepCoordinator:
                     for request in self.pending_cancels.pop(worker.id, {}).values():
                         self.cancel_at_boundary(worker, request)
                     update_worker_status(worker)
+                # Lockstep workers release pages here, outside the ordinary
+                # worker loop that signals pending P/D admissions.
+                self._notify_receiver_waiters()
                 self.stats.steps += 1
                 self.stats.elapsed_step_seconds += duration
                 self.step_counter += 1

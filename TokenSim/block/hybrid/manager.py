@@ -91,7 +91,6 @@ class HybridKVBlockManager(
         self.keys = {}
         self.fine_keys = {}
         self.transfer_references = {}
-        self.transfer_reservations = {}
         self.pd_handoff = None
         self.publish_callbacks = []
         self.block_table = _HybridBlockTable(self)

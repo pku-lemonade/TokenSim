@@ -21,7 +21,7 @@ from TokenSim.config.speculative_execution import (
 from TokenSim.errors import ConfigurationError
 from TokenSim.scheduler.paged_scheduling import PagedSchedulingMixin
 from TokenSim.scheduler.paged_tokens import PagedTokenBudgetMixin
-from TokenSim.scheduler.async_admission import admit_async
+from TokenSim.scheduler.async_admission import admit_async, has_handoff_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,10 @@ class LLMScheduler(ABC):
             if self.max_model_len is not None:
                 req.max_model_len = self.max_model_len
             self.connector.on_new_request(req)
-        self.waiting.extend(requests)
+            self._enqueue(req)
+
+    def _enqueue(self, req):
+        self.waiting.append(req)
 
     @abstractmethod
     def schedule(self) -> tuple[list[Request], list[Request]]:
@@ -282,6 +285,11 @@ class LLMPagedAttnScheduler(PagedSchedulingMixin, PagedTokenBudgetMixin, LLMSche
 
     def _admit(self, req: Request, *, external=None) -> None:
         """Allocate KV blocks for the whole context and record what is already cached."""
+        if has_handoff_prefix(req):
+            # A blocking peer transfer has supplied the complete prefill.
+            self.block_manager.allocate(req)
+            req.status = RequestStatus.RUNNING
+            return
         local_plan = self.block_manager.plan_reuse(req)
         if self.connector.async_offload:
             return admit_async(self, req, local_plan, external)
@@ -463,6 +471,8 @@ class LLMPagedAttnScheduler(PagedSchedulingMixin, PagedTokenBudgetMixin, LLMSche
             # keys. Previously committed complete blocks keep their metadata.
             if blocks or self.block_manager.grouped_cache:
                 self.block_manager.release_request_blocks(req)
+            else:
+                self.block_manager.forget_request(req.id)
             self.connector.on_request_released(req)
         return not self.block_manager.block_table.get_blocks(req.id)
 

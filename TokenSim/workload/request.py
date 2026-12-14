@@ -1,16 +1,12 @@
-from TokenSim.workload.request_time import RequestTime, LLMTime, TimingRecorder
-
 import simpy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import Any, Sequence
 from enum import Enum, auto
 
 from TokenSim.block.block import PhysicalTokenBlock
 from TokenSim.errors import ConfigurationError, SimulationStateError
-
-
-if TYPE_CHECKING:
-    from TokenSim.workload.session import Session
+from TokenSim.workload.request_time import RequestTime, LLMTime, TimingRecorder
+from TokenSim.workload.session import Session
 
 
 def validate_prompt_length(request_id, prefill_len, limit):
@@ -99,7 +95,7 @@ class Request:
     kv_owners: dict[str, str] = field(default_factory=dict, repr=False)
     cache_salt: str | None = None
     reuse_group: str | None = None
-    session: "Session | None" = field(default=None, kw_only=True)
+    session: Session | None = field(default=None, kw_only=True)
     legacy_session: bool = field(default=False, kw_only=True, repr=False)
     session_key: Any = field(default=None, repr=False)
     cache_one_shot: bool = field(default=False, repr=False)
@@ -125,6 +121,9 @@ class Request:
     effective_prefill_tokens: int | None = None
     reuse_hit_blocks: int = 0
     reuse_miss_blocks: int = 0
+    initial_reuse: tuple[int, int, int, int | None] | None = field(
+        default=None, init=False, repr=False
+    )
     input_cache_committed: bool = False
     input_cache_keys: list = field(default_factory=list, repr=False)
     generation_idx: int = 0
@@ -165,17 +164,14 @@ class Request:
     tqdm_submit_func = None
 
     def __post_init__(self):
-        if self.session is not None or self.chat_id:
-            from TokenSim.workload.session import Session
-
-            if self.session is None:
-                parent = (
-                    self.parent_chat_id if self.parent_chat_id != self.chat_id else None
-                )
-                self.session = Session(self.chat_id, parent)
-                self.legacy_session = True
-            elif not isinstance(self.session, Session):
-                raise ConfigurationError("request.session must be a Session")
+        if self.session is None and self.chat_id:
+            parent = (
+                self.parent_chat_id if self.parent_chat_id != self.chat_id else None
+            )
+            self.session = Session(self.chat_id, parent)
+            self.legacy_session = True
+        elif self.session is not None and not isinstance(self.session, Session):
+            raise ConfigurationError("request.session must be a Session")
         self._physical_token_blocks: list[PhysicalTokenBlock] = []
         self._logical_tokens = 0
         self._append_tokens(self.prefill_len)
@@ -465,6 +461,13 @@ class Request:
         self.input_cache_keys.clear()
 
     def prepare_recompute(self) -> None:
+        if self.initial_reuse is None:
+            self.initial_reuse = (
+                self.reuse_hit_blocks,
+                self.reuse_miss_blocks,
+                self.cached_prefill_tokens,
+                self.effective_prefill_tokens,
+            )
         self.needs_recompute = True
         self.recompute_tokens = self.context_len
         self.num_computed_tokens = 0

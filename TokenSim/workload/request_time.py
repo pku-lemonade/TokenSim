@@ -31,6 +31,7 @@ class RequestSample:
     reuse_miss_blocks: int = 0
     cached_prefill_tokens: int = 0
     effective_prefill_tokens: int | None = None
+    initial_reuse: tuple[int, int, int, int | None] | None = None
 
     @classmethod
     def capture(cls, request):

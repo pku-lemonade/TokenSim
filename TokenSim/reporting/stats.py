@@ -18,17 +18,20 @@ if TYPE_CHECKING:
 def get_prefix_reuse_stats(
     requests: list[Request | RequestSample],
 ) -> dict[str, float | int]:
-    reuse_hit_blocks = sum(req.reuse_hit_blocks for req in requests)
-    reuse_miss_blocks = sum(req.reuse_miss_blocks for req in requests)
-    reuse_hit_tokens = sum(req.cached_prefill_tokens for req in requests)
-    effective_prefill_tokens = sum(
-        (
-            req.effective_prefill_tokens
-            if req.effective_prefill_tokens is not None
-            else req.prefill_len
+    reuse_hit_blocks = reuse_miss_blocks = reuse_hit_tokens = (
+        effective_prefill_tokens
+    ) = 0
+    for req in requests:
+        hits, misses, cached, computed = getattr(req, "initial_reuse", None) or (
+            req.reuse_hit_blocks,
+            req.reuse_miss_blocks,
+            req.cached_prefill_tokens,
+            req.effective_prefill_tokens,
         )
-        for req in requests
-    )
+        reuse_hit_blocks += hits
+        reuse_miss_blocks += misses
+        reuse_hit_tokens += cached
+        effective_prefill_tokens += req.prefill_len if computed is None else computed
     total_blocks = reuse_hit_blocks + reuse_miss_blocks
     prefix_cache_hit_rate = reuse_hit_blocks / total_blocks if total_blocks else 0
     return {
