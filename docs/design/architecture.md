@@ -265,7 +265,7 @@ When a connector supplies individual costs, SimPy schedules each media, network 
 The [HBF plugin](../../examples/storage/hbf/README.md) models high-bandwidth flash (HBF) for KV offload through the media interface.
 Device-side HBF configurations remain in the [device catalog](../../data/devices/hbf/).
 The [Mooncake connectors](../guides/kv-storage.md) cover direct peer handoff and distributed cache access through separate configurations.
-This refactor preserves their current behavior and exposes the transfer lifecycle for later storage work.
+A direct peer handoff counts valid KV bytes and deducts a resident prefix once the destination pins its pages.
 
 ## Simulation time, cost and memory
 

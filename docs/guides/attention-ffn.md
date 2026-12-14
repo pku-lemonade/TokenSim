@@ -55,6 +55,9 @@ flowchart LR
 
 ## Communication, memory and variability
 
+With `partial_return` and FFN batching enabled, a positive `ffn_batch_max_tokens` must accommodate at least one `af_block_size` microbatch.
+A zero limit derives the batch capacity from the block size and the number of attention replicas.
+
 | Setting inside `af` | Purpose |
 | --- | --- |
 | `enabled`, `execution_domains` | Enable AFD decode and configure `A`/`F` worker groups and TP/DP/PP/EP layouts (`logical_instances` auto-derive when omitted) |

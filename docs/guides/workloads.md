@@ -27,6 +27,9 @@ tokensim \
 
 See [KV caching, transfer and storage](kv-storage.md) for `hash_ids` prefix reuse and [README.md](../../README.md#workload) for latency targets.
 
+For Qwen JSONL, `--dataset_skip_count` counts nonempty records.
+The loader parses only the selected rows and stops after `--request_count` records when a limit is set.
+
 ## Sessions and routing
 
 A session identifies one conversation across turns.
@@ -108,6 +111,8 @@ At the end of `--agentx_profile_duration`, replay stops admitting new work, drai
 `--sim_time` enforces a hard simulation-time cutoff (`termination_reason=sim_time_limit`).
 
 Results write `agentx_c<concurrency>.json` plus `replay/{events.jsonl,requests.jsonl,cache_windows.jsonl,cache_configuration.json}`.
+After replay consumers finish processing a request, AgentX retains a compact sample for the measured interval.
+Use the replay logs for request details.
 Reported metrics include output token throughput, time to first token (TTFT), inter-token latency (ITL) for multi-token outputs, reciprocal interactivity percentiles (`1 / pXX`), and GPU/CPU/computed prompt-source breakdowns.
 
 ## Observed runtime KV capacity

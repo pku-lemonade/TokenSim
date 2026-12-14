@@ -40,6 +40,10 @@ Uniform caches publish prompt blocks once prompt processing finishes, and `outpu
 Grouped KV caches store multiple page granularities (such as full, sliding-window and compressed-attention groups) and reuse the longest prefix resident across every required group.
 
 Result JSON files report `reuse_hit_blocks`, `reuse_miss_blocks`, `reuse_hit_tokens`, `effective_prefill_tokens` and `prefix_cache_hit_rate`.
+These fields describe the initial prefill admission.
+Decode admission and later recomputation preserve the original counters.
+When one scheduler owns two KV layouts, it can reuse a prompt page on the decode ranks after its copy completes.
+A page generated only in the decode layout stays out of the prefill index until prefill computes a compatible copy.
 
 ## Programmable cache policies
 
@@ -59,6 +63,13 @@ Set `--kv_cache_memory_bytes` to cap per-rank physical KV memory on ordinary wor
 
 Pass a connector file via `--kv_transfer_config` or set `kv_transfer` on the cluster or worker group.
 Explicit worker-group `kv_transfer` blocks take precedence over `--kv_transfer_config`, which overrides the cluster default.
+
+For uniform paged KV, the prefill-to-decode transfer charges the valid tokens missing at the receiver.
+The receiver pins reusable pages and reserves space for the sampled token before the copy.
+A 17-token prompt with one resident 16-token page transfers one token of KV.
+The `transfer_start` record in `pd_transport.lifecycle` reports `receiver_reused_pages` and `transferred_tokens`.
+With a topology-based transfer, each completed flow also reports its ready time and physical resource IDs.
+Blocking peer connectors can deduct a cached prefix only when the receiver can pin it immediately.
 
 | Connector | Role | Layout and media | Timing model |
 | --- | --- | --- | --- |

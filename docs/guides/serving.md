@@ -61,10 +61,22 @@ The [selector rules](../design/architecture.md#rule-resolution-and-validation) a
 A narrower rule wins by set inclusion.
 If two rules overlap without either covering the other, assign the intersection explicitly.
 The compiler reports missing assignments and incompatible splits.
+Set parallelism inside each explicit pool in both Python and the CLI.
+The compiler checks the physical memory budget and the operator families required by `table_only`.
+It checks individual table keys when the scheduler supplies the batch shape.
+Inspect `plan.groups` by worker ID, `plan.budgets` by device index and `plan.page_limits` by pool name and replica index.
+
+Equivalent pool aliases and explicit counts that match the default layer partition share a physical placement.
+Prefill and decode rows can share a batch when their placements agree.
+A complete forward can reuse its cost estimate while the executor schedules each collective against the physical ports it uses.
 
 Use paged attention for mapped prefill/decode handoffs.
 The default connector and `P2PConnector` use the device topology when no endpoint limits are supplied.
 An explicit `pd_endpoint_limits` configures shared bandwidth limits.
+On the default topology, activation copies, KV copies and collectives compete for the same ports.
+A hierarchical collective reserves ports at each participating level for its modeled duration.
+Full-duplex links have independent send and receive lanes.
+Half-duplex links share one lane per endpoint.
 The operation scheduler uses independent replicas and the generic expert backend.
 Keep fused compressed attention and multi-head latent attention (MLA) on a complete forward or a supported [rank protocol](attention-ffn.md).
 
