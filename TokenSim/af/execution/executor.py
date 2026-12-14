@@ -8,9 +8,8 @@ from typing import Any
 import simpy
 
 from TokenSim.af.caching.estimates import ConfigurationOwner, FrozenDict, snapshot
-from TokenSim.af.calibration.host import HostOverheadProfile, runtime_fingerprint
-from TokenSim.af.calibration.routing import RoutingReplay
-from TokenSim.af.calibration.services import OperationServiceProfile
+from .profiles import configure_services
+from .model import validate_boundaries
 from TokenSim.af.communication.resources import AFResourceRegistry
 from TokenSim.af.execution.communication import ExecutorCommunicationMixin
 from TokenSim.af.execution.batching import FFNBatcher
@@ -45,7 +44,7 @@ from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.moe.routing import ExpertRouting
 
 
-class AFExecutor(
+class Executor(
     ExecutorHostMixin,
     ExecutorSubmissionMixin,
     ExecutorIterationMixin,
@@ -82,7 +81,21 @@ class AFExecutor(
         random_seed: int = 0,
         runtime_plan: AFRuntimePlan | None = None,
         transfer_readiness=None,
+        model=None,
+        plan=None,
     ) -> None:
+        self.model = model
+        self.plan = plan
+        self.env = env
+        self.active_iterations = {}
+        self.runtime_plan = runtime_plan
+        self.resources = resources
+        self.trace = trace_recorder
+        self._next_iteration_id = 0
+        if plan is not None and runtime_plan is None:
+            self.cluster_config = cluster_config
+            self.costs = None
+            return
         cluster_config = snapshot(cluster_config)
         # Compiled AFRuntimePlan is already a graph of frozen records/tuples.
         # Share it; copying the entire ownership graph adds startup work only.
@@ -95,7 +108,6 @@ class AFExecutor(
             total_layers,
             hidden_size,
         )
-        self.env = env
         self.cluster_config = cluster_config
         self.compute_provider = compute_provider
         self.transfer_provider = transfer_provider
@@ -107,110 +119,9 @@ class AFExecutor(
         )
         self.total_layers = total_layers
         self.hidden_size = hidden_size
-        self.runtime_plan = runtime_plan
-        self.overhead_profile = None
-        if cluster_config.af.engine_overhead_profile is not None:
-            self.overhead_profile = HostOverheadProfile(
-                cluster_config.af.engine_overhead_profile,
-                expected_runtime=runtime_fingerprint(
-                    runtime_plan,
-                    cluster_config,
-                    worker_configs,
-                    getattr(compute_provider, "hardware", None),
-                ),
-                expected_environment=cluster_config.af.calibration_environment,
-                explicit_costs=cluster_config.af.communication_timing._explicit_cost_fields,
-            )
-            if self.overhead_profile.document["schema_version"] == 4:
-                source = self.overhead_profile.document["device_service_source_id"]
-                hardware = getattr(compute_provider, "hardware", None)
-                if (
-                    getattr(compute_provider, "fallback", None) != "analytical_only"
-                    or hardware is None
-                    or any(
-                        hardware.device(w.hardware).analytical_source_id != source
-                        for w in worker_configs
-                    )
-                ):
-                    raise ConfigurationError(
-                        "CPU API submission costs require matching device-only calibration; old launch assumptions conflict"
-                    )
-            if any(
-                name in self.overhead_profile.document["costs"]
-                for name in ("engine_output_process_us", "engine_runner_bookkeeping_us")
-            ) and not getattr(self, "supports_sampled_token_readback", False):
-                raise ConfigurationError(
-                    "engine output processing requires the whole-model executor"
-                )
-        self.operation_profile = None
-        if cluster_config.af.operation_service_profile is not None:
-            self.operation_profile = OperationServiceProfile(
-                cluster_config.af.operation_service_profile,
-                expected_runtime=runtime_fingerprint(
-                    runtime_plan,
-                    cluster_config,
-                    worker_configs,
-                    getattr(compute_provider, "hardware", None),
-                ),
-                expected_environment=cluster_config.af.calibration_environment,
-                explicit_costs=cluster_config.af.communication_timing._explicit_cost_fields,
-            )
-            if (
-                "sampled_token_readback"
-                in self.operation_profile.document["operations"]
-            ):
-                if not getattr(self, "supports_sampled_token_readback", False):
-                    raise ConfigurationError(
-                        "sampled_token_readback requires the whole-model executor"
-                    )
-                if getattr(compute_provider, "fallback", None) != "analytical_only":
-                    raise ConfigurationError(
-                        "sampled_token_readback requires audited analytical_only compute coverage"
-                    )
-            if any(
-                name in self.operation_profile.document["operations"]
-                for name in ("a_input_prepare", "a_attention_metadata")
-            ):
-                if getattr(compute_provider, "fallback", None) != "analytical_only":
-                    raise ConfigurationError(
-                        "a_input_prepare requires audited analytical_only compute coverage"
-                    )
-                if (
-                    self.overhead_profile is not None
-                    and "a_step_prepare_us" in self.overhead_profile.document["costs"]
-                ):
-                    raise ConfigurationError(
-                        "duplicate operation/host profile coverage: a_input_prepare"
-                    )
-            if (
-                "f_dp_metadata" in self.operation_profile.document["operations"]
-                and self.overhead_profile is not None
-                and "f_step_prepare_us" in self.overhead_profile.document["costs"]
-            ):
-                raise ConfigurationError(
-                    "duplicate operation/host profile coverage: f_dp_metadata"
-                )
-        timing = cluster_config.af.communication_timing
-        self.routing_replay = None
-        if cluster_config.af.routing_replay is not None:
-            self.routing_replay = RoutingReplay(
-                cluster_config.af.routing_replay,
-                expected_runtime=runtime_fingerprint(
-                    runtime_plan,
-                    cluster_config,
-                    worker_configs,
-                    getattr(compute_provider, "hardware", None),
-                ),
-                expected_environment=cluster_config.af.calibration_environment,
-            )
-        if runtime_plan is None and (
-            timing.a_step_prepare_us
-            or timing.f_step_prepare_us
-            or timing.native_control_enabled
-        ):
-            raise ConfigurationError(
-                "fixed step preparation requires a compiled AF runtime plan"
-            )
+        configure_services(self, worker_configs)
+        if self.model is not None:
+            validate_boundaries(self)
         # This callback supplies invocation events, not cached service times.
         self.transfer_readiness = transfer_readiness
         self._validate_provider_dtype_contract()
@@ -238,8 +149,6 @@ class AFExecutor(
             else None
         )
         self._links = {link.name: link for link in cluster_config.af.links}
-        self._next_iteration_id = 0
-        self.active_iterations: dict[int, AFIteration] = {}
         self._fused_combines = {}
         self.active_stages: dict[tuple[int, int, str], dict[str, object]] = {}
         self._compute_resource_bindings = {}
@@ -254,6 +163,12 @@ class AFExecutor(
         self.transport_effects = AFTransportEffects(self)
         self.ffn_batcher = FFNBatcher(self)
         self.owner_windows = {}
+
+    def execute(self, worker, requests):
+        """Submit one scheduler batch with the phase bindings compiled for this run."""
+        from TokenSim.execution.batch import execute_batch
+
+        return execute_batch(self, worker, requests)
 
     def _effective_dtypes(self, link_name: str) -> dict[str, str]:
         cached = self._effective_dtype_bindings.get(link_name)
@@ -324,8 +239,6 @@ class AFExecutor(
         total_layers: int,
         hidden_size: int,
     ) -> None:
-        if not cluster_config.af.enabled:
-            raise ConfigurationError("AFExecutor requires af.enabled=true")
         missing = []
         if compute_provider is None:
             missing.append("compute latency provider")

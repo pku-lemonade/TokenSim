@@ -140,7 +140,7 @@ class RuntimePlannerAndSummaryTest(unittest.TestCase):
         for operation in ("af_a_to_f", "af_f_to_a"):
             stages = {
                 event.logical_stage_id
-                for event in engine.af_executor.trace.events
+                for event in engine.executor.trace.events
                 if event.operation == operation
             }
             self.assertEqual(len(stages), 4)

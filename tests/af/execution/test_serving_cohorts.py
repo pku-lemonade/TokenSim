@@ -10,10 +10,12 @@ import simpy
 from TokenSim.af.communication.endpoints import EndpointResources
 from TokenSim.af.factory import build_model_runtime
 from TokenSim.af.runtime.compiler import compile_af_runtime_plan
-from TokenSim.af.serving.handoff import execute_handoff, plan_handoff
-from TokenSim.af.serving.metrics import steady_metrics
-from TokenSim.af.serving.service import AFService
-from TokenSim.errors import ConfigurationError
+from TokenSim.workload.cohorts.handoff import execute_handoff, plan_handoff
+from TokenSim.workload.cohorts.metrics import steady_metrics
+from TokenSim.workload.cohorts import Cohort
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.llm.llm_request import Request
+from TokenSim.workload.session import Session
 from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 
@@ -49,7 +51,7 @@ class CohortServingTest(unittest.TestCase):
             placement=placement,
         )
         env = simpy.Environment()
-        service = AFService(env, runtime)
+        service = Cohort(env, runtime)
         sessions = [
             service.admit(i, 0, maximum_context=16, current_context=8) for i in range(2)
         ]
@@ -91,15 +93,12 @@ class CohortServingTest(unittest.TestCase):
         transfer = FixedTransferProvider(0, 0)
         transfer.operation_durations["af_pipeline_handoff"] = 0.1
         transfer.placement = placement
-        service = AFService(
-            env, runtime, providers=(FixedComputeProvider(1, 1), transfer)
-        )
+        service = Cohort(env, runtime, providers=(FixedComputeProvider(1, 1), transfer))
         events = []
 
         def stream(session):
             for _ in range(3):
                 yield from service.forward([session])
-                session.generated += 1
                 events.append(dict(time=env.now, tokens=1, phase="decode"))
 
         sessions = [
@@ -153,9 +152,36 @@ class CompletePrefillTest(unittest.TestCase):
             doc, hardware=hardware, model=hardware.model("TestModel")
         )
         env = simpy.Environment()
-        service = AFService(env, runtime)
+        service = Cohort(env, runtime)
         session = service.admit(0, 0, maximum_context=24, current_context=16)
         return env, service, session
+
+    def test_completion_owns_the_reservation_and_cancellation_keeps_progress(self):
+        env, cohort, request = self.service()
+        cohort.release(request)
+        with self.assertRaisesRegex(ConfigurationError, "not resident"):
+            cohort.release(request)
+        identity = Session("turns")
+        req = cohort.admit(
+            1, 0, maximum_context=20, current_context=16, session=identity
+        )
+        self.assertIsInstance(req, Request)
+        self.assertIs(req.session, identity)
+        pending = env.process(cohort.forward([req]))
+        env.run(until=1e-12)
+        with self.assertRaisesRegex(SimulationStateError, "pending forward"):
+            cohort.release(req)
+        pending.interrupt()
+        with self.assertRaises(simpy.Interrupt):
+            env.run(until=pending)
+        self.assertEqual(req.num_computed_tokens, 16)
+        self.assertEqual(req.generation_idx, 0)
+        self.assertFalse(cohort.executor.active_iterations)
+        self.assertFalse(
+            any(r.count for r in cohort.executor.resources.compute_slots.values())
+        )
+        cohort.release(req)
+        self.assertFalse(cohort.requests)
 
     def test_chunks_skip_output_head_and_use_no_af_providers(self):
         env, service, session = self.service()
@@ -195,7 +221,7 @@ class CompletePrefillTest(unittest.TestCase):
                     service.forward([session], phase="prefill", query_tokens=2)
                 )
             )
-        self.assertEqual(session.cached_context, 20)
+        self.assertEqual(session.num_computed_tokens, 20)
         self.assertTrue(logits_queries)
         self.assertGreater(
             sum(
@@ -236,7 +262,7 @@ class CompletePrefillTest(unittest.TestCase):
                 forward.interrupt()
                 with self.assertRaises(simpy.Interrupt):
                     env.run(until=forward)
-                self.assertEqual(session.cached_context, 16)
+                self.assertEqual(session.num_computed_tokens, 16)
                 self.assertEqual(service.memory.leases[0].current_context, 16)
                 self.assertFalse(registry.scheduler.waiters)
                 for resource in service.executor.resources.compute_slots.values():
@@ -287,7 +313,7 @@ class HandoffTest(unittest.TestCase):
             env, {"af-net": "test", "cross": "test", "replication": "test"}, identities
         )
         source, target = [
-            AFService(env, runtime, communication=resources) for runtime in runtimes
+            Cohort(env, runtime, communication=resources) for runtime in runtimes
         ]
         return env, hardware, resources, source, target
 
@@ -330,14 +356,15 @@ class HandoffTest(unittest.TestCase):
                 resources=resources,
                 identity=(1,),
                 target=target,
-                target_session=after,
+                target_request=after,
                 context=20,
                 events=events,
             )
         )
-        self.assertEqual(after.cached_context, 16)
+        self.assertEqual(after.num_computed_tokens, 16)
         env.run()
-        self.assertEqual(after.cached_context, 20)
+        self.assertEqual(after.num_computed_tokens, 20)
+        self.assertEqual(after.context_len, 20)
         self.assertFalse(resources.scheduler.owners)
 
         env2, hw2, res2, src2, dst2 = self.services(kv_heads=1)
@@ -362,7 +389,7 @@ class HandoffTest(unittest.TestCase):
                 resources=res2,
                 identity=(1,),
                 target=dst2,
-                target_session=t_session,
+                target_request=t_session,
                 context=20,
                 events=rep_events,
             )

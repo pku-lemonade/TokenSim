@@ -11,7 +11,7 @@ from unittest.mock import patch
 import simpy
 
 from TokenSim.af.communication.resources import AFResourceRegistry
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.planning.batching import AFBlock
 from TokenSim.af.planning.dag import AFExecutionDAG
 from TokenSim.af.planning.nodes import ExecutionNode, RankLocalWork
@@ -66,7 +66,7 @@ def run_case(
     )
     cluster.af.transfer_topology_mode = "flat_link"
     env = simpy.Environment()
-    executor = AFExecutor(
+    executor = Executor(
         env,
         cluster,
         cluster.workers(),
@@ -201,7 +201,7 @@ def subgroup_fixture(*, flat=False, cache=True, timing=False, compute=None):
     provider = TopologyAFTransferProvider(
         hardware, cluster, workers, placement, fallback="analytical_only"
     )
-    executor = AFExecutor(
+    executor = Executor(
         simpy.Environment(),
         cluster,
         workers,

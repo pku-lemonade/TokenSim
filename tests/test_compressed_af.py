@@ -17,7 +17,7 @@ from TokenSim.af.providers.operator_table import (
 )
 from TokenSim.af.runtime.admission import ResidentKV, rank_kv_bytes
 from TokenSim.af.runtime.compressed import compressed_layout
-from TokenSim.af.serving.service import AFService
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.weight_memory import packed_weight_memory
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.package import OperatorDataPackage, SourceRecord
@@ -106,7 +106,7 @@ class CompressedAFTests(unittest.TestCase):
     def test_engine_defaults_to_activation_precision_for_fp8_weights(self):
         from types import SimpleNamespace
         from unittest.mock import patch
-        from TokenSim.llm.engine.af import AFEngineMixin
+        from TokenSim.llm.engine.workers import initialize_workers
 
         class CompilationReached(Exception):
             pass
@@ -126,11 +126,11 @@ class CompressedAFTests(unittest.TestCase):
             ),
         )
         with patch(
-            "TokenSim.llm.engine.af.compile_af_runtime_plan",
+            "TokenSim.llm.engine.workers.compile_af_runtime_plan",
             side_effect=CompilationReached,
         ) as compile_plan:
             with self.assertRaises(CompilationReached):
-                AFEngineMixin._initialize_workers(
+                initialize_workers(
                     engine,
                     None,
                     [SimpleNamespace(capabilities=["prefill"])],
@@ -322,19 +322,29 @@ class CompressedAFTests(unittest.TestCase):
 
     def test_split_prefill_decode_and_lease_release(self):
         env = simpy.Environment()
-        service = AFService(env, self.runtime, trace=True)
+        service = Cohort(env, self.runtime, trace=True)
         session = service.admit(0, 0, maximum_context=8, current_context=0)
 
         def run():
-            yield from service.forward(
+            iteration = yield from service.forward(
                 [session], phase="prefill", query_tokens=4, context=4
             )
+            block = iteration.blocks[0]
+            self.assertEqual((iteration.phase, block.phase), ("prefill", "prefill"))
+            self.assertEqual((block.query_offsets, block.query_lengths), ((0,), (4,)))
+            route = block.routing_snapshots[0].assignments[0]
+            # Seed 42 and token zero select expert 43 during prefill, 42 during decode.
+            self.assertEqual((route.phase, route.expert_id), ("prefill", 43))
+            self.assertTrue(all(e.phase == "prefill" for e in service.trace.events))
+            self.assertFalse(session.needs_recompute)
+            self.assertEqual(session.generation_idx, 1)
             yield from service.forward([session], phase="decode", context=5)
+            self.assertEqual(session.generation_idx, 2)
             service.release(session)
 
         env.process(run())
         env.run()
-        self.assertEqual(len(service.completed_passes), 2)
+        self.assertEqual(service.completed_passes, 2)
         self.assertFalse(service.memory.leases)
         modules = [
             e
@@ -361,7 +371,7 @@ class CompressedAFTests(unittest.TestCase):
         )
 
     def test_tp_residual_collective_preserves_all_hyper_channels(self):
-        from TokenSim.af.execution.model import ModelAFExecutor
+        from TokenSim.af.execution.executor import Executor
         from TokenSim.af.providers.operator_table import (
             build_operator_table_af_providers,
         )
@@ -377,7 +387,7 @@ class CompressedAFTests(unittest.TestCase):
             fallback="analytical_only",
         )
         env = simpy.Environment()
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             runtime.cluster,
             runtime.workers,
@@ -473,7 +483,7 @@ class CompressedAFTests(unittest.TestCase):
             operator_backend="vllm",
         )
         env = simpy.Environment()
-        service = AFService(env, rt, providers=providers)
+        service = Cohort(env, rt, providers=providers)
         session = service.admit(0, 0, maximum_context=1, current_context=0)
         env.process(service.forward([session], phase="prefill"))
         env.run()

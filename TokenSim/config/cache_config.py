@@ -35,6 +35,9 @@ class CacheConfig:
         runtime_memory_profile=None,
         runtime_memory_context=None,
         kv_cache_memory_bytes: int | None = None,
+        placement_budget=None,
+        pipeline_layer_counts=None,
+        page_limit=None,
     ):
         self.block_size: int = block_size
         self.device = device
@@ -57,18 +60,13 @@ class CacheConfig:
             )
 
         self.total_num_layers = model.num_layers
-        self.num_layers_per_rank = stage_layer_count(
+        self._layer_ids = stage_layer_range(
             model.num_layers,
             self.parallel_config.pipeline_parallel_size,
             self.rank_info.pp_rank,
+            pipeline_layer_counts,
         )
-        first_layer = sum(
-            stage_layer_count(
-                model.num_layers, self.parallel_config.pipeline_parallel_size, stage
-            )
-            for stage in range(self.rank_info.pp_rank)
-        )
-        self._layer_ids = range(first_layer, first_layer + self.num_layers_per_rank)
+        self.num_layers_per_rank = len(self._layer_ids)
         self.num_kv_heads = model.num_key_value_heads
         self.local_kv_heads = local_kv_heads(
             self.num_kv_heads,
@@ -216,7 +214,14 @@ class CacheConfig:
                     self.num_layers_per_rank * replicated * (1 - 1 / tp) * weight_bytes
                 )
 
-        self.reserved_bytes = device.memory_reserved_bytes.value
+        if placement_budget is not None:
+            self.model_param_size = placement_budget.weights
+            self.size_per_token = placement_budget.kv_per_token
+            self.reserved_bytes = (
+                device.memory_reserved_bytes.value + placement_budget.workspace
+            )
+        else:
+            self.reserved_bytes = device.memory_reserved_bytes.value
         if self.hybrid_layout is not None:
             self.physical_slot_bytes = self.hybrid_layout.physical_slot_bytes
             self.num_gpu_blocks = (
@@ -238,6 +243,8 @@ class CacheConfig:
                 max(0.0, device.memory_capacity_bytes.value - self.reserved_bytes)
                 * usable_memory_fraction
             )
+            if placement_budget is not None:
+                capacity = placement_budget.weights + placement_budget.available
             self.usable_memory_bytes = capacity
             if capacity <= self.model_param_size:
                 raise ConfigurationError(
@@ -248,13 +255,19 @@ class CacheConfig:
             # Host swap remains bounded; native offload has a separate budget.
             self.num_cpu_blocks = int(
                 min(32768, _HOST_SWAP_BYTES / self.size_per_token // self.block_size)
+                if self.size_per_token
+                else 0
             )
             self.num_gpu_blocks = int(
                 (capacity - self.model_param_size)
                 / self.size_per_token
                 // self.block_size
+                if self.size_per_token
+                else 0
             )
             self.physical_slot_bytes = int(self.size_per_token * self.block_size)
+            if page_limit is not None:
+                self.num_gpu_blocks = page_limit
         if kv_cache_capacity_tokens_per_dp_rank is not None:
             if kv_cache_capacity_tokens_per_dp_rank <= 0:
                 raise ConfigurationError("KV cache capacity override must be positive")
@@ -262,7 +275,9 @@ class CacheConfig:
                 kv_cache_capacity_tokens_per_dp_rank // self.block_size
             )
 
-        if kv_cache_memory_bytes is not None:
+        if page_limit is not None and self.num_gpu_blocks > page_limit:
+            raise ConfigurationError("KV capacity exceeds physical page limit")
+        if kv_cache_memory_bytes is not None and self.physical_slot_bytes:
             from TokenSim.config.validation import integer
 
             integer(kv_cache_memory_bytes, "physical KV byte budget", minimum=1)

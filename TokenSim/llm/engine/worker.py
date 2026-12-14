@@ -30,7 +30,7 @@ from TokenSim.llm.llm_scheduler import (
 from TokenSim.parallel import ParallelCommunicator
 from TokenSim.moe import MoEModelConfig, ExpertPlacement
 from TokenSim.config.model_config import ModelSpec
-from .af_worker import bind_af_worker
+from .bindings import bind_worker
 from .worker_step import accept_requests, execute_worker_step, update_worker_status
 from .messages import (
     Task,
@@ -89,7 +89,7 @@ class LLMWorker(Worker):
         self.execution_domain = worker_config.execution_domain
         self.moe_config = moe_config or model_spec.moe
         self.expert_placement = expert_placement
-        bind_af_worker(self, worker_config, runtime_bindings, runtime_state)
+        bind_worker(self, worker_config, runtime_bindings, runtime_state)
         self.global_rank = self.rank_info.global_rank
         self.tp_rank = self.rank_info.tp_rank
         self.pp_rank = self.rank_info.pp_rank
@@ -128,6 +128,7 @@ class LLMWorker(Worker):
             raise ConfigurationError(
                 "Physical KV byte budget requires ordinary serving workers"
             )
+        plan = getattr(engine, "plan", None)
         self.cache_config = cache_config_override or CacheConfig(
             self.block_size,
             self.device,
@@ -137,6 +138,15 @@ class LLMWorker(Worker):
             expert_placement=self.expert_placement,
             usable_memory_fraction=config.gpu_memory_utilization,
             kv_cache_memory_bytes=config.kv_cache_memory_bytes,
+            placement_budget=plan.budgets.get(self.device_index) if plan else None,
+            pipeline_layer_counts=(
+                plan.deployment.pools[self.name].layer_counts
+                if plan and plan.budgets
+                else None
+            ),
+            page_limit=(
+                plan.page_limits.get((self.name, self.dp_rank)) if plan else None
+            ),
             max_num_batched_tokens=config.max_num_batched_tokens
             or DEFAULT_MAX_NUM_BATCHED_TOKENS,
             max_num_seqs=config.max_num_seqs,

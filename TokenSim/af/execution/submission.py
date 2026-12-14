@@ -7,7 +7,8 @@ from typing import Any
 
 from TokenSim.af.planning.batching import (
     AFIteration,
-    validate_decode_requests,
+    request_work,
+    validate_submission,
     request_batches,
 )
 from TokenSim.errors import ConfigurationError
@@ -21,14 +22,29 @@ class ExecutorSubmissionMixin:
     ) -> AFIteration:
         if self.plan_builder is None:
             raise ConfigurationError("AF submission requires a compiled runtime plan")
-        validate_decode_requests(requests)
+        requests = tuple(requests)
+        phase = validate_submission(requests)
+        if (
+            self.model is not None
+            and self.model.attention_type == "mla"
+            and any(getattr(request, "needs_recompute", False) for request in requests)
+        ):
+            work = tuple(request_work(request) for request in requests)
+            lengths = {request.context_len for request in requests}
+            if len(lengths) != 1 or any(
+                item.offset != 0 or item.queries != request.context_len
+                for request, item in zip(requests, work)
+            ):
+                raise ConfigurationError(
+                    "MLA supports only full equal-length, unchunked recomputation"
+                )
         self.native_batches.check()
         self.layer_barrier.check()
         request_batches(requests, self.cluster_config.af.af_block_size)
         if self.operation_profile is not None:
-            self.operation_profile.validate_workload(requests, "decode")
+            self.operation_profile.validate_workload(requests, phase)
         if self.overhead_profile is not None:
-            self.overhead_profile.validate_workload(requests, "decode")
+            self.overhead_profile.validate_workload(requests, phase)
         link = self.cluster_config.af_link
         source_group = self.resources.group_for_worker(source_a_worker_id)
         if source_group != link.attention_group:

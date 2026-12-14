@@ -220,6 +220,11 @@ class ExecutorIterationMixin:
                 done_event.succeed()
 
     def _run_block(self, block: AFBlock):
+        if self.model is not None:
+            from .model import run_model_block
+
+            yield from run_model_block(self, block)
+            return
         link = self._links[block.link_name]
         for layer_id in range(self.total_layers):
             handoff = self._pipeline_handoff(block, layer_id)

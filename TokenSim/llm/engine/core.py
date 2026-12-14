@@ -11,7 +11,8 @@ from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.kv_transfer import ConnectorStats
 from TokenSim.hardware import HardwareContext
-from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.deployment import Deployment
+from TokenSim.deployment.compiler import compile_plan
 from TokenSim.llm.llm_request import Request, RequestStatus
 from TokenSim.placement import (
     BalancedLoadWorkerPool,
@@ -24,13 +25,14 @@ from TokenSim.moe import build_expert_placement
 from TokenSim.config.model_config import ModelSpec
 from .messages import Task, Worker, RequestCompletionDebugPrinter
 from .worker import LLMWorker
-from .af import AFEngineMixin
+from .workers import initialize_workers
+from TokenSim.af.trace.metrics import summarize_iteration
 from .replicas import validate_layouts, validate_request_capacity
 
 logger = logging.getLogger(__name__)
 
 
-class LLMEngine(AFEngineMixin, Worker):
+class LLMEngine(Worker):
     def __init__(
         self,
         env: simpy.Environment,
@@ -44,6 +46,7 @@ class LLMEngine(AFEngineMixin, Worker):
         af_compute_provider=None,
         af_transfer_provider=None,
         af_dtype: str | None = None,
+        plan=None,
     ):
         config = config or SimulationConfig()
         if config.dp_lockstep and cluster_config.af.enabled:
@@ -86,11 +89,17 @@ class LLMEngine(AFEngineMixin, Worker):
             config,
             kv_transfer_config,
         )
-        self.placement = build_topology_placement(
-            cluster_config, worker_configs, hardware
+        self.plan = plan or compile_plan(
+            model_spec,
+            Deployment.from_cluster(cluster_config),
+            hardware=hardware,
+            config=config,
+            parallel=self.parallel_config,
         )
+        self.placement = self.plan.topology
         self.cluster_config = cluster_config
-        self._initialize_workers(
+        initialize_workers(
+            self,
             kv_transfer_config,
             worker_configs,
             af_compute_provider,
@@ -102,7 +111,7 @@ class LLMEngine(AFEngineMixin, Worker):
             [
                 worker
                 for worker in self.request_workers
-                if self._worker_supports_phase(worker, "prefill")
+                if worker.role in ("hybrid", "prefill")
                 if self._is_schedulable_worker(worker)
             ],
             pool_type_map[config.prefill_worker_pool_type],
@@ -111,7 +120,7 @@ class LLMEngine(AFEngineMixin, Worker):
             [
                 worker
                 for worker in self.request_workers
-                if self._worker_supports_phase(worker, "decode")
+                if worker.role in ("hybrid", "decode")
                 if self._is_schedulable_worker(worker)
             ],
             pool_type_map[config.decode_worker_pool_type],
@@ -201,6 +210,12 @@ class LLMEngine(AFEngineMixin, Worker):
         if self.dp_coordinator is not None:
             self.dp_coordinator.reset_stats()
         seen_mooncake_stats: set[int] = set()
+        for worker in self.workers:
+            if hasattr(worker, "operation_resolver"):
+                from TokenSim.latency.operator_table.stats import OperatorStats
+
+                worker.operation_resolver.stats = OperatorStats()
+                worker.missing_report = worker.operation_resolver.stats.missing
         for worker in self.request_workers:
             worker.preempted_cnt = 0
             stats = getattr(worker.scheduler, "stats", None)
@@ -336,3 +351,29 @@ class LLMEngine(AFEngineMixin, Worker):
         from TokenSim.kv_transfer.transport.legacy import dispatch_legacy_handoff
 
         dispatch_legacy_handoff(self, sender, requests)
+
+    def attach_trace(self, session):
+        if self.af_runtime_plan is not None:
+            self.executor.trace_observer = session.af
+            self.executor.trace.event_transform = session.af.record
+
+    def record_af_iteration(self, iteration) -> None:
+        """Keep aggregates here; complete trace events remain owned by the recorder."""
+        if iteration.run_phase == "warmup":
+            self.af_warmup_iteration_count += 1
+        else:
+            self.af_iteration_count += 1
+            if self.executor.trace.enabled:
+                self.af_iteration_summaries.append(
+                    dict(
+                        summarize_iteration(self.executor.trace, iteration),
+                        run_phase=iteration.run_phase,
+                    )
+                )
+        if self.trace_session is not None:
+            self.trace_session.af.finish(iteration)
+
+    def af_runtime_summary(self):
+        if self.af_runtime_plan is None:
+            return None
+        return self.af_runtime_plan.summary(self.af_replica_block_managers)

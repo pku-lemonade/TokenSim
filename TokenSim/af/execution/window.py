@@ -23,7 +23,7 @@ def run_admitted_block(executor, block, slots):
                     iteration_id=block.iteration_id,
                     block_id=block.block_id,
                     layer_id=-1,
-                    phase="decode",
+                    phase=block.phase,
                     event_type="synchronize",
                     operation="microbatch_admission",
                     resource_id=(

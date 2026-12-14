@@ -329,8 +329,9 @@ class ClusterConfig(ClusterTopologyMixin, ClusterDomainValidationMixin):
 
             return assign_domain_ranks(self, workers, effective_config)
         if not self.af.enabled:
-            validate_worker_count(len(workers), effective_config)
-            for global_rank, worker in enumerate(workers):
+            owners = [w for w in workers if w.capabilities != ("compute",)]
+            validate_worker_count(len(owners), effective_config)
+            for global_rank, worker in enumerate(owners):
                 worker.rank_info = ParallelRankInfo.from_global_rank(
                     global_rank,
                     effective_config,

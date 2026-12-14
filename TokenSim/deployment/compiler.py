@@ -1,0 +1,236 @@
+"""Resolve pool ownership once and bind it to the physical worker inventory."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Mapping
+
+from TokenSim.config.cache_config import local_kv_heads
+from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware import HardwareContext
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.hardware.topology import TopologyPlacement
+from TokenSim.model import ModelSpec
+from .definition import Deployment
+from .tensors import Budget, Instruction, budgets, instructions
+from .placement import Placement, LayerBindings
+
+
+@dataclass(frozen=True, slots=True)
+class PhasePlan:
+    layers: LayerBindings
+    owner: str
+    kv_pools: frozenset[str]
+    # A dedicated owner can issue a whole forward as a single timed operation.
+    whole_forward: bool
+    steps: tuple[tuple[Instruction, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionPlan:
+    deployment: Deployment
+    placement: Placement
+    cluster: ClusterConfig
+    topology: TopologyPlacement
+    worker_ids: Mapping[int, int]
+    prefill: PhasePlan
+    decode: PhasePlan
+    budgets: Mapping[int, Budget]
+    page_limits: Mapping[tuple[str, int], int]
+
+    @property
+    def disaggregated(self):
+        return self.prefill.owner != self.decode.owner
+
+    @property
+    def local_handoff(self):
+        return (
+            not self.disaggregated
+            and self.prefill.kv_pools | self.decode.kv_pools != {self.prefill.owner}
+        )
+
+    @property
+    def uses_operations(self):
+        return not (self.prefill.whole_forward and self.decode.whole_forward)
+
+
+def _phase(layers, pools):
+    if not layers:
+        raise ConfigurationError(
+            "serving requires placement for both prefill and decode"
+        )
+    owner = next(b.pool for b in layers[0] if b.operation.kv is not None)
+    single = all(b.pool == owner for group in layers for b in group)
+    whole = single and pools[owner].layer_counts is None
+    templates = {}
+    for layer in layers:
+        if id(layer) not in templates:
+            templates[id(layer)] = instructions(layer)
+    return PhasePlan(
+        layers,
+        owner,
+        frozenset(b.pool for group in layers for b in group if b.operation.kv),
+        whole,
+        tuple(templates[id(layer)] for layer in layers),
+    )
+
+
+def _inventory(deployment, prefill, decode, hardware):
+    """Assign scheduling ranks and give each physical device one worker ID."""
+    spec = deployment.hardware
+    prompt = deployment.pools[prefill.owner]
+    token = deployment.pools[decode.owner]
+    network = spec.network
+    if not network:
+        if spec.topology:
+            network = hardware.topology(spec.topology).levels[-1].link
+        else:
+            device = hardware.device(spec.device_at(0))
+            network = device.scale_up_link or device.host_link
+    hardware.link(network)
+
+    groups = []
+    used = set()
+
+    def bind(pool, role, *, shared=False):
+        indices = list(pool.devices)
+        if used.intersection(indices):
+            raise ConfigurationError(
+                "prefill and decode scheduler pools overlap; use one shared pool for shared KV owners"
+            )
+        used.update(indices)
+        groups.append(
+            WorkerGroupConfig(
+                name=pool.name,
+                role=role,
+                num_workers=len(indices),
+                hardware=[spec.device_at(i) for i in indices],
+                device_indices=indices,
+                parallel_config=None if shared else pool.parallel,
+            )
+        )
+
+    same = prompt.name == token.name
+    if same:
+        bind(prompt, "hybrid", shared=True)
+    else:
+        bind(prompt, "prefill")
+        bind(token, "decode")
+    others = sorted(
+        {i for pool in deployment.pools.values() for i in pool.devices} - used
+    )
+    if others:
+        groups.append(
+            WorkerGroupConfig(
+                name=(
+                    "compute"
+                    if "compute" not in (prompt.name, token.name)
+                    else "auxiliary"
+                ),
+                capabilities=("compute",),
+                num_workers=len(others),
+                hardware=[spec.device_at(i) for i in others],
+                device_indices=others,
+            )
+        )
+    return ClusterConfig(
+        num_workers=sum(g.num_workers for g in groups),
+        networks={"net1": network},
+        topology=spec.topology,
+        worker_groups=groups,
+        parallel_config=prompt.parallel if same else None,
+    )
+
+
+def compile_plan(
+    model: ModelSpec,
+    deployment: Deployment,
+    *,
+    hardware: HardwareContext | None = None,
+    config: SimulationConfig | None = None,
+    parallel=None,
+) -> ExecutionPlan:
+    """Compile static bindings. Replica choice and routing stay dynamic."""
+    hardware = hardware or HardwareContext.load()
+    config = config or SimulationConfig()
+    original_cluster = deployment.cluster
+    if (
+        original_cluster is not None
+        and parallel is not None
+        and parallel != original_cluster.effective_parallel_config()
+    ):
+        effective = replace(original_cluster, parallel_config=parallel)
+        deployment = Deployment.from_cluster(effective)
+    resolved = deployment.resolve(model)
+    prefill = _phase(resolved.prefill, deployment.pools)
+    decode = _phase(resolved.decode, deployment.pools)
+    cluster = original_cluster or _inventory(deployment, prefill, decode, hardware)
+    workers = cluster.workers(parallel)
+    topology = build_topology_placement(cluster, workers, hardware)
+    for worker in workers:
+        hardware.device(worker.hardware)
+    ids = {
+        i if deployment.cluster is not None else worker.device_index: i
+        for i, worker in enumerate(workers)
+    }
+    memory, limits = {}, {}
+    if deployment.cluster is None and not (
+        prefill.whole_forward and decode.whole_forward
+    ):
+        memory, limits = budgets(model, deployment, (prefill, decode), hardware, config)
+    plan = ExecutionPlan(
+        deployment,
+        resolved,
+        cluster,
+        topology,
+        MappingProxyType(ids),
+        prefill,
+        decode,
+        MappingProxyType(memory),
+        MappingProxyType(limits),
+    )
+    if deployment.cluster is None:
+        _validate_operations(plan, model, config)
+    return plan
+
+
+def _validate_operations(plan, model, config):
+    for name, pool in plan.deployment.pools.items():
+        if pool.ep > 1 and not model.is_moe:
+            raise ConfigurationError(f"pool {name!r} uses experts on a dense model")
+    for phase in (plan.prefill, plan.decode):
+        for index, bindings in enumerate(phase.layers):
+            for b in bindings:
+                pool = plan.deployment.pools[b.pool]
+                if b.operation.name in ("qkv_proj", "attention_kernel", "o_proj"):
+                    if b.operation.name != "o_proj" and model.attention_type != "mla":
+                        local_kv_heads(
+                            model.attention_geometry(index).num_key_value_heads, pool.tp
+                        )
+                    if model.num_attention_heads % pool.tp:
+                        raise ConfigurationError(
+                            f"{b.rule.selector} layer {index} attention heads must divide across TP ranks"
+                        )
+                    if (
+                        b.operation.kv
+                        and pool.dp != plan.deployment.pools[phase.owner].dp
+                    ):
+                        raise ConfigurationError(
+                            f"{b.rule.selector} layer {index} KV owners require matching replica counts"
+                        )
+    if plan.uses_operations:
+        if config.dp_lockstep:
+            raise ConfigurationError(
+                "operation queues require independent replica scheduling"
+            )
+        if model.components or model.attention_type == "mla":
+            raise ConfigurationError(
+                "split fused attention requires a supported module decomposition"
+            )
+        if config.moe_execution.backend != "generic":
+            raise ConfigurationError(
+                "split expert operations require an unfused cost source"
+            )

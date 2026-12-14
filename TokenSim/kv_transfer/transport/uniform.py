@@ -4,6 +4,7 @@ import math
 
 from TokenSim.errors import ConfigurationError
 from .lifecycle import EndpointHandoff
+from TokenSim.deployment.tensors import Copy, kv_transfers
 
 
 class PDHandoff(EndpointHandoff):
@@ -18,7 +19,7 @@ class PDHandoff(EndpointHandoff):
         if engine.config.batching != "paged-attn":
             raise ConfigurationError("Endpoint P/D transport requires paged-attn")
         workers = engine.request_workers
-        if any(
+        if not _mapped(engine) and any(
             not w.af_runtime_bindings
             and (
                 w.parallel_config.tensor_parallel_size != 1
@@ -80,6 +81,15 @@ class PDHandoff(EndpointHandoff):
 
     def _payloads(self, job):
         target = job["target"]
+        source = job["sender"]
+        if _mapped(self.engine):
+            return kv_transfers(
+                self.engine.plan,
+                self.engine.model_spec,
+                source.dp_rank,
+                target.dp_rank,
+                len(job["blocks"]) * target.block_size,
+            )
         manager = target.scheduler.block_manager
         if not hasattr(manager, "rank_keys"):
             size = int(
@@ -87,7 +97,7 @@ class PDHandoff(EndpointHandoff):
                 * target.block_size
                 * target.cache_config.size_per_token
             )
-            return [(target.id, size)]
+            return [Copy(source.id, target.id, size)]
         workers = {
             w.physical_worker_ref.identity: w.id
             for w in self.engine.workers
@@ -97,7 +107,9 @@ class PDHandoff(EndpointHandoff):
         for key in manager.rank_keys:
             binding = self.engine.af_runtime_plan.binding(*key)
             size = len(job["blocks"]) * binding.kv_partition.bytes_per_block
-            payloads.append((workers[binding.physical_identity], int(size)))
+            payloads.append(
+                Copy(source.id, workers[binding.physical_identity], int(size))
+            )
         return payloads
 
     def _transfer(self, job):
@@ -118,13 +130,12 @@ class PDHandoff(EndpointHandoff):
         destination.reserve_gpu_blocks(job["count"])
         destination.transfer_reservations[req.id] = job["count"]
         job["reserved"] = job["count"]
-        source = job["sender"]
         payloads = self._payloads(job)
-        bytes_ = sum(size for _, size in payloads)
+        bytes_ = sum(item.nbytes for item in payloads)
         self._record(
             job, "transfer_start", bytes=bytes_, receiver_reserved_blocks=job["count"]
         )
-        yield from self._copy(source.id, payloads)
+        yield from self._copy(payloads)
         self._unpin(job)
         if req.cancel_requested:
             self._finish_cancel(job)
@@ -164,6 +175,11 @@ class PDHandoff(EndpointHandoff):
         )
 
 
+def _mapped(engine):
+    plan = getattr(engine, "plan", None)
+    return plan is not None and plan.deployment.cluster is None and plan.disaggregated
+
+
 def build_pd_handoff(engine, kv_config):
     specification = kv_config.kv_connector_extra_config.get("pd_endpoint_limits")
     if specification is not None and kv_config.kv_connector not in {
@@ -173,6 +189,13 @@ def build_pd_handoff(engine, kv_config):
         raise ConfigurationError(
             "Endpoint P/D transport requires a GPU-only P2P connector"
         )
+    if (
+        specification is None
+        and _mapped(engine)
+        and kv_config.kv_connector == "NoopConnector"
+    ):
+        # Use physical links unless the user configured a bandwidth-sharing fabric.
+        return PDHandoff(engine, None)
     if specification is None:
         from .legacy import validate_legacy_handoff
 

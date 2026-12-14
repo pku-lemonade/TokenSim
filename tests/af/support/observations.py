@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from unittest.mock import patch
 
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 
 
 def execute_ring(phase, inputs, element_bytes=2):
@@ -133,7 +133,7 @@ def execute_hierarchy(plan, inputs, element_bytes=2):
 def observe_services():
     """Observe scheduling without adding events, resource requests or timeouts."""
     rows = []
-    original = AFExecutor._run_resources_stage
+    original = Executor._run_resources_stage
 
     def observed(self, block, layer_id, stage, resources, estimate_factory):
         result = yield from original(
@@ -155,5 +155,5 @@ def observe_services():
         )
         return result
 
-    with patch.object(AFExecutor, "_run_resources_stage", observed):
+    with patch.object(Executor, "_run_resources_stage", observed):
         yield rows

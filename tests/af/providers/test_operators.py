@@ -309,12 +309,10 @@ class AFProviderCorrectnessAndConversionTest(unittest.TestCase):
         )
         req = Request(1, 8, 4, 4)
         req.generation_idx = 1
-        iteration = engine.af_executor.submit(0, [req])
-        env.run(until=env.process(engine.af_executor.run_iteration(iteration)))
+        iteration = engine.executor.submit(0, [req])
+        env.run(until=env.process(engine.executor.run_iteration(iteration)))
         codecs = [
-            e
-            for e in engine.af_executor.trace.events
-            if e.stage in {"encode", "decode"}
+            e for e in engine.executor.trace.events if e.stage in {"encode", "decode"}
         ]
         self.assertEqual(
             {e.details["components"][0]["key"]["op_name"] for e in codecs},

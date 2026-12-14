@@ -6,13 +6,13 @@ import unittest
 
 import simpy
 
-from TokenSim.af.execution.model import ModelAFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime
 from TokenSim.af.planning.batching import AFBlockBuilder
 from TokenSim.af.providers.operator_table import build_operator_table_af_providers
 from TokenSim.af.runtime.admission import ResidentKV, rank_kv_bytes
 from TokenSim.af.runtime.compiler import compile_af_runtime_plan
-from TokenSim.af.serving.service import AFService
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.context import HardwareContext
 from TokenSim.hardware.placement import build_topology_placement
@@ -95,7 +95,7 @@ class PipelineRuntimeTest(unittest.TestCase):
         )
         env = simpy.Environment()
         trace = TraceRecorder(True)
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             cluster,
             workers,
@@ -141,7 +141,7 @@ class PipelineRuntimeTest(unittest.TestCase):
             cluster, cluster.workers(), hardware
         )
         trace = TraceRecorder(True)
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),
@@ -180,7 +180,7 @@ class PipelineRuntimeTest(unittest.TestCase):
         transfer.placement = build_topology_placement(
             cluster, cluster.workers(), _runtime_hardware()
         )
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),
@@ -296,7 +296,7 @@ class ExpertShardTest(unittest.TestCase):
             fallback="analytical_only",
         )
         env = simpy.Environment()
-        executor = ModelAFExecutor(
+        executor = Executor(
             env,
             cluster,
             workers,
@@ -387,20 +387,20 @@ class ServingLimitsTest(unittest.TestCase):
             "kv_cache_capacity_tokens_total",
         ):
             env = simpy.Environment()
-            service = AFService(env, self._limits_runtime(**{field: 32}))
+            service = Cohort(env, self._limits_runtime(**{field: 32}))
             first = service.admit(0, 0, maximum_context=32, current_context=31)
             with self.assertRaisesRegex(ConfigurationError, "compiled replica budget"):
                 service.admit(1, 0, maximum_context=32, current_context=31)
             env.process(service.forward([first]))
             env.run()
-            self.assertEqual(first.cached_context, 32)
+            self.assertEqual(first.num_computed_tokens, 32)
             service.release(first)
             service.admit(1, 0, maximum_context=32, current_context=31)
 
         base = af_test_hardware(capacity_gib=0.1)
         document = _cluster_dict(attention_workers=2)
         document["kv_cache_capacity_tokens_total"] = 64
-        service = AFService(
+        service = Cohort(
             simpy.Environment(),
             build_model_runtime(
                 document, hardware=base, model=base.model("TestModel"), block_size=4
@@ -414,17 +414,17 @@ class ServingLimitsTest(unittest.TestCase):
     def test_workspace_token_budget_and_block_packing(self):
         tight = self._limits_runtime(f_capacity=6400 / (1 << 30))
         env = simpy.Environment()
-        service = AFService(env, tight)
+        service = Cohort(env, tight)
         session = service.admit(0, 0, maximum_context=64, current_context=0)
         with self.assertRaisesRegex(ConfigurationError, "workspace token budget"):
             env.run(until=env.process(service.forward([session], query_tokens=64)))
 
         wide = self._limits_runtime(block_tokens=64)
         env2 = simpy.Environment()
-        svc2 = AFService(env2, wide)
+        svc2 = Cohort(env2, wide)
         s2 = svc2.admit(0, 0, maximum_context=64, current_context=0)
         env2.run(until=env2.process(svc2.forward([s2], query_tokens=64)))
-        self.assertEqual(s2.cached_context, 64)
+        self.assertEqual(s2.num_computed_tokens, 64)
 
         packed = self._limits_runtime(block_tokens=8)
         requests = [

@@ -1,6 +1,7 @@
 """Pinned compressed KV handoff between independent full-model DP/EP domains."""
 
 from TokenSim.errors import ConfigurationError
+from TokenSim.deployment.tensors import Copy
 from .lifecycle import EndpointHandoff
 from TokenSim.llm.llm_request import RequestStatus
 
@@ -148,7 +149,7 @@ class GroupedPDHandoff(EndpointHandoff):
             receiver_allocated_pages=count,
             receiver_reused_pages=sum(len(pairs) for _, pairs in local),
         )
-        yield from self._copy(job["sender"].id, [(target.id, bytes_)])
+        yield from self._copy([Copy(job["sender"].id, target.id, bytes_)])
         if req.cancel_requested:
             self._finish_cancel(job)
             return

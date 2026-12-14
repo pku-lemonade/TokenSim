@@ -1,4 +1,4 @@
-"""LP30 catalog, unit/workspace accounting, native AFService, and CLI behavior."""
+"""LP30 catalog, unit/workspace accounting, native Cohort, and CLI behavior."""
 
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
@@ -19,7 +19,7 @@ from TokenSim.af.runtime.lpx_memory import (
     validate_queries,
     workspace_components,
 )
-from TokenSim.af.serving.service import AFService
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.errors import ConfigurationError
@@ -223,7 +223,7 @@ class NativeLPXRuntimeTest(unittest.TestCase):
 
         runtime = configuration(self.hardware, self.model, self.base, namespace="chunk")
         env = simpy.Environment()
-        service = AFService(env, runtime)
+        service = Cohort(env, runtime)
         session = service.admit(0, 0, maximum_context=24, current_context=16)
         env.run(
             until=env.process(
@@ -232,15 +232,15 @@ class NativeLPXRuntimeTest(unittest.TestCase):
                 )
             )
         )
-        self.assertEqual(session.cached_context, 18)
+        self.assertEqual(session.num_computed_tokens, 18)
         env.run(
             until=env.process(
                 service.forward([session], phase="prefill", query_tokens=2)
             )
         )
-        self.assertEqual(session.cached_context, 20)
+        self.assertEqual(session.num_computed_tokens, 20)
         split = configuration(self.hardware, self.model, self.lpu, namespace="split")
-        other = AFService(env, split)
+        other = Cohort(env, split)
         split_session = other.admit(1, 0, maximum_context=24, current_context=16)
         with self.assertRaisesRegex(ConfigurationError, "complete-model pool"):
             env.run(
@@ -263,7 +263,7 @@ class NativeLPXRuntimeTest(unittest.TestCase):
                     graph_kernel_us=0.1,
                 )
                 env = simpy.Environment()
-                svc = AFService(env, rt)
+                svc = Cohort(env, rt)
                 s = svc.admit(0, 0, maximum_context=24, current_context=16)
                 env.run(
                     until=env.process(svc.forward([s], phase="prefill", query_tokens=2))
@@ -281,7 +281,7 @@ class NativeLPXRuntimeTest(unittest.TestCase):
             self.hardware, self.model, Layout(a_tp=2, f_tp=2, f_ep=1), namespace="pure"
         )
         env = simpy.Environment()
-        service = AFService(env, pure)
+        service = Cohort(env, pure)
         session = service.admit(0, 0, maximum_context=24, current_context=16)
         for phase, queries in (("prefill", 2), ("decode", 1)):
             env.run(
@@ -289,7 +289,7 @@ class NativeLPXRuntimeTest(unittest.TestCase):
                     service.forward([session], phase=phase, query_tokens=queries)
                 )
             )
-        self.assertEqual(session.cached_context, 19)
+        self.assertEqual(session.num_computed_tokens, 19)
         service.release(session)
         self.assertFalse(service.memory.leases)
 

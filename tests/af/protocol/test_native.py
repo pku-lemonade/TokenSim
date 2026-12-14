@@ -7,7 +7,7 @@ import unittest
 import simpy
 
 from TokenSim.af.execution.communication import TransferReadiness
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime, simulate_decode
 from TokenSim.af.providers.queries import AFServiceEstimate
 from TokenSim.errors import ConfigurationError
@@ -158,7 +158,7 @@ class NativeProtocolTest(NativeFixture, unittest.TestCase):
             seen.append(step.node_id)
             return TransferReadiness(receiver_stream=env.timeout(10e-6))
 
-        executor = AFExecutor(
+        executor = Executor(
             env,
             runtime.cluster,
             runtime.workers,

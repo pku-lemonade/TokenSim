@@ -6,7 +6,7 @@ import unittest
 
 import simpy
 
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.planning.coalesce import coalesce_ready_transfers
 from TokenSim.af.planning.compute import group_routed_expert_nodes
 from TokenSim.af.planning.nodes import ExecutionNode, RankLocalWork
@@ -59,7 +59,7 @@ class RouterPlacementAndContinuousRoutingTest(unittest.TestCase):
         moe = replace(_moe(top_k=1, shared=1), num_shared_experts=0)
         plan = _runtime_plan(cluster, moe_config=moe, dtype="bf16")
         env = simpy.Environment()
-        executor = AFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),
@@ -127,7 +127,7 @@ class RouterPlacementAndContinuousRoutingTest(unittest.TestCase):
         hardware = af_test_hardware(layers=1, moe=_moe())
         plan = _runtime_plan(cluster, hardware=hardware, moe_config=_moe())
         env = simpy.Environment()
-        executor = AFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),
@@ -336,7 +336,7 @@ class ConversionBatchTest(unittest.TestCase):
             env = simpy.Environment()
             compute = FixedComputeProvider(1e-6, 1e-6)
             transfer = FixedTransferProvider(0, 0)
-            executor = AFExecutor(
+            executor = Executor(
                 env,
                 cluster,
                 cluster.workers(),

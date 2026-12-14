@@ -2,7 +2,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from TokenSim.af.execution.model import ModelAFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime
 from TokenSim.block.replica_kv import ReplicaKVBlockManager
 from TokenSim.errors import ConfigurationError, OutOfBlocksError, SimulationStateError
@@ -28,14 +28,14 @@ def runtime(full=False, a_tp=1, f_tp=2, block=8, hypothetical=None):
 
 def run(config, batch, context, steps=1):
     iterations = []
-    original = ModelAFExecutor.submit
+    original = Executor.submit
 
     def submit(executor, *args, **kwargs):
         iteration = original(executor, *args, **kwargs)
         iterations.append(iteration)
         return iteration
 
-    with patch.object(ModelAFExecutor, "submit", submit):
+    with patch.object(Executor, "submit", submit):
         executor, _, _, _ = simulate(
             config, batch, context, steps=steps, fallback="analytical_only"
         )

@@ -174,8 +174,8 @@ def write_failure(run, env, engine, unfinished, error):
         "failure": str(error) if error else None,
         "unfinished_request_ids": unfinished,
         "unfinished_af_iterations": (
-            engine.af_executor.unfinished_snapshot()
-            if getattr(engine, "af_executor", None) is not None
+            engine.executor.unfinished_snapshot()
+            if getattr(engine, "executor", None) is not None
             else []
         ),
         "workers": [

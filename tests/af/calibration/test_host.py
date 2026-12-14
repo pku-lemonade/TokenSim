@@ -15,7 +15,7 @@ from TokenSim.af.calibration.host import (
     HOST_COVERAGE,
     MESSAGE_CALL_FIELDS,
 )
-from TokenSim.af.execution.model import ModelAFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime, simulate_decode
 from TokenSim.af.providers.operator_table import OperatorTableAFComputeProvider
 from TokenSim.af.providers.queries import AFServiceEstimate
@@ -177,8 +177,8 @@ class HostProfileTest(HostProfileFixture, unittest.TestCase):
                     latency_fallback="analytical_only",
                 ),
             )
-        ex = engine.af_executor
-        self.assertIsInstance(ex, ModelAFExecutor)
+        ex = engine.executor
+        self.assertIsInstance(ex, Executor)
         iteration = ex.submit(
             0,
             [

@@ -14,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 import simpy
 
-from TokenSim.cli.lifecycle import request_observation_duration, run_simulation
+from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import (

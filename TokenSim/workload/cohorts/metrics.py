@@ -10,7 +10,7 @@ from TokenSim.trace.occupancy import (
     unique_executions,
     resource_queue_intervals,
 )
-from TokenSim.af.serving.timing import namespace_resource
+from .timing import namespace_resource
 
 
 class ResourceMetrics:

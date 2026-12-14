@@ -9,7 +9,7 @@ import simpy
 
 from TokenSim.af.caching.estimates import cached_estimate, initialize_cache
 from TokenSim.af.execution.control import encode_eager_control
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import simulate_decode
 from TokenSim.af.providers.queries import AFServiceEstimate, AFTransferQuery
 from TokenSim.af.runtime.compiler import compile_af_runtime_plan
@@ -217,7 +217,7 @@ class NativeMultiOwnerTest(unittest.TestCase):
         env = simpy.Environment()
         provider = FixedComputeProvider(1e-6, 20e-6, router=1e-6, expert=20e-6)
         transfer = FixedTransferProvider(0, 0, timing_scope="transport_service")
-        executor = AFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),

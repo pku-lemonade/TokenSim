@@ -1,0 +1,270 @@
+"""Tensor layouts, activation copies and physical memory for placed operations."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from math import ceil
+
+from TokenSim.config.cache_config import local_kv_heads
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.device import dtype_bytes
+from .placement import Binding
+from TokenSim.model import Operation
+
+# Column-parallel projections and intermediate activations own disjoint columns.
+# Row-parallel projections produce replicas after their reduction.
+SHARDED = frozenset(
+    {
+        "qkv_proj",
+        "attention_kernel",
+        "gate_proj",
+        "up_proj",
+        "activation",
+        "lm_head",
+        "logit_softcap",
+    }
+)
+REDUCE = frozenset({"o_proj", "down_proj", "embedding", "shared_experts"})
+
+
+@dataclass(frozen=True, slots=True)
+class Copy:
+    source: int
+    target: int
+    nbytes: int
+
+
+def copies(source, target, nbytes, *, src_sharded, dst_sharded):
+    """Intersect consecutive tensor ranges, preferring a local replica."""
+    if source == target and src_sharded == dst_sharded:
+        return ()
+    result = []
+    for j, dst in enumerate(target):
+        start, end = (
+            (nbytes * j // len(target), nbytes * (j + 1) // len(target))
+            if dst_sharded
+            else (0, nbytes)
+        )
+        if not src_sharded:
+            if dst not in source and start < end:
+                result.append(Copy(source[j % len(source)], dst, end - start))
+            continue
+        for i, src in enumerate(source):
+            if src == dst:
+                continue
+            overlap = min(end, nbytes * (i + 1) // len(source)) - max(
+                start, nbytes * i // len(source)
+            )
+            if overlap > 0:
+                result.append(Copy(src, dst, overlap))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
+class Instruction:
+    binding: Binding
+    parents: tuple[int, ...]
+    # Fused gate and up projections share a launch and an input transfer.
+    outputs: tuple[str, ...]
+
+    @property
+    def name(self):
+        return self.binding.operation.name
+
+
+def instructions(bindings):
+    """Compile operation dependencies to compact integer slots within a layer."""
+    by_name = defaultdict(list)
+    by_name["input"] = [-1]
+    group = []
+    i = 0
+    while i < len(bindings):
+        binding = bindings[i]
+        op = binding.operation
+        outputs = (op.name,)
+        if op.name == "gate_proj" and i + 1 < len(bindings):
+            up = bindings[i + 1]
+            if up.operation.name == "up_proj" and up.pool == binding.pool:
+                outputs += ("up_proj",)
+                i += 1
+        parents = tuple(
+            dict.fromkeys(index for name in op.inputs for index in by_name[name])
+        )
+        for name in outputs:
+            by_name[name].append(len(group))
+        group.append(Instruction(binding, parents, outputs))
+        i += 1
+    if group[-1].name in ("lm_head", "logit_softcap"):
+        # Sampling consumes all vocabulary shards and commits one result per row.
+        last = group[-1]
+        sampling = replace(
+            last.binding, operation=Operation("token_selection", (last.name,), 1)
+        )
+        group.append(Instruction(sampling, (len(group) - 1,), ("token_selection",)))
+    return tuple(group)
+
+
+@dataclass(frozen=True, slots=True)
+class Budget:
+    weights: int
+    workspace: int
+    kv_per_token: int
+    available: int
+
+
+def _weights(binding, pool):
+    op = binding.operation
+    for weight in op.weights:
+        elements = weight.elements
+        shards = pool.tp
+        if op.name == "routed_experts":
+            elements = elements // weight.shape[0] * len(binding.experts)
+            if pool.ep > 1:
+                shards = 1
+        if (
+            op.name == "router"
+            or weight.name.endswith("norm")
+            or len(weight.shape) == 1
+        ):
+            shards = 1
+        yield weight.name, ceil(elements / shards * dtype_bytes(weight.dtype))
+
+
+def kv_width(model, binding, tp):
+    kv = binding.operation.kv
+    if model.kv_cache_dim is not None:
+        if model.kv_cache_dim % tp:
+            raise ConfigurationError(
+                f"{binding.rule.selector} requires a divisible KV width"
+            )
+        return 2 * model.kv_cache_dim // tp
+    return 2 * local_kv_heads(kv.heads, tp) * kv.head_dim
+
+
+def budgets(model, deployment, phases, hardware, config):
+    """Count physical allocations once across phases and cap every owner by its shards."""
+    weights = defaultdict(dict)
+    scratch = defaultdict(int)
+    caches = defaultdict(dict)
+    # The scheduler reserves a common page number on every participating rank.
+    members = defaultdict(set)
+    rows = (
+        config.max_num_batched_tokens
+        or config.max_num_seqs * model.max_position_embeddings
+    )
+    for phase in phases:
+        for layer, group in enumerate(phase.layers):
+            for b in group:
+                pool = deployment.pools[b.pool]
+                op = b.operation
+                tensors = tuple(_weights(b, pool))
+                width = ceil(op.width / pool.tp) if op.name in SHARDED else op.width
+                if op.name == "gate_proj" and any(
+                    x.operation.name == "up_proj" and x.pool == b.pool for x in group
+                ):
+                    width *= 2
+                if op.name == "routed_experts":
+                    width *= model.moe.num_experts_per_tok
+                if op.name == "lm_head":
+                    tokens = min(rows, config.max_num_seqs)
+                else:
+                    tokens = rows
+                for rank, device in zip(b.ranks, b.devices):
+                    for name, amount in tensors:
+                        key = (
+                            None if name in ("embedding", "lm_head") else layer,
+                            name,
+                            b.experts,
+                            pool.tp,
+                            rank % pool.tp,
+                        )
+                        weights[device][key] = amount
+                    # Input and output buffers coexist until dependent data is consumed.
+                    scratch[device] = max(
+                        scratch[device],
+                        ceil(
+                            tokens
+                            * (model.hidden_size + width)
+                            * dtype_bytes(model.activation_dtype)
+                        ),
+                    )
+                    if op.kv is not None:
+                        replica = rank // (pool.tp * pool.pp)
+                        key = (phase.owner, replica, layer)
+                        caches[device][key] = ceil(
+                            kv_width(model, b, pool.tp) * dtype_bytes(op.kv.dtype)
+                        )
+                        members[phase.owner, replica].add(device)
+    result = {}
+    for device in scratch:
+        spec = hardware.device(deployment.hardware.device_at(device))
+        capacity = int(
+            (spec.memory_capacity_bytes.value - spec.memory_reserved_bytes.value)
+            * config.gpu_memory_utilization
+        )
+        allocated = sum(weights[device].values())
+        available = capacity - allocated - scratch[device]
+        row = sum(caches[device].values())
+        if available < row * config.block_size:
+            raise ConfigurationError(
+                f"device {device} cannot fit weights={allocated}, workspace={scratch[device]} and KV bytes per block={row*config.block_size} in {capacity} bytes"
+            )
+        result[device] = Budget(allocated, scratch[device], row, available)
+    limits = {
+        key: min(
+            result[d].available // (result[d].kv_per_token * config.block_size)
+            for d in devices
+        )
+        for key, devices in members.items()
+    }
+    return result, limits
+
+
+def kv_transfers(plan, model, source_replica, target_replica, tokens):
+    """Group KV head copies by physical endpoints, across pipeline stages."""
+    totals = defaultdict(int)
+    for layer in range(model.num_layers):
+
+        def ranks(phase, replica):
+            binding = plan.placement.lookup(phase, layer, "attention_kernel")
+            pool = plan.deployment.pools[binding.pool]
+            start = replica * pool.tp
+            return tuple(
+                plan.worker_ids[i] for i in binding.devices[start : start + pool.tp]
+            )
+
+        sources = ranks("prefill", source_replica)
+        targets = ranks("decode", target_replica)
+        geometry = model.attention_geometry(layer)
+        heads = geometry.num_key_value_heads
+        if model.kv_cache_dim is not None or model.attention_type == "mla":
+            replicated = model.attention_type == "mla"
+            size = ceil(
+                tokens
+                * model.kv_elements_per_token()
+                * dtype_bytes(model.kv_cache_dtype)
+            )
+            for copy in copies(
+                sources,
+                targets,
+                size,
+                src_sharded=not replicated,
+                dst_sharded=not replicated,
+            ):
+                totals[copy.source, copy.target] += copy.nbytes
+            continue
+        per_head = ceil(
+            tokens * 2 * geometry.head_dim * dtype_bytes(model.kv_cache_dtype)
+        )
+        local = local_kv_heads(heads, len(targets))
+        for i, target in enumerate(targets):
+            begin = i * heads // len(targets)
+            for head in range(begin, begin + local):
+                source_rank = head * len(sources) // heads
+                if len(sources) > heads:
+                    source_rank += i % (len(sources) // heads)
+                source = sources[source_rank]
+                if source != target:
+                    totals[source, target] += per_head
+    return tuple(Copy(src, dst, size) for (src, dst), size in totals.items())

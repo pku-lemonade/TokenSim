@@ -8,7 +8,7 @@ from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 from TokenSim.latency.operator_table.communication import collective_model_for
-from TokenSim.llm.llm_request import Request
+from TokenSim.af.planning.batching import AFIteration
 from TokenSim.parallel import ParallelCommunicator
 
 
@@ -170,15 +170,6 @@ class CompletePrefill:
         service, runtime, env = self.service, self.service.runtime, self.service.env
         iteration = self.next_id
         self.next_id -= 1
-        complete = []
-        for source in requests:
-            request = Request(source.id, source.context_len, 1, runtime.plan.block_size)
-            request.effective_prefill_tokens = source.prefill_compute_len
-            request.num_computed_tokens = source.num_computed_tokens
-            request.scheduled_tokens = source.scheduled_query_tokens
-            request.scheduled_query_tokens = source.scheduled_query_tokens
-            request.emit_logits = source.emit_logits
-            complete.append(request)
         bindings = runtime.plan.bindings_for_instance(owner.domain, owner.instance)
         stages = sorted({binding.pp_rank for binding in bindings})
         previous = ()
@@ -207,7 +198,7 @@ class CompletePrefill:
                 for binding in local:
                     backend = self._backend(binding)
                     backend.communicator.operations.clear()
-                    latency = backend.estimate_step_latency(complete)
+                    latency = backend.estimate_step_latency(requests)
                     communication = sum(
                         row[3] for row in backend.communicator.operations
                     )
@@ -219,14 +210,14 @@ class CompletePrefill:
                 gpu_ids = tuple(f"worker:{index}" for index, _ in slots)
                 previous = self._record(
                     iteration,
-                    complete,
+                    requests,
                     "complete_model_prefill",
                     ready,
                     start,
                     gpu_ids,
                     previous,
                     logits_rows=(
-                        sum(int(request.emit_logits) for request in complete)
+                        sum(int(request.emit_logits) for request in requests)
                         if stage == stages[-1]
                         else 0
                     ),
@@ -254,7 +245,7 @@ class CompletePrefill:
                 )
                 previous = self._record(
                     iteration,
-                    complete,
+                    requests,
                     kind,
                     times[0],
                     times[1],
@@ -264,4 +255,11 @@ class CompletePrefill:
                     payload_bytes=size,
                 )
         service.finish_trace(iteration)
-        return SimpleNamespace(iteration_id=iteration, makespan=env.now - started)
+        return AFIteration(
+            iteration_id=iteration,
+            phase="prefill",
+            blocks=(),
+            request_ids=tuple(r.id for r in requests),
+            start_at=started,
+            end_at=env.now,
+        )

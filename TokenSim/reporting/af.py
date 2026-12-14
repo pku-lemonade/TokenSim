@@ -4,7 +4,11 @@ from typing import Any
 
 
 def get_af_stats(engine) -> dict[str, Any]:
-    executor = getattr(engine, "af_executor", None)
+    executor = (
+        engine.executor
+        if getattr(engine, "af_runtime_plan", None) is not None
+        else None
+    )
     summaries = getattr(engine, "af_iteration_summaries", [])
     runtime_summary = getattr(engine, "af_runtime_summary", None)
     stats: dict[str, Any] = {

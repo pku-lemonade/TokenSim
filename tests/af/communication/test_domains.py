@@ -7,7 +7,7 @@ import simpy
 
 from TokenSim.af.communication.endpoints import EndpointResources
 from TokenSim.af.communication.resources import DomainScheduler
-from TokenSim.af.serving.metrics import steady_metrics
+from TokenSim.workload.cohorts.metrics import steady_metrics
 from TokenSim.af.trace.metrics import AFTraceEvent
 from TokenSim.comm.traffic import collective_plan, ring_volume
 from TokenSim.comm.traffic_types import TrafficPhase, Transmission

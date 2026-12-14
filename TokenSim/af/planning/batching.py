@@ -1,4 +1,4 @@
-"""AF admission geometry, block records and deterministic micro-batch construction."""
+"""Query slices, block geometry and deterministic micro-batch construction."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from TokenSim.moe.routing import LayerRoutingSnapshot
 
 
 if TYPE_CHECKING:
-    from TokenSim.moe.routing import LayerRoutingSnapshot
+    from TokenSim.llm.llm_request import Request
 
 
 ForwardPhase = Literal["prefill", "decode"]
@@ -41,7 +41,7 @@ class AFBlockPlacement:
 class AFBlock:
     iteration_id: int
     block_id: int
-    phase: Literal["decode"] = field(default="decode", init=False)
+    phase: ForwardPhase = field(default="decode", kw_only=True)
     request_ids: tuple[int, ...]
     request_count: int
     token_count: int
@@ -133,7 +133,7 @@ class AFBlock:
 @dataclass
 class AFIteration:
     iteration_id: int
-    phase: Literal["decode"] = field(default="decode", init=False)
+    phase: ForwardPhase = field(default="decode", kw_only=True)
     blocks: tuple[AFBlock, ...]
     request_ids: tuple[int, ...]
     start_at: float | None = None
@@ -149,6 +149,41 @@ class AFIteration:
         return self.end_at - self.start_at
 
 
+@dataclass(frozen=True, slots=True)
+class QuerySlice:
+    """Explicit work for one resident request, independent of its generated length."""
+
+    request: Request
+    phase: ForwardPhase
+    context_len: int
+    scheduled_tokens: int
+    emit_logits: bool = True
+
+    @property
+    def id(self):
+        return self.request.id
+
+    @property
+    def generation_idx(self):
+        return self.request.generation_idx
+
+    @property
+    def af_a_owners(self):
+        return self.request.af_a_owners
+
+    @property
+    def num_computed_tokens(self):
+        return self.context_len - self.scheduled_tokens
+
+    @property
+    def is_prefill(self):
+        return self.phase == "prefill"
+
+    @property
+    def step_tokens(self):
+        return self.scheduled_tokens
+
+
 @dataclass(frozen=True)
 class AFRequestWork:
     queries: int
@@ -160,18 +195,17 @@ class AFRequestWork:
 
 def request_work(request):
     context = int(request.context_len)
-    building = bool(getattr(request, "needs_recompute", False))
-    default_queries = (
-        int(getattr(request, "prefill_compute_len", request.prefill_len))
-        if building
-        else 1
-    )
-    queries = int(
-        getattr(
-            request, "query_tokens", getattr(request, "step_tokens", default_queries)
+    building = request.is_prefill or bool(getattr(request, "needs_recompute", False))
+    if isinstance(request, QuerySlice):
+        queries = request.scheduled_tokens
+        offset = request.num_computed_tokens
+    elif building:
+        queries = int(
+            getattr(request, "query_tokens", 0)
+            or getattr(request, "step_tokens", 0)
+            or getattr(request, "prefill_compute_len", None)
+            or request.prefill_len
         )
-    )
-    if building:
         offset = int(getattr(request, "num_computed_tokens", context - queries))
     else:
         queries = int(
@@ -206,11 +240,22 @@ RoutingSnapshotFactory = Callable[
 ]
 
 
-def validate_decode_requests(requests: Sequence[Any]) -> None:
+def validate_submission(requests: Sequence[Any]) -> ForwardPhase:
     if not requests:
         raise ConfigurationError("AF iteration requires at least one request")
-    if any(request.is_prefill for request in requests):
-        raise ConfigurationError("AF separation only accepts decode requests")
+    phase = "prefill" if requests[0].is_prefill else "decode"
+    for request in requests:
+        if isinstance(request, QuerySlice):
+            actual = request.phase
+        elif request.is_prefill:
+            raise ConfigurationError(
+                "implicit submission only accepts decode requests, specify a prefill query slice"
+            )
+        else:
+            actual = "decode"
+        if actual != phase:
+            raise ConfigurationError("one submission requires a common phase")
+    return phase
 
 
 def request_batches(requests, token_limit):
@@ -249,7 +294,7 @@ class AFBlockBuilder:
         layer_types: Mapping[int, AFLayerType] | None = None,
         routing_snapshot_factory: RoutingSnapshotFactory | None = None,
     ) -> AFIteration:
-        validate_decode_requests(requests)
+        phase = validate_submission(requests)
         if type(af_block_size) is not int or af_block_size < 1:
             raise ConfigurationError("af_block_size must be a positive integer")
         normalized_layer_types = _normalize_layer_types(layer_types)
@@ -287,7 +332,7 @@ class AFBlockBuilder:
                 tuple(
                     routing_snapshot_factory(
                         iteration_id,
-                        "decode",
+                        phase,
                         layer_id,
                         block_requests,
                         placement,
@@ -300,6 +345,7 @@ class AFBlockBuilder:
             blocks.append(
                 AFBlock(
                     iteration_id=iteration_id,
+                    phase=phase,
                     block_id=block_id,
                     request_ids=tuple(int(request.id) for request in block_requests),
                     request_count=len(block_requests),
@@ -326,6 +372,7 @@ class AFBlockBuilder:
             )
         return AFIteration(
             iteration_id=iteration_id,
+            phase=phase,
             blocks=tuple(blocks),
             request_ids=tuple(int(request.id) for request in requests),
         )

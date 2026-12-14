@@ -187,6 +187,18 @@ def get_latency_stats(engine: LLMEngine) -> dict[str, Any]:
     for worker in getattr(engine, "workers", []):
         backend = getattr(worker, "latency_backend", None)
         if backend is None:
+            resolver = getattr(worker, "operation_resolver", None)
+            if resolver is not None:
+                aggregate = aggregate.aggregate(resolver.stats)
+                descriptions.setdefault(
+                    resolver.device.device_id,
+                    dict(
+                        backend="operator_table",
+                        operator_backend=resolver.operator_backend,
+                        dataset_version=resolver.dataset_version,
+                        fallback=resolver.fallback,
+                    ),
+                )
             continue
         _add_module_stats(modules, backend)
         scheduler = getattr(worker, "scheduler", None)

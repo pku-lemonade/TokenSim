@@ -2,13 +2,11 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import simpy
 
-from TokenSim.af.execution.model import ModelAFExecutor
-from TokenSim.af.providers.operator_table import build_operator_table_af_providers
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.af.runtime.plan import AFRuntimePlan
 from TokenSim.af.runtime.compiler import compile_af_runtime_plan
 from TokenSim.trace.archive import ArchivedTraceRecorder
@@ -87,53 +85,12 @@ def simulate_decode(
     ):
         raise ConfigurationError(
             "fixed-batch native decode requires one A replica; "
-            "multi-A vllm_afd must submit every peer through AFService or AFExecutor"
+            "multi-A vllm_afd must submit every peer through the cohort or executor"
         )
     peak_context = context + steps
     if peak_context > config.model.max_position_embeddings:
         raise ConfigurationError("fixed-batch decode exceeds the model context limit")
-    from TokenSim.af.runtime.lpx_memory import memory_policies, validate_queries
-
-    validate_queries(
-        memory_policies(config.hardware, config.workers),
-        min(batch, config.cluster.af.af_block_size),
-        peak_context,
-    )
-    # This helper submits every request to one decode A replica. It has no
-    # scheduler admission loop, so check the resident KV budget explicitly.
-    owner = next(iter(config.plan.request_owners))
-    leader = config.plan.binding(owner.domain, owner.leader_rank)
-    source_worker = next(
-        index
-        for index, worker in enumerate(config.workers)
-        if worker.physical_worker_ref.identity == leader.physical_identity
-    )
-    from TokenSim.af.runtime.admission import ResidentKV
-
-    memory = ResidentKV(config.plan)
-    try:
-        for request_id in range(batch):
-            memory.admit(
-                request_id,
-                owner.domain,
-                owner.instance,
-                maximum_context=peak_context,
-                current_context=context,
-            )
-    except ConfigurationError as error:
-        raise ConfigurationError(
-            f"fixed-batch decode KV does not fit: {error}"
-        ) from error
     env = simpy.Environment()
-    compute, transfer = build_operator_table_af_providers(
-        hardware=config.hardware,
-        model=config.model,
-        cluster_config=config.cluster,
-        worker_configs=config.workers,
-        placement=config.placement,
-        dtype=config.model.activation_dtype,
-        fallback=fallback,
-    )
     if options.mode == "validate":
         recorder = ValidationTraceRecorder()
     elif options.mode == "full" and trace_output is not None:
@@ -143,47 +100,44 @@ def simulate_decode(
     recorder.validate_on_completion = options.validate
     recorder.trace_config = trace_config
     recorder.trace_format = trace_format
-    executor = ModelAFExecutor(
-        env,
-        config.cluster,
-        config.workers,
-        compute,
-        transfer,
-        config.model.model_id,
-        config.model.dtype,
-        config.plan.total_layers,
-        config.model.hidden_size,
-        moe_config=config.model.moe,
-        random_seed=seed,
-        runtime_plan=config.plan,
-        trace_recorder=recorder,
-        model=config.model,
-    )
-    rows = []
-    for step in range(steps):
-        requests = [
-            SimpleNamespace(
-                id=i,
-                is_prefill=False,
-                prefill_len=context,
-                context_len=context + step,
-                generation_idx=step,
-            )
-            for i in range(batch)
-        ]
-        iteration = executor.submit(source_worker, requests)
-        env.process(executor.run_iteration(iteration))
+    try:
+        workload = Cohort(env, config, seed=seed, fallback=fallback, recorder=recorder)
+        owner = next(iter(config.plan.request_owners))
+        # The fixed-case context includes the query token of the initial step.
         try:
-            env.run()
-        except BaseException:
-            executor.trace.close()
-            raise
-        rows.append(
-            dict(
-                iteration_id=iteration.iteration_id,
-                batch_size=batch,
-                context_len=context + step,
-                makespan_us=iteration.makespan * 1e6,
+            requests = [
+                workload.admit(
+                    i,
+                    owner.dp_rank,
+                    maximum_context=peak_context,
+                    current_context=context - 1,
+                )
+                for i in range(batch)
+            ]
+        except ConfigurationError as error:
+            raise ConfigurationError(
+                f"fixed-batch decode KV does not fit: {error}"
+            ) from error
+        rows = []
+        for step in range(steps):
+            # Fixed cases measure device execution independently of graph launches.
+            process = env.process(
+                workload.forward(requests, include_host_submission=False)
             )
-        )
-    return executor, rows, compute, transfer
+            env.run()
+            iteration = process.value
+            rows.append(
+                dict(
+                    iteration_id=iteration.iteration_id,
+                    batch_size=batch,
+                    context_len=context + step,
+                    makespan_us=iteration.makespan * 1e6,
+                )
+            )
+        for request in requests:
+            workload.release(request)
+    except BaseException:
+        recorder.close()
+        raise
+    executor = workload.executor
+    return executor, rows, executor.compute_provider, executor.transfer_provider

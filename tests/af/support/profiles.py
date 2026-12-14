@@ -16,8 +16,7 @@ from TokenSim.af.calibration.host import (
 )
 from TokenSim.af.calibration.services import OperationServiceProfile
 from TokenSim.af.communication.resources import AFResourceRegistry
-from TokenSim.af.execution.executor import AFExecutor
-from TokenSim.af.execution.model import ModelAFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime
 from TokenSim.af.providers.queries import AFServiceEstimate
 from TokenSim.config.model_config import ModelSpec
@@ -103,8 +102,7 @@ class FixedHostFixture:
                 )
 
         env = simpy.Environment()
-        executor_type = ModelAFExecutor if model else AFExecutor
-        executor = executor_type(
+        executor = Executor(
             env,
             runtime.cluster,
             runtime.workers,

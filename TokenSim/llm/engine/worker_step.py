@@ -1,7 +1,6 @@
 """Run one worker step and coordinate the shared scheduler boundaries."""
 
 from TokenSim.errors import SimulationStateError
-from .af_worker import run_worker_compute
 from .messages import WorkerStatus, _merge_connector_metadata
 
 
@@ -74,7 +73,7 @@ def execute_worker_step(worker):
         yield worker.env.timeout(load_latency)
     active = [request for request in running if not request.cancel_requested]
     if active:
-        latency = yield from run_worker_compute(worker, active)
+        latency = yield from worker.engine.executor.execute(worker, active)
         save_latency = worker.complete_step(active, latency)
         if save_latency:
             yield worker.env.timeout(save_latency)

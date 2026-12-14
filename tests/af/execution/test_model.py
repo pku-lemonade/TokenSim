@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import simpy
 
-from TokenSim.af.execution.model import ModelAFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.factory import build_model_runtime, simulate_decode
 from TokenSim.af.planning.batching import AFBlockBuilder
 from TokenSim.af.planning.planner import ParallelExecutionPlanner
@@ -221,8 +221,8 @@ class ModelExecutorTest(unittest.TestCase):
         )
         request = _run_request(env, engine, decode_len=2)
         self.assertTrue(request.is_done)
-        self.assertIsInstance(engine.af_executor, ModelAFExecutor)
-        events = engine.af_executor.trace.events
+        self.assertIsInstance(engine.executor, Executor)
+        events = engine.executor.trace.events
         self.assertEqual(
             {e.layer_id for e in events if e.layer_id >= 0}, set(range(61))
         )
@@ -286,7 +286,7 @@ class ModelBoundaryAndQueryGeometryTest(unittest.TestCase):
         )
         req = Request(1, 8, 3, 4)
         req.generation_idx = 1
-        executor = engine.af_executor
+        executor = engine.executor
         iteration = executor.submit(0, [req])
         env.run(until=env.process(executor.run_iteration(iteration)))
         events = executor.trace.events

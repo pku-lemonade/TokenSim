@@ -16,7 +16,7 @@ from TokenSim.af.providers.operator_table import (
     build_operator_table_af_providers,
 )
 from TokenSim.af.providers.queries import AF_MATCH_TYPES
-from TokenSim.af.serving.service import AFService
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.comm.flat_collectives import flat_collective
 from TokenSim.config.af.communication import AFCommunicationTimingConfig
 from TokenSim.config.af.domains import DomainCollectiveConfig
@@ -179,7 +179,7 @@ class CollectiveAlgorithmAndFlatModelTest(unittest.TestCase):
         )
         runtime = configuration(real_hw, model, layout, namespace="policy")
         env = simpy.Environment()
-        service = AFService(env, runtime)
+        service = Cohort(env, runtime)
         session = service.admit(0, 0, maximum_context=24, current_context=16)
         env.run(until=env.process(service.forward([session])))
         events = [

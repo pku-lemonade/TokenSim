@@ -16,7 +16,6 @@ from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.config.config import KVTransferConfig, ParallelConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.llm.engine.af_worker import run_worker_compute
 from TokenSim.llm.llm_engine import LLMEngine, LLMWorker
 from TokenSim.llm.llm_request import Request
 from TokenSim.reporting import get_af_stats
@@ -42,7 +41,7 @@ class AFEngineIntegrationTest(unittest.TestCase):
 
         plan = engine.af_runtime_plan
         self.assertIsNotNone(plan)
-        self.assertIs(engine.af_executor.runtime_plan, plan)
+        self.assertIs(engine.executor.runtime_plan, plan)
         self.assertEqual(
             {
                 "weight_dtype": plan.effective_dtypes.weight_dtype,
@@ -150,7 +149,7 @@ class AFEngineIntegrationTest(unittest.TestCase):
         self.assertTrue(request.is_done)
         self.assertEqual(request.step_calls, 2)
         self.assertIsNone(engine.af_runtime_plan)
-        self.assertIsNone(engine.af_executor)
+        self.assertIsNone(engine.executor.runtime_plan)
         self.assertEqual(
             get_af_stats(engine),
             {
@@ -255,7 +254,11 @@ class MixedServingTest(unittest.TestCase):
         prefill, decode = Request(1, 8, 4, 4), Request(2, 8, 3, 4)
         decode.generation_idx = 1
         with patch.object(worker, "dynamic_batch", return_value=0.001) as complete:
-            env.run(until=env.process(run_worker_compute(worker, [prefill, decode])))
+            env.run(
+                until=env.process(
+                    worker.engine.executor.execute(worker, [prefill, decode])
+                )
+            )
         self.assertEqual(complete.call_count, 1)
         self.assertEqual(complete.call_args.args[0], [prefill])
         self.assertEqual({query.phase for query in compute.queries}, {"decode"})
@@ -289,7 +292,7 @@ class MixedServingTest(unittest.TestCase):
             )
         )
         self.assertGreater(engine.af_iteration_count, 0)
-        self.assertEqual(engine.af_executor.active_iterations, {})
+        self.assertEqual(engine.executor.active_iterations, {})
 
     def test_failed_decode_cancels_complete_prefill_and_releases_resources(self):
         class FailDecode(FixedComputeProvider):
@@ -301,11 +304,13 @@ class MixedServingTest(unittest.TestCase):
         decode.generation_idx = 1
         worker = engine.decode_workers.workers[0]
         with patch.object(worker, "dynamic_batch", return_value=0.1):
-            process = env.process(run_worker_compute(worker, [decode, prefill]))
+            process = env.process(
+                worker.engine.executor.execute(worker, [decode, prefill])
+            )
             with self.assertRaisesRegex(SimulationStateError, "decode failed"):
                 env.run(until=process)
-        self.assertEqual(engine.af_executor.active_iterations, {})
-        for resource in engine.af_resources.compute_slots.values():
+        self.assertEqual(engine.executor.active_iterations, {})
+        for resource in engine.executor.resources.compute_slots.values():
             self.assertEqual(resource.count, 0)
             self.assertFalse(resource.queue)
 

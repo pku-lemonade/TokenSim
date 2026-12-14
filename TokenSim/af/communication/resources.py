@@ -129,7 +129,7 @@ class DomainScheduler:
         self._dirty_queue_keys.update(request.keys)
         self._wake()
 
-    def run(self, keys, duration, identity):
+    def run(self, keys, duration, identity, *, on_start=None):
         if (
             isinstance(duration, bool)
             or not isinstance(duration, (int, float))
@@ -144,6 +144,8 @@ class DomainScheduler:
         try:
             yield request.event
             start = self.env.now
+            if on_start is not None:
+                on_start(ready, start)
             yield self.env.timeout(duration)
             return ready, start, self.env.now
         finally:

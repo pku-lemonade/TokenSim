@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from tests.af.support.config import _cluster
 from tests.af.support.execution import (
     FixedComputeProvider,
@@ -53,7 +53,7 @@ def batch_runtime(
     env = simpy.Environment()
     compute = provider or FixedComputeProvider(1e-6, 20e-6, router=0, expert=20e-6)
     moe = replace(_moe(), num_moe_layers=layers)
-    executor = AFExecutor(
+    executor = Executor(
         env,
         cluster,
         cluster.workers(),

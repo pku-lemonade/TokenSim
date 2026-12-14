@@ -6,9 +6,9 @@ import unittest
 
 import simpy
 
-from TokenSim.af.execution.executor import AFExecutor
-from TokenSim.af.serving.metrics import ResourceMetrics, steady_metrics
-from TokenSim.af.serving.work import ledger
+from TokenSim.af.execution.executor import Executor
+from TokenSim.workload.cohorts.metrics import ResourceMetrics, steady_metrics
+from TokenSim.workload.cohorts.work import ledger
 from TokenSim.af.trace.metrics import AFTraceEvent
 from TokenSim.config.af.settings import AFConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
@@ -249,7 +249,7 @@ class MicrobatchAndOwnerWindowTests(unittest.TestCase):
             cluster, af=replace(cluster.af, af_block_size=2, max_inflight_blocks=limit)
         )
         env = simpy.Environment()
-        executor = AFExecutor(
+        executor = Executor(
             env,
             cluster,
             cluster.workers(),

@@ -27,6 +27,7 @@ class TraceSession:
             else ArchivedTraceRecorder()
         )
         self.pending = {}
+        self.active_operations = {}
         self.request_tails = {}
         self.iteration = 0
         self.run_phase = "profiling"
@@ -52,8 +53,8 @@ class TraceSession:
             capture.close()
         if self.engine.trace_session is self:
             self.engine.trace_session = None
-        if self.engine.af_executor is not None:
-            executor = self.engine.af_executor
+        if getattr(self.engine, "af_runtime_plan", None) is not None:
+            executor = self.engine.executor
             executor.trace_observer = None
             executor.trace.event_transform = None
             executor.trace.enabled = False
@@ -254,6 +255,7 @@ class TraceSession:
         self._complete(info["iteration"], external)
 
     def _pending_events(self):
+        yield from self.active_operations.values()
         for worker_id, info in self.pending.items():
             if "start" not in info:
                 continue
@@ -288,7 +290,11 @@ class TraceSession:
         from TokenSim.trace.views import expand_af_events
 
         self.endpoint_transfers.sync()
-        af = self.engine.af_executor
+        af = (
+            self.engine.executor
+            if getattr(self.engine, "af_runtime_plan", None) is not None
+            else None
+        )
         histories = [
             self.recorder.events,
             self._pending_events(),

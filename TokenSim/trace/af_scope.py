@@ -39,7 +39,7 @@ class AFTraceObserver:
             return
         session = self.session
         worker_id, ids, _, run_phase = owner
-        events = session.engine.af_executor.trace.events_for(iteration.iteration_id)
+        events = session.engine.executor.trace.events_for(iteration.iteration_id)
         ends = {
             event.node_id: event.end_at
             for event in events
@@ -51,7 +51,7 @@ class AFTraceObserver:
                 iteration_id=session.iteration,
                 block_id=worker_id,
                 layer_id=-1,
-                phase="decode",
+                phase=iteration.phase,
                 event_type="synchronize",
                 resource_id=f"af:completion:{worker_id}",
                 ready_at=iteration.end_at,

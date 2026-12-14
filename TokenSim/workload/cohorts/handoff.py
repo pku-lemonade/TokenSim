@@ -21,8 +21,8 @@ class KVCopy:
     replication: bool = False
 
 
-def _owners(service, session):
-    lease = service.memory.leases[session.request_id]
+def _owners(service, request):
+    lease = service.memory.leases[request.id]
     result = defaultdict(list)
     plan = service.runtime.plan
     for binding in plan.bindings_for_instance(lease.domain, lease.instance):
@@ -40,9 +40,9 @@ def _owners(service, session):
 
 def plan_handoff(
     source,
-    source_session,
+    source_request,
     target,
-    target_session,
+    target_request,
     *,
     context,
     mode,
@@ -51,7 +51,7 @@ def plan_handoff(
 ):
     if mode not in {"full", "incremental"}:
         raise ConfigurationError("KV handoff mode must be full or incremental")
-    if source_session.request_id != target_session.request_id:
+    if source_request.id != target_request.id:
         raise ConfigurationError("KV handoff requires matching request identity")
     if (
         source.runtime.plan.effective_dtypes.kv_cache_dtype
@@ -64,13 +64,13 @@ def plan_handoff(
         raise ConfigurationError(
             "KV handoff requires matching model and cache precision"
         )
-    if source_session.cached_context < context:
+    if source_request.num_computed_tokens < context:
         raise ConfigurationError("source KV does not cover the handoff context")
-    if target_session.cached_context > context:
+    if target_request.num_computed_tokens > context:
         raise ConfigurationError("destination KV cannot be ahead of the source")
-    if context > target.memory.leases[target_session.request_id].maximum_context:
+    if context > target.memory.leases[target_request.id].maximum_context:
         raise ConfigurationError("destination KV reservation is too small")
-    sources, targets = _owners(source, source_session), _owners(target, target_session)
+    sources, targets = _owners(source, source_request), _owners(target, target_request)
     if set(sources) != set(targets):
         raise ConfigurationError("KV handoff layer/head partitions must match")
     model = source.runtime.model
@@ -80,7 +80,7 @@ def plan_handoff(
         )
     else:
         element_bytes = source.runtime.plan.kv_dtype_size_bytes * model.head_dim * 2
-    existing = target_session.cached_context if mode == "incremental" else 0
+    existing = target_request.num_computed_tokens if mode == "incremental" else 0
     copies = []
     for (layer, head), destination in sorted(targets.items()):
         window = model.attention_window(layer)
@@ -135,7 +135,7 @@ def execute_handoff(
     resources,
     identity,
     target,
-    target_session,
+    target_request,
     context,
     events,
 ):
@@ -203,5 +203,10 @@ def execute_handoff(
                 except BaseException:
                     pass
         raise
-    target.memory.commit(target_session.request_id, context)
-    target_session.cached_context = context
+    target.memory.commit(target_request.id, context)
+    # A destination can start with only a cached suffix boundary.
+    if context > target_request.context_len:
+        added = context - target_request.context_len
+        target_request.prefill_len += added
+        target_request._append_tokens(added)
+    target_request.num_computed_tokens = context

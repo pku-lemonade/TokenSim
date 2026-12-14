@@ -7,7 +7,7 @@ import unittest
 
 import simpy
 
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.providers.queries import AFServiceEstimate
 from TokenSim.config.af.domains import DomainCollectiveConfig
 from TokenSim.config.cluster_config import ClusterConfig
@@ -27,7 +27,7 @@ from tests.af.support.execution import (
 )
 
 
-class AFExecutorEndToEndTest(unittest.TestCase):
+class ExecutorEndToEndTest(unittest.TestCase):
     def test_complete_and_af_compute_share_a_physical_worker_slot(self):
         values = _cluster_dict()
         values["worker_groups"][0] = {
@@ -348,7 +348,7 @@ class AFParallelExecutionOracleTest(unittest.TestCase):
         moe = MoEModelConfig(
             is_moe_model=True, num_experts=4, num_experts_per_tok=1, num_moe_layers=1
         )
-        return AFExecutor(
+        return Executor(
             env,
             cluster,
             cluster.workers(),
@@ -427,7 +427,7 @@ class AFParallelExecutionOracleTest(unittest.TestCase):
             )
         )
         with self.assertRaisesRegex(ConfigurationError, "missing fabric alias"):
-            AFExecutor(
+            Executor(
                 simpy.Environment(),
                 cluster,
                 cluster.workers(),

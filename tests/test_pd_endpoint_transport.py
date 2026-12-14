@@ -255,8 +255,10 @@ class PDTransportIntegrationTest(unittest.TestCase):
             yield from original(source, target, bytes_)
 
         handoff.fabric.transfer = interrupted_peer
+        from TokenSim.deployment.tensors import Copy
+
         payloads = handoff._payloads
-        handoff._payloads = lambda job: [*payloads(job), (100, 1)]
+        handoff._payloads = lambda job: [*payloads(job), Copy(job["sender"].id, 100, 1)]
         env.run()
         with self.assertRaisesRegex(SimulationStateError, "injected DMA failure"):
             engine.raise_if_failed()

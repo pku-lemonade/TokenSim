@@ -1,4 +1,4 @@
-"""AF physical-worker bindings and per-iteration compute execution."""
+"""Bindings shared by scheduling and compute-only ranks."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from TokenSim.config.config import WorkerConfig, ParallelRankInfo
 from .messages import WorkerStatus
 
 
-class AFComputeWorker:
-    """Physical AF-only worker that never owns requests or KV cache."""
+class ComputeRank:
+    """A physical compute rank without a request queue or cache manager."""
 
     def __init__(
         self,
@@ -55,7 +55,7 @@ class AFComputeWorker:
         return 0.0
 
 
-def bind_af_worker(worker, worker_config, runtime_bindings, runtime_state):
+def bind_worker(worker, worker_config, runtime_bindings, runtime_state):
     worker.name = worker_config.name
     worker.capabilities = worker_config.capabilities
     worker.af_runtime_bindings = runtime_bindings
@@ -77,67 +77,3 @@ def bind_af_worker(worker, worker_config, runtime_bindings, runtime_state):
         else worker_config.rank_info or ParallelRankInfo()
     )
     worker.physical_worker_ref = worker_config.physical_worker_ref
-
-
-def _complete_compute(worker, running):
-    elapsed = 0.0
-    for stage in worker.forward_stages:
-        latency = stage.dynamic_batch(running)
-        if latency:
-            yield from worker.engine.run_complete_compute(stage.id, latency)
-            elapsed += latency
-    return elapsed
-
-
-def _af_compute(worker, requests):
-    engine = worker.engine
-    iteration = engine.af_executor.submit(worker.id, requests)
-    yield from engine.af_executor.run_iteration(iteration)
-    engine.record_af_iteration(iteration)
-    return iteration.makespan or 0.0
-
-
-def run_worker_compute(worker, running):
-    engine = worker.engine
-    if engine.af_executor is None:
-        return (yield from _complete_compute(worker, running))
-    if all(req.is_prefill for req in running):
-        return (yield from _complete_compute(worker, running))
-    groups = {}
-    for req in running:
-        groups.setdefault((req.is_prefill, req.needs_recompute), []).append(req)
-    start = worker.env.now
-    jobs = [
-        (
-            _af_compute(worker, requests)
-            if not prefill
-            else _complete_compute(worker, requests)
-        )
-        for (prefill, _), requests in groups.items()
-    ]
-    if (
-        len(jobs) == 1
-        or engine.cluster_config.af.communication_timing.native_control_enabled
-    ):
-        for job in jobs:
-            yield from job
-    else:
-        processes = [worker.env.process(job) for job in jobs]
-        for process in processes:
-            process.defused = True
-        joined = worker.env.all_of(processes)
-        joined.defused = True
-        try:
-            yield joined
-        except BaseException:
-            for process in processes:
-                if process.is_alive:
-                    process.interrupt("AF serving batch failed or was cancelled")
-            for process in processes:
-                if not process.triggered:
-                    try:
-                        yield process
-                    except BaseException:
-                        pass
-            raise
-    return worker.env.now - start

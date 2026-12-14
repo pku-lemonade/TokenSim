@@ -170,3 +170,32 @@ class EndpointFabric:
             intervals=self.intervals,
             active_flows=len(self.active),
         )
+
+
+class TopologyFabric:
+    """Submit KV to the same physical link queues as other activation traffic."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.completed = []
+        self.active = 0
+
+    def transfer(self, source, target, bytes_):
+        from TokenSim.execution.operations import transfer_cost
+
+        executor = self.engine.executor
+        queue = executor.queue
+        keys, estimate = transfer_cost(executor, source, target, bytes_)
+        self.active += 1
+        try:
+            _, start, end = yield from queue.run(
+                keys, estimate.latency_s, (next(executor.submissions),)
+            )
+            self.completed.append(
+                dict(source=source, target=target, bytes=bytes_, start=start, end=end)
+            )
+        finally:
+            self.active -= 1
+
+    def report(self):
+        return dict(completed=self.completed, active_flows=self.active)

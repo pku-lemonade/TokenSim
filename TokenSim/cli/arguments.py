@@ -60,7 +60,7 @@ def build_parser():
     parser.add_argument(
         "--batching",
         choices=["static", "dynamic", "paged-attn"],
-        default="dynamic",
+        default=None,
         help="static/dynamic batch whole requests; paged-attn runs continuous batching over paged KV blocks.",
     )
     parser.add_argument(
@@ -118,7 +118,7 @@ def build_parser():
         "--cluster",
         type=str,
         default=None,
-        help="Cluster JSON; defaults to clusters/1_a100/h1.json under the data root.",
+        help="Deployment YAML or JSON, defaulting to clusters/1_a100/h1.json under the data root.",
     )
     parser.add_argument(
         "--kv_transfer_config",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import simpy
 
-from TokenSim.af.execution.executor import AFExecutor
+from TokenSim.af.execution.executor import Executor
 from TokenSim.af.providers.queries import AFServiceEstimate
 from TokenSim.config.config import ClusterConfig, KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
@@ -209,7 +209,7 @@ def _executor(
     *,
     layers=1,
 ):
-    return AFExecutor(
+    return Executor(
         env=env,
         cluster_config=cluster,
         worker_configs=cluster.workers(),

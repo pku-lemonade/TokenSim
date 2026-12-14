@@ -12,7 +12,7 @@ from TokenSim.af.factory import build_model_runtime
 from TokenSim.af.planning.batching import AFBlock
 from TokenSim.af.planning.dag import AFExecutionDAG
 from TokenSim.af.planning.planner import ParallelExecutionPlanner
-from TokenSim.af.serving.service import AFService
+from TokenSim.workload.cohorts import Cohort
 from TokenSim.config.af.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.hardware import HardwareContext
@@ -157,13 +157,13 @@ class ColocatedDenseReuseTest(unittest.TestCase):
 
     def execute(self, runtime, *, count=1):
         env = simpy.Environment()
-        service = AFService(env, runtime, seed=42, retain_trace=True)
+        service = Cohort(env, runtime, seed=42, retain_trace=True)
         sessions = [
             service.admit(i, 0, maximum_context=24, current_context=16)
             for i in range(count)
         ]
         for session in sessions:
-            session.generated = 1
+            session.generation_idx = 1
         env.run(until=env.process(service.forward(sessions, phase="decode")))
         return service
 
@@ -310,10 +310,10 @@ class ColocatedDenseReuseTest(unittest.TestCase):
     ):
         runtime = self.runtime(cache=True)
         env = simpy.Environment()
-        service = AFService(env, runtime, seed=42, retain_trace=True)
+        service = Cohort(env, runtime, seed=42, retain_trace=True)
         for i in range(2):
             session = service.admit(i, 0, maximum_context=24, current_context=16)
-            session.generated = 1
+            session.generation_idx = 1
             env.process(service.forward([session], phase="decode"))
         env.run()
         for iteration in (0, 1):

@@ -296,7 +296,7 @@ class ServingTraceTest(unittest.TestCase):
                         )
                     )
                 elif mode == "off":
-                    self.assertFalse(engine.af_executor.trace.enabled)
+                    self.assertFalse(engine.executor.trace.enabled)
             self.assertEqual(times[0], times[1])
             self.assertEqual(times[0], times[2])
 

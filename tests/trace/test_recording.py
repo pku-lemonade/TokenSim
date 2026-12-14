@@ -55,7 +55,7 @@ class SharedRecordingTest(unittest.TestCase):
             with self.subTest(excess=excess):
                 session = object.__new__(TraceSession)
                 session.engine = SimpleNamespace(
-                    af_executor=None, env=SimpleNamespace(now=1.0)
+                    executor=None, env=SimpleNamespace(now=1.0)
                 )
                 session.recorder = SimpleNamespace(
                     events=[
@@ -72,6 +72,7 @@ class SharedRecordingTest(unittest.TestCase):
                     sync=lambda: None, partial_events=lambda _: ()
                 )
                 session.pending = {}
+                session.active_operations = {}
                 observed = list(session.events())[0]
                 self.assertEqual(observed.end_at, 1.0)
                 self.assertEqual(observed.incomplete, excess == 0.1)
