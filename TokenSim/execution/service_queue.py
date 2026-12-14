@@ -5,6 +5,7 @@ from __future__ import annotations
 import simpy
 
 from TokenSim.errors import ConfigurationError
+
 from .events import StepBoundary, withdraw_timeout
 
 

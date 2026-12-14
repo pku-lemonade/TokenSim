@@ -7,10 +7,11 @@ from collections import OrderedDict
 from TokenSim.block.block import Device, PhysicalTokenBlock
 from TokenSim.config.validation import integer
 from TokenSim.errors import OutOfBlocksError
+
 from .allocator import SlotAllocatorMixin
 from .external_cache import ExternalCacheMixin
-from .kv_layout import HybridKVLayout
 from .handoff import GroupedHandoffMixin
+from .kv_layout import HybridKVLayout
 from .prefix_cache import PrefixCacheMixin
 
 

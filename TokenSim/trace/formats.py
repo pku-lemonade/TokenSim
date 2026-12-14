@@ -1,12 +1,24 @@
 """Trace representation selection and streaming conversion to Chrome JSON."""
 
+import shutil
 from contextlib import closing
 from pathlib import Path
-import shutil
 from tempfile import NamedTemporaryFile
 
-from TokenSim.trace.export import _export_options, write_chrome_trace
 from TokenSim.errors import ConfigurationError
+from TokenSim.trace.binary_archive import (
+    ArchiveTraceRecorder,
+    convert as convert_archive,
+    write_archive,
+)
+from TokenSim.trace.export import _export_options, write_chrome_trace
+from TokenSim.trace.msgpack import (
+    MessagePackTraceRecorder,
+    MessagePackWriter,
+    convert as convert_msgpack,
+    require_msgpack,
+)
+from TokenSim.trace.pipeline import PipelinedTraceRecorder
 
 TRACE_FORMATS = ("json", "msgpack", "archive")
 TRACE_SUFFIXES = dict(zip(TRACE_FORMATS, (".json", ".msgpack", ".sqlite3")))
@@ -16,8 +28,6 @@ def validate_trace_format(value, *, require_dependency=False):
     if not isinstance(value, str) or value not in TRACE_FORMATS:
         raise ConfigurationError("trace_format must be json, msgpack or archive")
     if require_dependency and value == "msgpack":
-        from TokenSim.trace.msgpack import require_msgpack
-
         require_msgpack()
     return value
 
@@ -25,16 +35,10 @@ def validate_trace_format(value, *, require_dependency=False):
 def make_trace_recorder(directory, options, trace_format):
     validate_trace_format(trace_format, require_dependency=True)
     if trace_format == "json":
-        from TokenSim.trace.pipeline import PipelinedTraceRecorder
-
         kind = PipelinedTraceRecorder
     elif trace_format == "msgpack":
-        from TokenSim.trace.msgpack import MessagePackTraceRecorder
-
         kind = MessagePackTraceRecorder
     else:
-        from TokenSim.trace.binary_archive import ArchiveTraceRecorder
-
         kind = ArchiveTraceRecorder
     return kind(directory, trace_config=options)
 
@@ -47,11 +51,7 @@ def write_trace(path, events, metadata=None, *, trace_config=None, trace_format=
     options, metadata = _export_options(trace_config, metadata)
     output = Path(path).with_suffix(TRACE_SUFFIXES[trace_format])
     if trace_format == "archive":
-        from TokenSim.trace.binary_archive import write_archive
-
         return write_archive(output, events, metadata, options)
-    from TokenSim.trace.msgpack import MessagePackWriter
-
     output.parent.mkdir(parents=True, exist_ok=True)
     if getattr(events, "trace_format", None) == "msgpack":
         prepared = events._write_prepared_trace(output, metadata, options)
@@ -82,10 +82,7 @@ def convert_trace_to_json(source, output, *, trace_format=None):
         )
     validate_trace_format(trace_format, require_dependency=True)
     if trace_format != "json":
-        if trace_format == "msgpack":
-            from TokenSim.trace.msgpack import convert
-        else:
-            from TokenSim.trace.binary_archive import convert
+        convert = convert_msgpack if trace_format == "msgpack" else convert_archive
         convert(source, output)
         return output
     if source.resolve() == output.resolve():

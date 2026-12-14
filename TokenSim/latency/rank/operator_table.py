@@ -3,31 +3,47 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Mapping, Sequence
 from dataclasses import replace
+from typing import Any, Mapping, Sequence
 
+from TokenSim.config.model_config import ModelSpec
+from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.domains import MODEL_VERSION
+from TokenSim.hardware.links import LinkClass
+from TokenSim.latency.calibration.host import content_fingerprint
 from TokenSim.latency.estimates import (
     ConfigurationOwner,
     HardwareSnapshot,
+    PreparedQuery,
     initialize_cache,
+    query_skeleton,
     snapshot,
     traffic_feature_fingerprint,
+)
+from TokenSim.latency.operator_table import (
+    _MOE_DISTRIBUTION_CANDIDATES,
+    FALLBACK_POLICIES,
+    OperatorResolver,
+    OperatorStats,
 )
 from TokenSim.latency.rank.components import ComputeComponentsMixin
 from TokenSim.latency.rank.compute import ComputeEstimateMixin
 from TokenSim.latency.rank.traffic import TransferPlanMixin
 from TokenSim.latency.rank.transfer import TransferEstimateMixin
-from TokenSim.config.model_config import ModelSpec
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.domains import MODEL_VERSION
-from TokenSim.hardware.links import LinkClass
-from TokenSim.latency.operator_table import (
-    FALLBACK_POLICIES,
-    OperatorResolver,
-    OperatorStats,
-    _MOE_DISTRIBUTION_CANDIDATES,
-)
 from TokenSim.operator_data.lookup import LookupPolicy
+
+
+def prepare_query(provider, query_type, **values):
+    method = getattr(provider.estimate, "__func__", None)
+    if (provider.cache_enabled if hasattr(provider, "cache_enabled") else False) and (
+        type(provider) in (RankComputeProvider, TopologyTransferProvider)
+        and method is getattr(method, "_prepared_query", None)
+        and getattr(provider, "query_fast_path", True)
+    ):
+        return PreparedQuery(query_skeleton(query_type), values)
+    if hasattr(provider, "query_constructions"):
+        provider.query_constructions += 1
+    return query_type(**values)
 
 
 def analytical_execution_device(device, graph_device_kernel_us):
@@ -343,14 +359,10 @@ def build_rank_providers(
     for endpoint, (hardware_name, _) in transfer.operator_data_by_endpoint.items():
         compute.resolver_for(hardware_name, endpoint)
     if cluster_config.af.engine_overhead_profile is not None:
-        from TokenSim.latency.calibration.host import content_fingerprint
-
         fingerprint = content_fingerprint(cluster_config.af.engine_overhead_profile)
         for provider in (compute, transfer):
             provider._estimate_namespace += (fingerprint,)
     if cluster_config.af.operation_service_profile is not None:
-        from TokenSim.latency.calibration.host import content_fingerprint
-
         fingerprint = content_fingerprint(cluster_config.af.operation_service_profile)
         for provider in (compute, transfer):
             provider._estimate_namespace += (("operation_service", fingerprint),)

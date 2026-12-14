@@ -6,12 +6,16 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
-from TokenSim.utils import BoundedCache
+
+import yaml
+
 from TokenSim.hardware._yaml import load_yaml_mapping
 from TokenSim.operator_data.schema import TABLE_SPECS, TableSpec
+from TokenSim.utils import BoundedCache
+
 from .immutable import FrozenMapping, freeze
-from .metadata import META_FILENAME, PackageMeta, OperatorDataValidationError
-from .tables import validate_rows, _read_table, _write_table
+from .metadata import META_FILENAME, OperatorDataValidationError, PackageMeta
+from .tables import _read_table, _write_table, validate_rows
 
 
 @dataclass(frozen=True)
@@ -205,12 +209,6 @@ class OperatorDataPackage:
                 _write_table(root_path / spec.analysis_filename, analysis_rows, None)
         meta_dict = self.meta.to_dict()
         meta_dict["tables"] = {k: {"rows": v} for k, v in table_rows.items()}
-        try:
-            import yaml
-        except ImportError as exc:  # pragma: no cover
-            raise OperatorDataValidationError(
-                "writing packages requires PyYAML"
-            ) from exc
         (root_path / META_FILENAME).write_text(
             yaml.safe_dump(meta_dict, sort_keys=False, allow_unicode=True),
             encoding="utf-8",

@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
-from TokenSim.deployment.layout.topology import ReplicaCacheConfig
-from TokenSim.block.replica_kv import ReplicaKVBlockManager
-from TokenSim.config.config import KVTransferConfig
-from TokenSim.errors import OutOfBlocksError, SimulationStateError
-from TokenSim.kv_transfer import P2PConnector
-from TokenSim.workload.request import Request
-from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.model import _request, _runtime_plan
+from TokenSim.block.replica_kv import ReplicaKVBlockManager
+from TokenSim.config.config import KVTransferConfig
+from TokenSim.deployment.layout.topology import ReplicaCacheConfig
+from TokenSim.errors import OutOfBlocksError, SimulationStateError
+from TokenSim.kv_transfer import P2PConnector
+from TokenSim.scheduler.core import LLMPagedAttnScheduler
+from TokenSim.workload.request import Request
 
 
 class ReplicaKVBlockManagerTest(unittest.TestCase):

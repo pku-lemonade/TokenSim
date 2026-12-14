@@ -1,24 +1,24 @@
 """Correlation ownership, collective waits, ambiguity, and paired trace binding."""
 
-from copy import deepcopy
-from dataclasses import replace
 import gzip
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
 
+from tests.support.profiler import fixtures
 from TokenSim.errors import ConfigurationError
 from TokenSim.profiler.collection import bind_captures
 from TokenSim.profiler.collectives import analyze_collectives, service_metrics
-from TokenSim.profiler.compatibility import validate_inputs
 from TokenSim.profiler.compare import compare_traces
+from TokenSim.profiler.compatibility import validate_inputs
 from TokenSim.profiler.importer import ImportedTrace, read_trace
 from TokenSim.profiler.matching import match_spans
 from TokenSim.profiler.records import Span
 from TokenSim.profiler.reporting import write_comparison
 from TokenSim.profiler.timeline import prepare_timeline
-from tests.support.profiler import fixtures
 
 
 def span(name, index, *, duration=1, shape=None):

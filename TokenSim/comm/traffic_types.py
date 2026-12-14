@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import cached_property
-import math
 
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError

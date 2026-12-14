@@ -8,7 +8,6 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.utils import BoundedCache
 from TokenSim.workload.session import conversation_id
 
-
 WorkerT = TypeVar("WorkerT")
 
 

@@ -1,9 +1,13 @@
 """Pinned P/D handoff with receiver reservations and shared endpoint transfers."""
 
 from TokenSim.deployment.kv import kv_transfers, payload_bytes
+from TokenSim.deployment.layout.admission import rank_layer_kv_bytes
 from TokenSim.deployment.tensors import Copy
 from TokenSim.errors import ConfigurationError
+from TokenSim.scheduler.status import Task
 
+from .grouped import GroupedPDHandoff
+from .legacy import BlockingHandoff
 from .pages import UniformHandoff
 
 
@@ -74,8 +78,6 @@ class PDHandoff(UniformHandoff):
             if len(missing.by_window) == 1:
                 size = missing.tokens * binding.kv_partition.bytes_per_token
             else:
-                from TokenSim.deployment.layout.admission import rank_layer_kv_bytes
-
                 plan = self.engine.rank_layout
                 size = sum(
                     size * missing.by_window[plan.layer_plan(layer).attention_window]
@@ -104,8 +106,6 @@ class PDHandoff(UniformHandoff):
         self._complete(job, bytes_)
 
     def _enqueue_decode(self, job):
-        from TokenSim.scheduler.engine.messages import Task
-
         self.engine.send_task(job["target"], Task.ADD, [job["request"]])
 
     def report(self):
@@ -142,11 +142,7 @@ def build_pd_handoff(engine, kv_config):
     if specification is None:
         if not any(w.role == "prefill" for w in engine.prefill_workers.workers):
             return None
-        from .legacy import BlockingHandoff
-
         return BlockingHandoff(engine)
     if any(w.scheduler.block_manager.grouped_cache for w in engine.request_workers):
-        from .grouped import GroupedPDHandoff
-
         return GroupedPDHandoff(engine, specification)
     return PDHandoff(engine, specification)

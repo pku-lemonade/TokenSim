@@ -5,6 +5,7 @@ from __future__ import annotations
 from TokenSim.errors import ConfigurationError
 from TokenSim.operator_data.lookup import MissingOperatorDataError, OperatorLookup
 from TokenSim.operator_data.package import OperatorDataPackage
+
 from .estimates import AttentionEstimate
 
 

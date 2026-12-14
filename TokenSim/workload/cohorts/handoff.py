@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-import simpy
 
 from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.errors import ConfigurationError

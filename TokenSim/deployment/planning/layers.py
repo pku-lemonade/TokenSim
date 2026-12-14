@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from TokenSim.deployment.planning.batching import Microbatch
-from TokenSim.deployment.planning.conversions import batch_conversions
-from TokenSim.deployment.planning.colocated import build_dense_reuse, dense_reuse_pairs
-from TokenSim.deployment.planning.dependencies import OperationGroup
-from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.config.protocol.domains import ExecutionDomainConfig
 from TokenSim.config.protocol.links import AFLinkConfig
+from TokenSim.deployment.planning.batching import Microbatch
+from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
+from TokenSim.deployment.planning.colocated import build_dense_reuse, dense_reuse_pairs
+from TokenSim.deployment.planning.conversions import batch_conversions
+from TokenSim.deployment.planning.dependencies import OperationGroup
+from TokenSim.deployment.planning.moe import MoELayer
+from TokenSim.deployment.planning.nodes import ExecutionNode
 from TokenSim.errors import ConfigurationError
 
 
@@ -147,25 +149,22 @@ class RuntimeLayerPlannerMixin:
                 a_collective=a_collective,
             )
         else:
-            dag = self._build_runtime_moe_tail(
+            dag = MoELayer(
                 block=block,
                 layer_id=layer_id,
                 layer=layer,
                 snapshot=snapshot,
                 link=link,
                 prefix=prefix,
-                nodes=nodes,
                 a_domain=a_domain,
                 f_domain=f_domain,
                 a_bindings=a_bindings,
                 f_service_bindings=f_service_bindings,
                 attention_ids=post_attention_ids,
                 a_collective=a_collective,
-            )
+            ).build(self, nodes)
         dag = OperationGroup(batch_conversions(dag.nodes))
         if self.cluster_config.af.coalesce_ready_transfers:
-            from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
-
             dag = OperationGroup(coalesce_ready_transfers(dag.nodes))
         for node in dag.nodes:
             self.runtime_plan.validate_execution_node(node)

@@ -1,7 +1,7 @@
 """Expand evaluated component costs without repeating latency queries."""
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
 
 from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.errors import SimulationStateError

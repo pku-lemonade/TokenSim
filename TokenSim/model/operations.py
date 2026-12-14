@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from math import prod
 
 from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.weight_memory import packed_weight_memory
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,8 +278,6 @@ def _layer(model, layer):
 
 def _packed_weights(model):
     """Associate the native target inventory with the consuming operation."""
-    from TokenSim.config.weight_memory import packed_weight_memory
-
     groups = defaultdict(list)
     for tensor in packed_weight_memory(model, include_mtp=False)["tensors"]:
         name = tensor["name"]

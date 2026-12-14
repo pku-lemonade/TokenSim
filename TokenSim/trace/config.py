@@ -4,8 +4,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from typing import get_args, get_type_hints
 
-from TokenSim.trace.events import TraceEvent, RECORD_TYPES
 from TokenSim.errors import ConfigurationError
+from TokenSim.trace.events import RECORD_TYPES, TraceEvent
 
 EVENT_TYPES = get_args(get_type_hints(TraceEvent)["event_type"])
 EVENT_FIELDS = tuple(field.name for field in fields(TraceEvent))

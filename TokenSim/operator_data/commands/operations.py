@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+import yaml
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.context import HardwareContext
 from TokenSim.operator_data.analytical import Calibration
@@ -86,8 +90,6 @@ def cmd_generate(args: argparse.Namespace) -> int:
     manifest = _manifest_from_args(hardware, args)
     calibrations: dict[str, Calibration] = {}
     if args.calibration:
-        import yaml
-
         raw = yaml.safe_load(Path(args.calibration).read_text(encoding="utf-8")) or {}
         for table, values in (raw.get("calibration") or raw).items():
             if isinstance(values, dict) and (
@@ -96,8 +98,6 @@ def cmd_generate(args: argparse.Namespace) -> int:
                 calibrations[table] = Calibration.from_mapping(values)
         analytical_overrides = raw.get("analytical") or {}
         if analytical_overrides:
-            from dataclasses import replace
-
             device = replace(
                 device,
                 analytical={
@@ -226,8 +226,6 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     report = coverage_report(package, manifest)
     summary = report.summary()
     if args.out:
-        import yaml
-
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(
             yaml.safe_dump(
@@ -270,8 +268,6 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         # knobs, so report per-table values and a merged suggestion.
         output["analytical"].update(result.parameters)
     if args.out:
-        import yaml
-
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(
             yaml.safe_dump(output, sort_keys=False, default_flow_style=False),

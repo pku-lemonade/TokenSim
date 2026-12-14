@@ -12,13 +12,13 @@ import numpy as np
 
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.moe.routing import normalize_expert_histogram
+from TokenSim.moe.routing_validation import normalize_expert_histogram
 from TokenSim.utils import get_decode_lens, get_prefill_lens
 from TokenSim.workload.session import bind_sessions
 from TokenSim.workload.user_request import (
-    _timestamp,
     UserRequest,
     UserRequestList,
+    _timestamp,
     nonnegative_int,
 )
 

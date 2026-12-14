@@ -4,23 +4,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Mapping, TYPE_CHECKING
+from typing import TYPE_CHECKING, Mapping
 
 from TokenSim.config.cache_config import CacheConfig, local_kv_heads, stage_layer_count
-from TokenSim.config.validation import integer
 from TokenSim.config.cluster_config import (
     ClusterConfig,
     WorkerConfig,
     WorkerGroupConfig,
 )
 from TokenSim.config.simulation import SimulationConfig
+from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
 from TokenSim.parallel import RankGroups, parallel_groups
+
+from .capacity import compile_capacity
 from .definition import Batching, Deployment
+from .layout.compiler import compile_rank_layout
+from .placement import LayerBindings, Placement, physical_layers
 from .tensors import (
     Budget,
     Copy,
@@ -28,8 +32,6 @@ from .tensors import (
     activation_transfers,
     instructions,
 )
-from .placement import Placement, LayerBindings, physical_layers
-from .capacity import compile_capacity
 from .validation import validate_layouts, validate_tables
 
 if TYPE_CHECKING:
@@ -277,8 +279,6 @@ def bind_devices(
         hardware.device(worker.hardware)
     layout = None
     if cluster.af.enabled:
-        from .layout.compiler import compile_rank_layout
-
         layout = compile_rank_layout(
             cluster_config=cluster,
             worker_configs=workers,

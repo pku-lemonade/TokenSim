@@ -3,11 +3,12 @@
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 
-from TokenSim.latency.rank.compute import OperatorComponent, _worst_match
 from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.attention.estimator import CompressedAttentionEstimator
 from TokenSim.latency.attention_work import CompressedAttentionWork
+from TokenSim.latency.output import ResidualOutputEstimator
+from TokenSim.latency.rank.provenance import OperatorComponent, _worst_match
 from TokenSim.operator_data.lookup import LookupPolicy, OperatorLookup
 
 
@@ -309,8 +310,6 @@ def compressed_components(provider, resolver, query, tokens, tp, dtype):
             )
         ]
     if query.stage == "layout" and query.operation == "final_norm":
-        from TokenSim.latency.output import ResidualOutputEstimator
-
         backend = SimpleNamespace(
             model=model, device=resolver.device, stats=resolver.stats
         )

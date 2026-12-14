@@ -6,7 +6,12 @@ assumption visible; historical free/KV/non-torch values are comparison only.
 
 from __future__ import annotations
 
+from TokenSim.config.moe_execution import MoEExecutionConfig
 from TokenSim.errors import ConfigurationError
+
+from .dspark_memory import capture_rows as dspark_captures, persistent_allocations
+from .live_buffers import PHASES, live_phases
+from .persistent_buffers import MIB, align, mega_moe_storage
 
 
 def _generic_memory_budget(
@@ -136,14 +141,6 @@ def hybrid_memory_budget(
     diagnostics with require_positive=False; the caller must validate the
     observed capacity before allocating any cache slots.
     """
-    from .live_buffers import PHASES, live_phases
-    from .persistent_buffers import (
-        MIB,
-        align,
-        mega_moe_storage,
-    )
-    from TokenSim.config.moe_execution import MoEExecutionConfig
-
     for value in (max_num_batched_tokens, max_num_seqs, speculative_tokens):
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationError(
@@ -217,8 +214,6 @@ def hybrid_memory_budget(
         )
         * (2 if mtp else 1),
     }
-    from .dspark_memory import persistent_allocations, capture_rows as dspark_captures
-
     persistent.update(
         persistent_allocations(model, tokens, max_num_seqs, speculative_tokens)
     )

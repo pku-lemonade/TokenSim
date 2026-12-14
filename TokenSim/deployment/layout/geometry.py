@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
+from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.deployment.layout.records import (
-    RankBinding,
     CollectivePlan,
+    RankBinding,
     TensorOwnership,
 )
 from TokenSim.errors import ConfigurationError
-from TokenSim.config.cache_config import stage_layer_range
 
 
 class RuntimeGeometryMixin:

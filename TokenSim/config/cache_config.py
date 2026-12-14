@@ -2,9 +2,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from TokenSim.block.hybrid.kv_layout import hybrid_kv_layout
+from TokenSim.block.hybrid.memory_budget import hybrid_memory_budget
 from TokenSim.config.constants import _GB
 from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.moe_execution import MoEExecutionConfig
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
+from TokenSim.config.runtime_memory import RuntimeMemoryProfile, runtime_memory_identity
+from TokenSim.config.validation import integer
+from TokenSim.config.weight_memory import packed_weight_memory
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import DeviceSpec, dtype_bytes
 from TokenSim.moe.placement import ExpertPlacement
@@ -126,9 +132,6 @@ class CacheConfig:
         self.hybrid_layout = None
         self.memory_budget = None
         if model.components is not None:
-            from TokenSim.config.moe_execution import MoEExecutionConfig
-            from TokenSim.config.weight_memory import packed_weight_memory
-
             execution = MoEExecutionConfig.for_compressed_memory(
                 self.parallel_config, moe_execution
             )
@@ -144,9 +147,6 @@ class CacheConfig:
                 model, include_mtp=speculative_tokens > 0
             )["total_bytes"]
             self.model_param_size = self.weight_memory_report["total_bytes"]
-            from TokenSim.block.hybrid.kv_layout import hybrid_kv_layout
-            from TokenSim.block.hybrid.memory_budget import hybrid_memory_budget
-
             self.hybrid_layout = hybrid_kv_layout(
                 model,
                 block_size=block_size,
@@ -168,11 +168,6 @@ class CacheConfig:
                 attention_backend=attention_backend,
                 require_positive=runtime_memory_profile is None,
             )
-            from TokenSim.config.runtime_memory import (
-                RuntimeMemoryProfile,
-                runtime_memory_identity,
-            )
-
             binding = runtime_memory_identity(
                 model,
                 device,
@@ -290,8 +285,6 @@ class CacheConfig:
             )
 
         if kv_cache_memory_bytes is not None and self.physical_slot_bytes:
-            from TokenSim.config.validation import integer
-
             integer(kv_cache_memory_bytes, "physical KV byte budget", minimum=1)
             if (
                 runtime_memory_profile is not None

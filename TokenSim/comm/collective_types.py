@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.links import LinkClass
 from TokenSim.hardware.topology import GroupLayout, TopologyLevel
-
 
 OPERATIONS = (
     "all_reduce",

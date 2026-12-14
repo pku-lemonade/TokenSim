@@ -22,7 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 # orjson speeds up parsing multi-gigabyte AgentX traces; json is the fallback.
 agentx = ["huggingface_hub>=0.34", "orjson>=3.10"]
-dev = ["pytest>=8", "black==24.2.0"]
+dev = ["pytest>=8", "black==24.2.0", "ruff==0.15.1"]
 trace = ["msgpack>=1.1,<2"]
 plot = ["matplotlib>=3.8,<4"]
 
@@ -38,8 +38,27 @@ include = ["TokenSim*"]
 namespaces = true
 
 [tool.black]
+required-version = "24.2.0"
 line-length = 88
 target-version = ["py311", "py312"]
+
+[tool.ruff]
+required-version = "==0.15.1"
+line-length = 88
+target-version = "py311"
+include = ["TokenSim/**/*.py", "tests/**/*.py", "scripts/**/*.py", "examples/**/*.py", "benchmark.py"]
+
+[tool.ruff.lint]
+select = ["E402", "F401", "F403", "F821", "F823", "I001", "PLC0415", "TID252"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["TokenSim", "tests", "scripts", "tokensim_hbf"]
+
+[tool.tokensim.quality]
+max-file-lines = 500
+review-function-lines = 100
+optional-imports = ["matplotlib", "msgpack", "pyarrow", "torch", "vllm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

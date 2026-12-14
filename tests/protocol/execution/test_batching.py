@@ -1,18 +1,11 @@
 """Cross-owner FFN invocations preserve readiness, ownership and cancellation."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
-from TokenSim.execution.executor import Executor
-from TokenSim.workload.cohorts.metrics import ResourceMetrics, steady_metrics
-from TokenSim.workload.cohorts.work import ledger
-from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.config.protocol.settings import AFConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.trace.occupancy import unique_executions, validate_resource_capacity
 from tests.protocol.support.batching import batch_runtime, submit_owner
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
@@ -22,6 +15,13 @@ from tests.protocol.support.execution import (
     execution_plan,
 )
 from tests.support.hardware import make_device, make_hardware
+from TokenSim.config.protocol.settings import AFConfig
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.executor import Executor
+from TokenSim.trace.occupancy import unique_executions, validate_resource_capacity
+from TokenSim.trace.rank_metrics import RankTraceEvent
+from TokenSim.workload.cohorts.metrics import ResourceMetrics, steady_metrics
+from TokenSim.workload.cohorts.work import ledger
 
 
 class FFNBatchingTest(unittest.TestCase):

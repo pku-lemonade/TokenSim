@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 
 import simpy
 
-from TokenSim.latency.rank.operator_table import RankComputeProvider
-from TokenSim.latency.rank.queries import MATCH_TYPES
+from tests.protocol.support.config import _cluster, _with_prefill_pool
+from tests.protocol.support.execution import af_test_hardware
+from tests.protocol.support.model import HIDDEN, _component_names, _compute_query, _moe
 from TokenSim.config.config import KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import DeviceCatalog
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
+from TokenSim.latency.rank.operator_table import RankComputeProvider
+from TokenSim.latency.rank.queries import MATCH_TYPES
 from TokenSim.operator_data.lookup import MissingOperatorDataError
 from TokenSim.operator_data.package import (
     OperatorDataPackage,
@@ -22,9 +23,8 @@ from TokenSim.operator_data.package import (
     SourceRecord,
 )
 from TokenSim.operator_data.workload import elementwise_work, work_for_table
-from tests.protocol.support.config import _cluster, _with_prefill_pool
-from tests.protocol.support.execution import af_test_hardware
-from tests.protocol.support.model import HIDDEN, _component_names, _compute_query, _moe
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 
 
 def ragged_key(lengths="[[2,2],[16,1]]", batch=3):

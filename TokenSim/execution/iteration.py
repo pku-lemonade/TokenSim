@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import simpy
 
-from . import control as protocol
-from . import services
-from TokenSim.deployment.planning.batching import Microbatch, Iteration
-from TokenSim.execution.window import run_admitted_block
+from TokenSim.deployment.planning.batching import Iteration, Microbatch
 from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.window import run_admitted_block
+
+from . import control as protocol
+from .preparation import start_step_preparation
 
 
 def run_iteration(executor, iteration: Iteration):
@@ -36,8 +37,8 @@ def run_iteration(executor, iteration: Iteration):
         )
     iteration.start_at = executor.env.now
     executor.active_iterations[iteration.iteration_id] = iteration
-    executor._step_preparation[iteration.iteration_id] = (
-        services.start_step_preparation(executor, iteration)
+    executor._step_preparation[iteration.iteration_id] = start_step_preparation(
+        executor, iteration
     )
     failure_event = executor.env.event()
     failures: list[BaseException] = []

@@ -1,24 +1,25 @@
 """Packet maxima, bounded buffers and ordered receive have observable causes."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
+
 import simpy
 
-from TokenSim.execution.barrier import PeerLayerBarrier
-from TokenSim.execution.estimates import perturb_service, request_multiplier
-from TokenSim.execution.transport_effects import (
-    TransportEffects,
-    OrderedArrivalStream,
-    ReceiverQueue,
-    packet_tail,
-)
-from TokenSim.latency.rank.queries import ServiceEstimate
+from tests.protocol.support.batching import batch_runtime, submit_owner
 from TokenSim.config.protocol.jitter import AFJitterConfig
 from TokenSim.config.protocol.settings import AFConfig
 from TokenSim.config.protocol.transport_effects import AFTransportEffectsConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from tests.protocol.support.batching import batch_runtime, submit_owner
+from TokenSim.execution.barrier import PeerLayerBarrier
+from TokenSim.execution.estimates import perturb_service, request_multiplier
+from TokenSim.execution.transport_effects import (
+    OrderedArrivalStream,
+    ReceiverQueue,
+    TransportEffects,
+    packet_tail,
+)
+from TokenSim.latency.rank.queries import ServiceEstimate
 
 
 class PacketTailTest(unittest.TestCase):
@@ -184,8 +185,6 @@ class ReceiveQueueTest(unittest.TestCase):
         self.assertEqual(effects.receiver.slots.count, 0)
 
     def test_basic_executor_releases_input_slots_between_layers(self):
-        from tests.protocol.support.batching import batch_runtime, submit_owner
-
         env, executor, _ = batch_runtime(
             owners=2,
             layers=2,

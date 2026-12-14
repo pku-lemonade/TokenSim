@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .estimates import estimate_service
-from . import services
-from TokenSim.latency.estimates import prepare_query
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.nodes import ExecutionNode
+from TokenSim.errors import SimulationStateError
+from TokenSim.latency.rank.operator_table import prepare_query
 from TokenSim.latency.rank.queries import ComputeQuery, ServiceEstimate
 from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.errors import SimulationStateError
+
+from . import services
+from .estimates import estimate_service
 
 
 def run_planned_compute(

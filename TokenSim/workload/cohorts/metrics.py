@@ -6,10 +6,11 @@ from TokenSim.config.validation import number
 from TokenSim.errors import SimulationStateError
 from TokenSim.trace.occupancy import (
     occupied_until,
-    validate_resource_capacity,
-    unique_executions,
     resource_queue_intervals,
+    unique_executions,
+    validate_resource_capacity,
 )
+
 from .timing import namespace_resource
 
 

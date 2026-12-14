@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
-import time
 
 import simpy
 
@@ -17,12 +17,17 @@ from TokenSim.deployment.compiler import compile_plan
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
 from TokenSim.hardware import HardwareContext
-from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.latency.rank.queries import resolve_latency_providers
 from TokenSim.model import ModelSpec
 from TokenSim.progress import TqdmManager
 from TokenSim.reporting import RunReport, export_result, write_failure
 from TokenSim.results import LLMResult
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.agentx_replay import AgentXReplay
+from TokenSim.workload.agentx_support.logs import ReplayLogs
+from TokenSim.workload.agentx_support.parser import iter_trace_graphs
 from TokenSim.workload.loaders import load_workload
+from TokenSim.workload.open_agentx import OpenRootReplay
 from TokenSim.workload.source import LLMSource, RequestBuffer
 from TokenSim.workload.spec import Workload
 
@@ -72,8 +77,6 @@ class Simulation:
         )
         cluster = plan.cluster
         if plan.rank_layout is not None:
-            from TokenSim.latency.rank.queries import resolve_latency_providers
-
             compute_provider, transfer_provider = resolve_latency_providers(
                 cluster.af, compute_provider, transfer_provider
             )
@@ -129,10 +132,6 @@ def _execute(
         engine.cache_controller.configure_log(run.results_path)
     replay = logs = None
     if workload.workload_type == "agentx_weka":
-        from TokenSim.workload.agentx_replay import AgentXReplay
-        from TokenSim.workload.agentx_support.parser import iter_trace_graphs
-        from TokenSim.workload.agentx_support.logs import ReplayLogs
-
         if any(
             getattr(workload, name, None) is not None
             for name in ("trace_timestamp_scale", "trace_target_qps")
@@ -173,8 +172,6 @@ def _execute(
         replay_class = AgentXReplay
         replay_options = {}
         if getattr(workload, "agentx_root_arrivals", None):
-            from TokenSim.workload.open_agentx import OpenRootReplay
-
             replay_class = OpenRootReplay
             replay_options["root_arrivals"] = workload.agentx_root_arrivals
         replay = replay_class(

@@ -1,20 +1,20 @@
 """AgentX open-root replay arrivals and slow-tail metric contracts."""
 
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 
 import numpy as np
 
 from TokenSim.cli import build_parser
 from TokenSim.cli.run import main
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.workload.request import Request
 from TokenSim.reporting.metrics import RunReport, get_agentx_metrics
 from TokenSim.workload.open_agentx import read_arrivals
+from TokenSim.workload.request import Request
 
 ROOT = Path(__file__).resolve().parents[2]
 

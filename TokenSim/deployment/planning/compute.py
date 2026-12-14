@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, Mapping
 
+from TokenSim.config.protocol.domains import ExecutionDomainConfig
 from TokenSim.deployment.planning.coalesce import rewrite_dependencies
 from TokenSim.deployment.planning.nodes import (
     ExecutionNode,
@@ -12,10 +13,9 @@ from TokenSim.deployment.planning.nodes import (
     RankLocalWork,
     _TransferCopy,
 )
-from TokenSim.latency.rank.queries import RoutingEdge, TensorLayout, TensorSlice
-from TokenSim.config.protocol.domains import ExecutionDomainConfig
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import RoutingEdge, TensorLayout, TensorSlice
 
 
 class ComputeNodePlannerMixin:

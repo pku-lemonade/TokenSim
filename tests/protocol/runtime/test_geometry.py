@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 
+from tests.protocol.support.config import _cluster
+from tests.protocol.support.model import _moe, _runtime_hardware, _runtime_plan
 from TokenSim.deployment.layout.compiler import compile_rank_layout
 from TokenSim.deployment.layout.records import TensorInterval
 from TokenSim.errors import ConfigurationError
-from tests.protocol.support.config import _cluster
-from tests.protocol.support.model import _moe, _runtime_hardware, _runtime_plan
 
 
 class AFRuntimePlanTest(unittest.TestCase):

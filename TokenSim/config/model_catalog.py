@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable
+from typing import Iterable
 
+from TokenSim.config.model_config import ModelSpec
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware._yaml import load_yaml_mapping
-
-if TYPE_CHECKING:
-    from TokenSim.config.model_config import ModelSpec
 
 
 class ModelCatalog:
@@ -34,8 +32,6 @@ class ModelCatalog:
 
     @classmethod
     def load(cls, directory: str | Path) -> "ModelCatalog":
-        from TokenSim.config.model_config import ModelSpec
-
         directory = Path(directory)
         if not directory.is_dir():
             raise ConfigurationError(f"model catalog directory not found: {directory}")
@@ -49,8 +45,6 @@ class ModelCatalog:
         return catalog
 
     def resolve(self, source: str | Path) -> ModelSpec:
-        from TokenSim.config.model_config import ModelSpec
-
         path = Path(source).expanduser()
         if path.is_file():
             return ModelSpec.from_mapping(load_yaml_mapping(path), context=str(path))

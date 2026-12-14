@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from operator import attrgetter
 from functools import cache
+from operator import attrgetter
 
 
 @dataclass(slots=True)
@@ -57,6 +57,21 @@ class RequestTime:
     decode_service_time_sum: float = 0.0
     first_step_batch: float = 0.0
     decode_batch_sum: float = 0.0
+
+    @classmethod
+    def capture(cls, request):
+        return cls(
+            id=request.id,
+            steps=request.generation_idx,
+            total_time=request.total_time,
+            first_step_time=request.prefill_latency,
+            decode_time_sum=request.decode_time_sum,
+            decode_time_max_value=request.decode_time_max,
+            first_step_service_time=request.prefill_service_time,
+            decode_service_time_sum=request.decode_service_time_sum,
+            first_step_batch=request.prefill_batch_size,
+            decode_batch_sum=request.decode_batch_sum,
+        )
 
     @property
     def request_time(self):

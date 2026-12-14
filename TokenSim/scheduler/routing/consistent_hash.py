@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import Counter
-from TokenSim.scheduler.routing.policies import replica_key
 
-from TokenSim.errors import ConfigurationError
 from TokenSim.config.router_config import validate_router_mapping
+from TokenSim.errors import ConfigurationError
+from TokenSim.scheduler.routing.policies import replica_key
 from TokenSim.workload.session import conversation_id
 
 MASK = (1 << 64) - 1

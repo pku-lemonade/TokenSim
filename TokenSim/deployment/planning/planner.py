@@ -3,26 +3,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from TokenSim.latency.estimates import ConfigurationOwner, snapshot
-from TokenSim.deployment.planning.batching import (
-    Microbatch,
-    MicrobatchPlacement,
-    ExpertAssignment,
-)
-from TokenSim.deployment.planning.compute import ComputeNodePlannerMixin
-from TokenSim.deployment.planning.copies import TensorCopyPlannerMixin
-from TokenSim.deployment.planning.dependencies import OperationGroup
-from TokenSim.deployment.planning.layers import RuntimeLayerPlannerMixin
-from TokenSim.deployment.planning.moe import MoELayerPlannerMixin
-from TokenSim.deployment.planning.transfer import TransferStagePlannerMixin
 from TokenSim.config.protocol.domains import (
     ExecutionDomainConfig,
     LogicalInstanceConfig,
 )
 from TokenSim.config.protocol.links import AFLinkConfig
+from TokenSim.deployment.planning.batching import (
+    ExpertAssignment,
+    Microbatch,
+    MicrobatchPlacement,
+)
+from TokenSim.deployment.planning.compute import ComputeNodePlannerMixin
+from TokenSim.deployment.planning.copies import TensorCopyPlannerMixin
+from TokenSim.deployment.planning.dependencies import OperationGroup
+from TokenSim.deployment.planning.layers import RuntimeLayerPlannerMixin
+from TokenSim.deployment.planning.templates import TemplateCache
+from TokenSim.deployment.planning.transfer import TransferStagePlannerMixin
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.estimates import ConfigurationOwner, identity, snapshot
+
+if TYPE_CHECKING:
+    from TokenSim.deployment.layout.plan import RankLayout
 
 
 class GlobalRoundRobinReplicaSelector:
@@ -154,13 +157,8 @@ class ReplicaSelector:
             )
 
 
-if TYPE_CHECKING:
-    from TokenSim.deployment.layout.plan import RankLayout
-
-
 class ParallelExecutionPlanner(
     RuntimeLayerPlannerMixin,
-    MoELayerPlannerMixin,
     ComputeNodePlannerMixin,
     TensorCopyPlannerMixin,
     TransferStagePlannerMixin,
@@ -172,8 +170,6 @@ class ParallelExecutionPlanner(
         self.cluster_config = snapshot(cluster_config)
         self.runtime_plan = runtime_plan
         self.hidden_size = runtime_plan.hidden_size
-        from TokenSim.deployment.planning.templates import TemplateCache
-
         self.template_cache = TemplateCache()
         self._endpoints = {}
         self._runtime_links = {link.name: link for link in self.cluster_config.af.links}
@@ -208,8 +204,6 @@ class ParallelExecutionPlanner(
     ) -> OperationGroup:
         configured = self._runtime_links[link.name]
         if link is not configured:
-            from TokenSim.latency.estimates import identity
-
             if identity(link) != identity(configured):
                 raise ConfigurationError(
                     "AF link configuration changed; create a new runtime"

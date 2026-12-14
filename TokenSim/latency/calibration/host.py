@@ -1,14 +1,14 @@
 """Strict host-only profiles. No runtime queue or device launch is fitted here."""
 
-from collections.abc import Mapping
-from dataclasses import asdict, is_dataclass
 import hashlib
 import json
 import math
+from collections.abc import Mapping
+from dataclasses import asdict, is_dataclass
 
-from TokenSim.latency.estimates import freeze
 from TokenSim.errors import ConfigurationError
-
+from TokenSim.hardware.domains import MODEL_VERSION, CommunicationDomainConfig
+from TokenSim.latency.estimates import freeze
 
 HOST_COVERAGE = {
     "a_step_prepare_us": "a_input_prepare",
@@ -87,9 +87,6 @@ def content_fingerprint(value):
 
 
 def runtime_fingerprint(plan, cluster, workers, hardware):
-    from TokenSim.hardware.domains import CommunicationDomainConfig
-    from TokenSim.hardware.domains import MODEL_VERSION
-
     if plan is None or hardware is None:
         raise ConfigurationError(
             "profile validation requires runtime plan and hardware catalog"

@@ -19,6 +19,8 @@ from collections import deque
 
 from TokenSim.block.block import PhysicalTokenBlock
 
+from .priority_queue import PriorityFreeMap
+
 
 class _Entry:
     __slots__ = ("block", "valid")
@@ -74,8 +76,6 @@ class FreeBlockQueue:
             self._priority_queue[block.block_number] = entry
 
     def enable_priority(self, priority, clock):
-        from .priority_queue import PriorityFreeMap
-
         self._priority_queue = PriorityFreeMap(
             priority, clock, order=lambda key, entry: entry.block.last_accessed
         )

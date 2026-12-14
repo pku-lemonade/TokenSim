@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-import numpy as np
-from TokenSim.workload.agentx_support.models import RawRequest
 
+import numpy as np
+
+from TokenSim.workload.agentx_support.models import RawRequest
 
 _EPSILON_SECONDS = 1e-6
 

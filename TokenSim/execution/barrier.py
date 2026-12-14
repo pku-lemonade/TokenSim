@@ -1,8 +1,9 @@
 """Controlled layer-entry peer barrier with unchanged routing and return format."""
 
 from collections import Counter
-from TokenSim.trace.rank_metrics import RankTraceEvent
+
 from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.trace.rank_metrics import RankTraceEvent
 
 
 class PeerLayerBarrier:

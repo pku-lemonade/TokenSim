@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from TokenSim.errors import OutOfBlocksError, SimulationStateError
+
 from .kv_layout import cdiv
 
 

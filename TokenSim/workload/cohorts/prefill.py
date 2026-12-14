@@ -2,14 +2,15 @@
 
 from types import SimpleNamespace
 
-from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.latency.rank.operator_table import analytical_execution_device
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
+from TokenSim.deployment.planning.batching import Iteration
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
 from TokenSim.latency.operator_table.communication import collective_model_for
-from TokenSim.deployment.planning.batching import Iteration
+from TokenSim.latency.operator_table.stats import OperatorStats
+from TokenSim.latency.rank.operator_table import analytical_execution_device
 from TokenSim.parallel import ParallelCommunicator
+from TokenSim.trace.rank_metrics import RankTraceEvent
 
 
 class _PrefillCommunicator(ParallelCommunicator):
@@ -34,8 +35,6 @@ class CompletePrefill:
         self.next_id = -1
 
     def stats_dict(self):
-        from TokenSim.latency.operator_table.stats import OperatorStats
-
         stats = OperatorStats()
         for backend in self.backends.values():
             stats = stats.aggregate(backend.stats)

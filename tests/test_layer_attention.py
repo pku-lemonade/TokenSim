@@ -1,23 +1,25 @@
 """Mixed-layer geometry, block operations, pipeline ownership and KV accounting."""
 
-import simpy
 import unittest
-from TokenSim.deployment.layout.admission import rank_kv_bytes
-from TokenSim.workload.cohorts.handoff import plan_handoff
-from TokenSim.workload.cohorts import Cohort
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import simpy
+
+from scripts.lpx_runtime import Layout, configuration
 from TokenSim.config.attention_geometry import AttentionGeometry
 from TokenSim.config.cache_config import CacheConfig, stage_layer_range
 from TokenSim.config.components import TransformerBlockLayout
 from TokenSim.config.model_config import ModelSpec
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
+from TokenSim.deployment.layout.admission import rank_kv_bytes
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware import HardwareContext
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
+from TokenSim.workload.cohorts import Cohort
+from TokenSim.workload.cohorts.handoff import plan_handoff
 from TokenSim.workload.request import Request
-from dataclasses import replace
-from pathlib import Path
-from scripts.lpx_runtime import Layout, configuration
-from unittest.mock import patch
 
 
 class LayerAttentionTest(unittest.TestCase):

@@ -2,22 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import unittest
 from copy import deepcopy
 from dataclasses import replace
-import json
 from pathlib import Path
-import unittest
 
-from TokenSim.config.protocol.communication import (
-    AFCommunicationFabricConfig,
-    AFCommunicationLaneConfig,
-)
-from TokenSim.config.protocol.domains import DomainCollectiveConfig
-from TokenSim.config.protocol.links import AFEffectiveDTypes, AFLinkConfig
-from TokenSim.config.protocol.settings import AFConfig
-from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
-from TokenSim.config.constants import LEGACY_ROLE_CAPABILITIES
-from TokenSim.errors import ConfigurationError
 from tests.protocol.support.config_validation import (
     _af_group,
     _cluster,
@@ -25,6 +15,16 @@ from tests.protocol.support.config_validation import (
     _full_link,
     _raw_link,
 )
+from TokenSim.config.cluster_config import ClusterConfig, WorkerGroupConfig
+from TokenSim.config.constants import LEGACY_ROLE_CAPABILITIES
+from TokenSim.config.protocol.communication import (
+    AFCommunicationFabricConfig,
+    AFCommunicationLaneConfig,
+)
+from TokenSim.config.protocol.domains import DomainCollectiveConfig
+from TokenSim.config.protocol.links import AFEffectiveDTypes, AFLinkConfig
+from TokenSim.config.protocol.settings import AFConfig
+from TokenSim.errors import ConfigurationError
 
 
 class AFConfigAndWorkerCapabilityTest(unittest.TestCase):

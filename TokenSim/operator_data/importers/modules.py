@@ -4,8 +4,9 @@ from pathlib import Path
 
 from TokenSim.operator_data.package import SourceRecord
 from TokenSim.operator_data.schema import TABLE_SPECS
-from . import dsv4_attention, dsv4_megamoe, mhc
 
+from . import dsv4_attention, dsv4_megamoe, mhc
+from .aiconfigurator.discovery import _candidates, _read_parquet, _version_label
 
 # What each complete module times; recorded with every imported source.
 SCOPES = {
@@ -65,8 +66,6 @@ def import_modules(
                     {"layer_kind": kind, "phase": phase},
                 )
             )
-    from .aiconfigurator import _candidates, _read_parquet, _version_label
-
     overrides = overrides or {}
     known = {spec[0] for spec in specs}
     if set(overrides) - known:

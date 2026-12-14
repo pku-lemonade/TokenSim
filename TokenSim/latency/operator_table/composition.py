@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 from typing import Mapping
+
+from TokenSim.execution.forward import ForwardPass, RankShape, uniform_decode_rows
 from TokenSim.latency.base import query_tokens
 from TokenSim.workload.request import Request
 
@@ -18,12 +20,6 @@ class StepComposition:
     def _target_forward_rows(self, tokens, requests_list):
         if not self.model.components or self.moe_step is None and not requests_list:
             return tokens
-        from TokenSim.execution.forward import (
-            ForwardPass,
-            RankShape,
-            uniform_decode_rows,
-        )
-
         step = self.moe_step
         if step is None:
             widths = {query_tokens(req) for req in requests_list}

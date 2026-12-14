@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping
 
+from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
-from TokenSim.config.validation import integer, number, boolean
 
 
 @dataclass(frozen=True)

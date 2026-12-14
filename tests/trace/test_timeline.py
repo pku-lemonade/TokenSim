@@ -1,20 +1,20 @@
 """Timeline exports retain gaps, raw activities, clocks and concurrent streams."""
 
-from contextlib import redirect_stdout
 import copy
 import importlib.util
 import io
 import json
 import math
-from pathlib import Path
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
+from pathlib import Path
 
+from tests.support.profiler import fixtures
 from TokenSim.profiler.compare import compare_traces
 from TokenSim.profiler.plot import export_timeline, main as plot_main
-from TokenSim.profiler.timeline import prepare_timeline, pack_tracks
-from tests.support.profiler import fixtures
+from TokenSim.profiler.timeline import pack_tracks, prepare_timeline
 
 
 class TimelineTest(unittest.TestCase):

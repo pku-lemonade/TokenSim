@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from TokenSim.config.cluster_config import WorkerGroupConfig
-
 from TokenSim.config.protocol.domains import DomainRankMapping, ExecutionDomainConfig
 from TokenSim.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from TokenSim.config.cluster_config import WorkerGroupConfig
 
 
 class ClusterDomainValidationMixin:

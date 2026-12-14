@@ -7,8 +7,8 @@ from typing import Any, Sequence
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.context import HardwareContext
+from TokenSim.hardware.domains import physical_domain_config
 from TokenSim.hardware.topology import TopologyPlacement, TopologySpec
-from TokenSim.hardware.domains import CommunicationDomainConfig, physical_domain_config
 
 
 def build_topology_placement(

@@ -4,11 +4,12 @@ All parameters describe synthetic scenarios; ordinary resource schedulers still
 price wire contention. A packet flight holds no endpoint serialization budget.
 """
 
-from collections import Counter
-from dataclasses import replace
 import hashlib
 import math
 import random
+from collections import Counter
+from dataclasses import replace
+
 import simpy
 
 

@@ -1,7 +1,7 @@
 """Compile F-to-A return routes only between stages sharing a model layer."""
 
-from TokenSim.deployment.layout.records import PartialDestination
 from TokenSim.config.cache_config import stage_layer_range
+from TokenSim.deployment.layout.records import PartialDestination
 
 
 def compile_partial_destinations(cluster, ownerships, total_layers):

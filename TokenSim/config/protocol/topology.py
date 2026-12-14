@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from TokenSim.config.cluster_config import WorkerGroupConfig
-
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from TokenSim.config.protocol.communication import (
     AFCommunicationFabricConfig,
@@ -22,6 +17,9 @@ from TokenSim.config.protocol.domains import (
 )
 from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from TokenSim.config.cluster_config import WorkerGroupConfig
 
 
 class ClusterTopologyMixin:

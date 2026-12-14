@@ -3,8 +3,8 @@
 import math
 from dataclasses import dataclass
 
-from TokenSim.errors import ConfigurationError
 from TokenSim.config.validation import number
+from TokenSim.errors import ConfigurationError
 
 
 @dataclass(frozen=True)

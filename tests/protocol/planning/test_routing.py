@@ -1,31 +1,11 @@
 """Router residency, replica selection, expert grouping, coalescing, and casts."""
 
+import unittest
 from dataclasses import asdict, replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
-from TokenSim.execution.executor import Executor
-from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
-from TokenSim.deployment.planning.compute import group_routed_expert_nodes
-from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
-from TokenSim.deployment.planning.planner import ReplicaSelector
-from TokenSim.latency.rank.queries import (
-    RoutingEdge,
-    ServiceEstimate,
-    TensorSlice,
-)
-from TokenSim.config.protocol.domains import (
-    DomainParallelConfig,
-    DomainRankMapping,
-    ExecutionDomainConfig,
-    LogicalInstanceConfig,
-    PhysicalWorkerRef,
-)
-from TokenSim.errors import ConfigurationError, WorkloadValidationError
-from TokenSim.workload.request import Request
-from TokenSim.moe.routing import RoutingAssignment
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
     FixedComputeProvider,
@@ -35,6 +15,26 @@ from tests.protocol.support.execution import (
     execution_plan,
 )
 from tests.protocol.support.model import _moe, _runtime_plan
+from TokenSim.config.protocol.domains import (
+    DomainParallelConfig,
+    DomainRankMapping,
+    ExecutionDomainConfig,
+    LogicalInstanceConfig,
+    PhysicalWorkerRef,
+)
+from TokenSim.deployment.planning.coalesce import coalesce_ready_transfers
+from TokenSim.deployment.planning.compute import group_routed_expert_nodes
+from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
+from TokenSim.deployment.planning.planner import ReplicaSelector
+from TokenSim.errors import ConfigurationError, WorkloadValidationError
+from TokenSim.execution.executor import Executor
+from TokenSim.latency.rank.queries import (
+    RoutingEdge,
+    ServiceEstimate,
+    TensorSlice,
+)
+from TokenSim.moe.routing_models import RoutingAssignment
+from TokenSim.workload.request import Request
 
 
 class ConstantProvider:

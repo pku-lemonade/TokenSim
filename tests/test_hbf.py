@@ -1,15 +1,16 @@
 """HBF examples: device isolation, media estimates and runtime reuse."""
 
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.support.hardware import make_model
 from TokenSim.cli import build_parser, main
 from TokenSim.config.cache_config import CacheConfig
 from TokenSim.config.kv_transfer_config import KVTransferConfig
@@ -20,7 +21,6 @@ from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.operator_data.analytical.gpu import GPURooflineModel
 from TokenSim.reporting.stats import get_mooncake_stats
 from TokenSim.storage import BackendSpec, IORequest, StorageBackendFactory
-from tests.support.hardware import make_model
 
 ROOT = Path(__file__).resolve().parents[1]
 PRESET = ROOT / "data/kv_transfer/mooncake_store_hbf.json"

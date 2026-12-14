@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+import math
+import sys
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from math import isfinite
-import math
-import sys
 from typing import Mapping
 
 from TokenSim.latency.estimates import FrozenDict
 from TokenSim.latency.rank.queries import (
     ComputeQuery,
-    RankEndpoint,
     LayerType,
+    RankEndpoint,
     RoutingEdge,
     ServiceEstimate,
     TensorLayout,

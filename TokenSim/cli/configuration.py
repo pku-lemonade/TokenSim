@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 from dataclasses import fields
+from pathlib import Path
+
 from TokenSim.config.config import ClusterConfig, ParallelConfig
 from TokenSim.config.model_config import ModelSpec
 from TokenSim.config.simulation import SimulationConfig

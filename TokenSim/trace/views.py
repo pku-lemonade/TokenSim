@@ -1,8 +1,8 @@
 """Deployment-neutral views over recorded component and module service."""
 
-from dataclasses import replace
-from collections.abc import Mapping
 import math
+from collections.abc import Mapping
+from dataclasses import replace
 
 
 def expand_af_events(events):

@@ -10,7 +10,9 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.trace.occupancy import unique_executions, validate_resource_capacity
 from TokenSim.workload.request import Request
-from .test_execution import ExecutionFixture, ROOT, layout
+
+from .test_equivalence import requests
+from .test_execution import ROOT, ExecutionFixture, layout
 
 
 class PhysicalBudgets(ExecutionFixture):
@@ -50,8 +52,6 @@ class PhysicalBudgets(ExecutionFixture):
             p=dict(devices=[0, 1], tp=2),
             d=dict(devices=[1, 2], tp=2),
         )
-        from .test_equivalence import requests
-
         self.work = requests()
         engine, events = self.simulate(dep)
         plan = engine.plan

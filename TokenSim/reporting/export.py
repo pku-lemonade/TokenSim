@@ -2,28 +2,29 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import json
 import math
 from pathlib import Path
-from typing import Any
-from TokenSim.results import LLMResult, MetricData
+from typing import TYPE_CHECKING, Any
+
 from TokenSim.config.config import ClusterConfig
+from TokenSim.operator_data.coverage import MissingShapeReport
+from TokenSim.results import LLMResult, MetricData
 from TokenSim.workload.request import Request
 from TokenSim.workload.request_time import LLMTime, RequestSample
+
+from .console import print_all_stats
 from .metrics import RunReport, agentx_metrics, slo_report
 from .protocol import get_af_stats
-from .console import print_all_stats
 from .request_metrics import RequestLatencies
 from .stats import (
-    get_prefix_reuse_stats,
-    get_connector_stats,
-    get_parallel_stats,
     get_cache_capacity_stats,
+    get_connector_stats,
     get_latency_stats,
     get_moe_stats,
     get_mooncake_stats,
+    get_parallel_stats,
+    get_prefix_reuse_stats,
 )
 
 if TYPE_CHECKING:
@@ -157,8 +158,6 @@ def export_result(
 
 
 def _missing_shape_report(engine: LLMEngine) -> dict[str, Any]:
-    from TokenSim.operator_data.coverage import MissingShapeReport
-
     report = MissingShapeReport()
     for worker in getattr(engine, "workers", []):
         worker_report = getattr(worker, "missing_report", None)

@@ -4,7 +4,7 @@ from itertools import chain, count
 
 import simpy
 
-from TokenSim.comm.resources import DomainScheduler
+from TokenSim.comm.domain_scheduler import DomainScheduler
 from TokenSim.latency.operations import PlacementCosts
 
 

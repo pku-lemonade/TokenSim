@@ -1,11 +1,11 @@
 """Minimal P/D layout and known service durations for transfer tests."""
 
+from tests.support.hardware import make_device, make_links, make_model
 from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.hardware.links import LinkCatalog
 from TokenSim.latency.base import LatencyBackend
 from TokenSim.results import MetricData
-from tests.support.hardware import make_device, make_links, make_model
 
 PREFILL_LATENCY = 0.0012
 

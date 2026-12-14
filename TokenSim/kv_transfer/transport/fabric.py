@@ -1,9 +1,10 @@
 """Fluid max-min sharing across independent send, receive and fabric budgets."""
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.queues import transfer_cost
 
 
 def positive(value, name):
@@ -181,8 +182,6 @@ class TopologyFabric:
         self.active = 0
 
     def transfer(self, source, target, bytes_):
-        from TokenSim.execution.queues import transfer_cost
-
         executor = self.engine.executor
         queue = executor.queue
         keys, estimate = transfer_cost(executor, source, target, bytes_)

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections import Counter
-from TokenSim.utils import BoundedCache
+
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.attention_work import CompressedAttentionWork
 from TokenSim.operator_data.lookup import LookupPolicy, OperatorLookup
 from TokenSim.operator_data.schema import TABLE_SPECS
-from TokenSim.latency.attention_work import CompressedAttentionWork
-from .lookup import AttentionLookup
+from TokenSim.utils import BoundedCache
+
 from .decode import DecodeAttention
+from .lookup import AttentionLookup
 
 
 class CompressedAttentionEstimator(AttentionLookup, DecodeAttention):

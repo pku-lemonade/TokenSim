@@ -1,7 +1,7 @@
 """Two finite stores with visibility and reference ownership per physical copy."""
 
-from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.config.validation import integer
+from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.kv_transfer.storage.tiered_service import TierPage
 
 

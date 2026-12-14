@@ -1,8 +1,10 @@
 """Tool-pause copying of previously observed uniform prefixes."""
 
 from dataclasses import dataclass
+
 import simpy
 
+from TokenSim.storage import IORequest
 from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, is_child
 
@@ -123,8 +125,6 @@ class UniformPrefetch:
             store = connector.service.store
             cost = 0.0
             if store.offload is not None:
-                from TokenSim.storage import IORequest
-
                 cost = sum(
                     store.offload.backend.estimate_io(
                         IORequest("read", connector.block_bytes)

@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from TokenSim.profiler.records import union_duration, intervals_for as _intervals
-from TokenSim.profiler.collectives import service_metrics
 from TokenSim.profiler.clocks import profile_clock_shifts
+from TokenSim.profiler.collectives import service_metrics
+from TokenSim.profiler.records import intervals_for as _intervals, union_duration
 
 
 def _accounting(spans):

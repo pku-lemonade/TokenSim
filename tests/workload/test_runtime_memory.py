@@ -1,11 +1,11 @@
 """Runtime KV observations replace estimates once and reject incompatible deployments."""
 
+import json
+import unittest
 from copy import deepcopy
 from dataclasses import asdict, replace
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from TokenSim.cli import build_parser
 from TokenSim.cli.configuration import simulation_config

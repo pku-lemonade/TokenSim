@@ -1,11 +1,11 @@
 """Rank-local model work with shared-F deduplication and physical denominators."""
 
-from collections import defaultdict
 import json
+from collections import defaultdict
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.operator_data.workload import work_for_table
 from TokenSim.operator_data.analytical import analytical_model_for
+from TokenSim.operator_data.workload import work_for_table
 from TokenSim.trace.occupancy import unique_executions
 
 

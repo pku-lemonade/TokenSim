@@ -6,6 +6,7 @@ from collections import OrderedDict
 
 from TokenSim.block.pool.priority_queue import PriorityFreeMap
 from TokenSim.errors import OutOfBlocksError, SimulationStateError
+
 from .kv_layout import cdiv
 
 

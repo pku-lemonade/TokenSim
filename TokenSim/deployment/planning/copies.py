@@ -7,9 +7,9 @@ from typing import Any, Mapping
 
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.nodes import ExecutionNode, _TransferCopy
-from TokenSim.latency.rank.queries import RankEndpoint, RoutingEdge, TensorSlice
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import RankEndpoint, RoutingEdge, TensorSlice
 
 
 class TensorCopyPlannerMixin:

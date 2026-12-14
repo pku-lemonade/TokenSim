@@ -1,25 +1,25 @@
 """Serving tests for rank capacity, request progression and placement."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
+from tests.support.hardware import make_device, make_hardware, make_model
+from tests.support.kv import layout
 from TokenSim.config.cluster_config import ClusterConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.scheduler.engine.core import LLMEngine
-from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.reporting.serving_domains import parallel_domain_stats
 from TokenSim.scheduler.core import LLMPagedAttnScheduler
+from TokenSim.scheduler.engine.core import LLMEngine
 from TokenSim.scheduler.routing.consistent_hash import FixedWorkerRouter
 from TokenSim.scheduler.routing.policies import (
     DataParallelWorkerPool,
     RoundRobinWorkerPool,
 )
-from TokenSim.reporting.serving_domains import parallel_domain_stats
-from tests.support.hardware import make_device, make_hardware, make_model
-from tests.test_kv_cache import layout
+from TokenSim.workload.request import Request, RequestStatus
 
 
 def group(n, *, name="hybrid", role="hybrid", hardware="TestGPU", **fields):

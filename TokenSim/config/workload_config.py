@@ -1,8 +1,8 @@
 """Request generation and latency targets, independent of models and hardware."""
 
-from dataclasses import dataclass, replace
 import json
 import math
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from TokenSim.errors import ConfigurationError

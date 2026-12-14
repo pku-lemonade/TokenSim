@@ -1,18 +1,18 @@
 """Operation service and transport service calibration profile contracts."""
 
 import copy
+import unittest
 from dataclasses import asdict
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
-from TokenSim.execution import control as run_control
-from TokenSim.latency.calibration.services import TransportServiceProfile
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.domains import CommunicationDomainConfig, MODEL_VERSION
 from tests.protocol.support.profiles import NativeFixture, OperationProfileFixture
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution import control as run_control
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.hardware.domains import MODEL_VERSION, CommunicationDomainConfig
+from TokenSim.latency.calibration.services import TransportServiceProfile
 
 
 class OperationProfileTest(OperationProfileFixture, unittest.TestCase):

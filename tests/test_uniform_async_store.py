@@ -1,18 +1,18 @@
 """Asynchronous uniform KV storage, prefetch, and request observations."""
 
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
+
 import simpy
 
-from TokenSim.config.config import ClusterConfig, WorkerGroupConfig, KVTransferConfig
+from tests.support.hardware import make_hardware
+from tests.support.pd import _DEVICE, _MODEL, _DeterministicBackend
+from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
 from TokenSim.config.simulation import SimulationConfig
-from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.kv_transfer.busy_intervals import BusyIndex, append_union
+from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
-from tests.support.hardware import make_hardware
-from tests.support.pd import _MODEL, _DEVICE, _DeterministicBackend
 
 
 def setup(policy=None, annotated=False, **options):

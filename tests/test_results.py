@@ -1,12 +1,12 @@
 """A result can be loaded, summarized and exported without rerunning a workload."""
 
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-from TokenSim.results import LLMResult
 from tests.support.cli import run_quiet, simulation_args
+from TokenSim.results import LLMResult
 
 
 class ResultTest(unittest.TestCase):

@@ -1,11 +1,16 @@
 """Resolve deployment rules before requests or simulator resources exist."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from tests.protocol.support.config import _cluster
+from tests.test_serving_domains import cluster
+from TokenSim.config import paths
+from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.deployment import Deployment
 from TokenSim.errors import ConfigurationError
 from TokenSim.model import Model
@@ -30,8 +35,6 @@ class PlacementTest(TestCase):
         cls.moe = Model.load(ROOT / "data/models/moe-toy.yaml")
 
     def test_target_install_uses_its_own_bundled_catalog(self):
-        from TokenSim.config import paths
-
         with (
             TemporaryDirectory() as directory,
             patch.dict("os.environ", {"TOKENSIM_DATA_ROOT": ""}),
@@ -137,8 +140,6 @@ class PlacementTest(TestCase):
             plan.lookup("decode", 1, "routed_experts")
 
     def test_domain_expert_tp_is_contiguous_and_ordinary_ep_is_replicated(self):
-        from tests.protocol.support.config import _cluster
-
         for dp, ep, owners in (
             (2, 4, ((0, 1), (2, 3), (4, 5), (6, 7))),
             (1, 2, ((0, 1), (0, 1), (2, 3), (2, 3))),
@@ -231,10 +232,6 @@ class PlacementTest(TestCase):
         self.assertEqual(legacy.lookup("decode", 1, "combine").devices, (1, 2))
 
     def test_independent_pools_keep_layout_and_runtime_overrides(self):
-        from dataclasses import replace
-        from TokenSim.config.parallel_config import ParallelConfig
-        from tests.test_serving_domains import cluster
-
         original = cluster()
         prefill, decode = original.worker_groups
         for layout in (prefill.parallel_config, ParallelConfig(data_parallel_size=2)):

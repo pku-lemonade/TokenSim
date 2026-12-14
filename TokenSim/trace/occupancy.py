@@ -1,6 +1,7 @@
 """Separate endpoint serialization reservations from message completion."""
 
 import math
+
 from TokenSim.errors import SimulationStateError
 
 

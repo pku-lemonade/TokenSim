@@ -1,30 +1,30 @@
 """Global recording across execution modes without changing serving results."""
 
-from contextlib import ExitStack, redirect_stdout
-from dataclasses import replace
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stdout
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 import simpy
 
+from tests.protocol.support.config import _cluster, _cluster_dict, _with_prefill_pool
+from tests.protocol.support.execution import _run_request, af_test_hardware
+from tests.protocol.support.model import _engine, _moe
 from tests.support.cli import run_quiet, simulation_args
+from tests.support.hardware import make_hardware, make_model
 from TokenSim.cli import build_parser, main
+from TokenSim.config.config import ClusterConfig, KVTransferConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import SimulationStateError
-from TokenSim.config.config import KVTransferConfig, ClusterConfig
-from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.operator_data.workload import work_for_table
+from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.trace.config import TraceConfig
-from TokenSim.workload.source import LLMSource
-from tests.protocol.support.config import _cluster, _with_prefill_pool, _cluster_dict
-from tests.protocol.support.execution import af_test_hardware, _run_request
-from tests.protocol.support.model import _engine, _moe
-from tests.support.hardware import make_hardware, make_model
 from TokenSim.workload.request import Request
+from TokenSim.workload.source import LLMSource
 
 
 class ServingTraceTest(unittest.TestCase):

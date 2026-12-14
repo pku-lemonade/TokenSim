@@ -1,13 +1,12 @@
 """Native target-only compressed model ownership and grouped KV admission."""
 
 from collections import defaultdict
-from dataclasses import replace
 from math import ceil
 
-from TokenSim.deployment.layout.records import KVHeadPartition, ModelComponent
 from TokenSim.block.hybrid.kv_layout import hybrid_kv_layout
 from TokenSim.config.parallel_config import ParallelConfig
 from TokenSim.config.weight_memory import packed_weight_memory
+from TokenSim.deployment.layout.records import KVHeadPartition, ModelComponent
 from TokenSim.errors import ConfigurationError
 
 

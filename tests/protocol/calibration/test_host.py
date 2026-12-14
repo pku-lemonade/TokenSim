@@ -1,32 +1,32 @@
 """Host overhead profiles, native call groups, and deterministic routing replay."""
 
 import copy
+import unittest
 from dataclasses import asdict, replace
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import simpy
 from pydantic import TypeAdapter
 
+from tests.protocol.support.config import _with_prefill_pool
+from tests.protocol.support.profiles import HostProfileFixture, OperationProfileFixture
+from TokenSim.config.config import ClusterConfig, KVTransferConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.errors import ConfigurationError, WorkloadValidationError
 from TokenSim.execution import services as run_services
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.hardware.device.sourced_value import SourcedValue
 from TokenSim.latency.calibration.host import (
     COMPUTE_CALL_FIELDS,
     EXTENDED_HOST_COVERAGE,
     HOST_COVERAGE,
     MESSAGE_CALL_FIELDS,
 )
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
 from TokenSim.latency.rank.operator_table import RankComputeProvider
 from TokenSim.latency.rank.queries import ServiceEstimate
-from TokenSim.config.config import ClusterConfig, KVTransferConfig
-from TokenSim.config.simulation import SimulationConfig
-from TokenSim.errors import ConfigurationError, WorkloadValidationError
-from TokenSim.hardware.device.sourced_value import SourcedValue
 from TokenSim.scheduler.engine import LLMEngine
-from tests.protocol.support.config import _with_prefill_pool
-from tests.protocol.support.profiles import HostProfileFixture, OperationProfileFixture
 
 
 class HostProfileTest(HostProfileFixture, unittest.TestCase):

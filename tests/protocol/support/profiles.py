@@ -9,19 +9,19 @@ from types import SimpleNamespace
 
 import simpy
 
+from scripts.deepseek_v3_runtime import configuration
+from TokenSim.comm.resources import ResourceRegistry
+from TokenSim.config.model_config import ModelSpec
 from TokenSim.execution import control as run_control
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.latency.calibration.host import (
     HOST_COVERAGE,
     HostOverheadProfile,
     runtime_fingerprint,
 )
 from TokenSim.latency.calibration.services import OperationServiceProfile
-from TokenSim.comm.resources import ResourceRegistry
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime
 from TokenSim.latency.rank.queries import ServiceEstimate
-from TokenSim.config.model_config import ModelSpec
-from scripts.run_deepseek_mla import configuration
 
 
 class NativeFixture:

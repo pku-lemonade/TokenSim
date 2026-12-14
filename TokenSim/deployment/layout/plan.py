@@ -6,28 +6,28 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Mapping
 
+from TokenSim.config.protocol.links import AFEffectiveDTypes
 from TokenSim.deployment.layout.geometry import RuntimeGeometryMixin
 from TokenSim.deployment.layout.records import (
+    CollectivePlan,
     DomainLayout,
     LayerLayout,
     PartialDestination,
     PhysicalState,
     RankBinding,
+    ReplicaKey,
     ReplicaLayout,
     RequestOwner,
-    CollectivePlan,
     TensorOwnership,
-    ReplicaKey,
 )
-from TokenSim.deployment.layout.validation import RuntimeValidationMixin
-from TokenSim.config.protocol.links import AFEffectiveDTypes
+from TokenSim.deployment.layout.validation import validate_layout
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.mla import MLADimensions
 
 
 @dataclass(frozen=True)
-class RankLayout(RuntimeGeometryMixin, RuntimeValidationMixin):
+class RankLayout(RuntimeGeometryMixin):
     schema_version: str
     model: str
     block_size: int
@@ -271,6 +271,9 @@ class RankLayout(RuntimeGeometryMixin, RuntimeValidationMixin):
             )
             for expert_id, bindings in sorted(by_expert.items())
         )
+
+    def validate(self) -> None:
+        validate_layout(self)
 
     def validate_execution_node(self, node: Any) -> None:
         if node.kind != "compute":

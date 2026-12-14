@@ -1,21 +1,28 @@
 """Cache movement, transfer ownership, and cooperative retention policies."""
 
-from types import SimpleNamespace as NS
+import json
 import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
 
 import simpy
 
-from TokenSim.block.hybrid.kv_layout import CacheLayerPage, CacheGroup, HybridKVLayout
+from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage, HybridKVLayout
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
 from TokenSim.config.kv_transfer_config import KVTransferConfig
-from TokenSim.kv_transfer.connectors.simple_cpu import AsyncOffloadConnector
+from TokenSim.errors import SimulationStateError, WorkloadValidationError
+from TokenSim.kv_transfer.connectors.grouped_offload import AsyncOffloadConnector
+from TokenSim.kv_transfer.policies.child import (
+    parent_content,
+    reclaim_child,
+    skip_write,
+)
+from TokenSim.kv_transfer.policies.movement import MovementRuntime, PrefixSnapshot
 from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
 from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.queue import StorageQueue
-from TokenSim.kv_transfer.policies.movement import MovementRuntime, PrefixSnapshot
-from TokenSim.kv_transfer.policies.child import reclaim_child, skip_write
+from TokenSim.workload.agentx_support.parser import parse_trace_graph
 from TokenSim.workload.request import Request
-from TokenSim.errors import SimulationStateError
 
 
 class CacheMovementTest(unittest.TestCase):
@@ -307,11 +314,6 @@ class CooperationTest(unittest.TestCase):
         self.assertFalse(skip_write(controller, manager, blocks[1], req))
 
     def test_unannotated_trace_does_not_reveal_future_child_lifetime(self):
-        import json
-        from pathlib import Path
-        from TokenSim.workload.agentx_support.parser import parse_trace_graph
-        from TokenSim.errors import WorkloadValidationError
-
         path = Path(__file__).resolve().parents[1] / "fixtures/agentx_weka.jsonl"
         raw = json.loads(path.read_text().splitlines()[0])
         self.assertFalse(
@@ -327,8 +329,6 @@ class CooperationTest(unittest.TestCase):
         )
 
     def test_parent_content_cache_expires_when_a_session_releases(self):
-        from TokenSim.kv_transfer.policies.child import parent_content
-
         runtime = self.runtime("enhanced_coop")
         manager = object()
         runtime.snapshots["p"] = NS(manager=manager, blocks=((None, "parent"),))

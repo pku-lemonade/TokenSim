@@ -1,7 +1,9 @@
 """Recover per-request I/O exposure from local forward and storage intervals."""
 
 import numpy as np
+
 from TokenSim.kv_transfer.busy_intervals import BusyIndex, append_union
+from TokenSim.reporting.metrics import _percentile_summary
 
 
 def request_record(req, now, outcome):
@@ -42,8 +44,6 @@ def request_record(req, now, outcome):
 
 
 def request_metrics(records):
-    from TokenSim.reporting.metrics import _percentile_summary
-
     rows = [
         row
         for row in records

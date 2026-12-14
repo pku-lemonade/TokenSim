@@ -2,8 +2,9 @@
 
 from dataclasses import replace
 
-from .boundaries import run_block
 from TokenSim.trace.rank_metrics import RankTraceEvent
+
+from .boundaries import run_block
 
 
 def run_admitted_block(executor, block, slots):

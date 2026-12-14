@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import json
 import math
+from collections import Counter
 from typing import Any, Mapping
 
-from TokenSim.latency.rank.attention import attention_core
-from TokenSim.latency.rank.compute import (
-    OperatorComponent,
-    _estimate_dataset_version,
-)
-from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import normalize_dtype
 from TokenSim.latency.operator_table import OperatorEstimate, OperatorResolver
+from TokenSim.latency.rank.attention import attention_core
+from TokenSim.latency.rank.provenance import (
+    OperatorComponent,
+    _estimate_dataset_version,
+)
+from TokenSim.latency.rank.queries import ComputeQuery
 
 
 class ComputeComponentsMixin:

@@ -5,15 +5,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from TokenSim.config.model_config import ModelCatalog, ModelSpec
+from TokenSim.config.model_catalog import ModelCatalog
+from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.paths import default_data_root
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import DeviceCatalog, DeviceSpec
 from TokenSim.hardware.links import LinkCatalog, LinkClass
 from TokenSim.hardware.topology import TopologyCatalog, TopologySpec
+from TokenSim.operator_data.package import OperatorDataPackage
 
 logger = logging.getLogger(__name__)
-
-from TokenSim.config.paths import default_data_root
 
 DEFAULT_DATA_ROOT = default_data_root()
 
@@ -126,8 +127,6 @@ class HardwareContext:
 
     def operator_package(self, device_id: str, backend: str | None = None):
         """Return the operator package for a device, or ``None`` when none exists."""
-        from TokenSim.operator_data.package import OperatorDataPackage
-
         backend = self.resolve_backend(device_id, backend)
         if backend is None:
             return None

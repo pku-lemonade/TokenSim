@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+import random
 from collections import Counter
 from dataclasses import replace
-import random
 from typing import Any, Mapping, Sequence
 
 from TokenSim.errors import WorkloadValidationError
-from TokenSim.workload.request import Request
 from TokenSim.moe.config import MoEModelConfig, RoutingConfig
 from TokenSim.moe.routing_models import (
     LayerRoutingSnapshot,
@@ -23,6 +22,7 @@ from TokenSim.moe.routing_validation import (
     normalize_routing_assignments,
 )
 from TokenSim.utils import BoundedCache
+from TokenSim.workload.request import Request
 
 
 class ExpertRouting(SyntheticRoutingMixin):

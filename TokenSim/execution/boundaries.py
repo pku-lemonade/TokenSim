@@ -2,15 +2,14 @@
 
 from dataclasses import replace
 
-from . import control as protocol
-from .dependencies import run_dag
-from . import pipeline
-from . import services
 from TokenSim.deployment.planning.dependencies import OperationGroup
 from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
-from TokenSim.latency.rank.queries import RankEndpoint
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.queries import RankEndpoint
+
+from . import control as protocol, pipeline, services
+from .dependencies import run_dag
 
 
 def validate_boundaries(executor):

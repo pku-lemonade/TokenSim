@@ -1,19 +1,20 @@
 """A workload that keeps requests resident across explicit forward passes."""
 
-from TokenSim.execution.executor import Executor
-from TokenSim.deployment.planning.batching import QuerySlice
-from TokenSim.latency.rank.operator_table import build_rank_providers
+from TokenSim.config.validation import boolean, integer
 from TokenSim.deployment.layout.admission import ResidentKV
 from TokenSim.deployment.layout.lpx_memory import memory_policies, validate_queries
-from TokenSim.trace.rank_metrics import RankTraceEvent
-from TokenSim.config.validation import integer, boolean
+from TokenSim.deployment.planning.batching import QuerySlice
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.workload.request import Request
-from TokenSim.trace.recorder import TraceRecorder
+from TokenSim.execution.executor import Executor
+from TokenSim.latency.rank.operator_table import build_rank_providers
 from TokenSim.trace.archive import ArchivedTraceRecorder
-from .timing import CompletedTiming
+from TokenSim.trace.rank_metrics import RankTraceEvent
+from TokenSim.trace.recorder import TraceRecorder
+from TokenSim.workload.request import Request
+
 from .history import StreamingTraceRecorder
 from .prefill import CompletePrefill
+from .timing import CompletedTiming
 
 
 class Cohort:

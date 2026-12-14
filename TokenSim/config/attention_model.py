@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from TokenSim.errors import ConfigurationError
-from TokenSim.mla import MLADimensions
 from TokenSim.config.attention_geometry import AttentionGeometry
 from TokenSim.config.validation import boolean
+from TokenSim.errors import ConfigurationError
+from TokenSim.mla import MLADimensions
 
 
 class AttentionModelMixin:

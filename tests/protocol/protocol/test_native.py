@@ -1,18 +1,18 @@
 """Native model protocol, host services and cancellation cleanup."""
 
+import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-import unittest
 
 import simpy
 
-from TokenSim.execution.communication import TransferReadiness
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
-from TokenSim.latency.rank.queries import ServiceEstimate
-from TokenSim.errors import ConfigurationError
 from tests.protocol.support.execution import af_test_resources
 from tests.protocol.support.profiles import FixedHostFixture, NativeFixture
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.readiness import TransferReadiness
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.latency.rank.queries import ServiceEstimate
 
 
 class NativeProtocolTest(NativeFixture, unittest.TestCase):
@@ -198,8 +198,6 @@ class NativeProtocolTest(NativeFixture, unittest.TestCase):
             self.assertAlmostEqual(event.service_duration, 5e-6)
 
     def test_readiness_rejects_events_from_another_simulation(self):
-        from TokenSim.errors import SimulationStateError
-
         with self.assertRaises(SimulationStateError):
             TransferReadiness(receiver_stream=simpy.Environment().event()).events(
                 simpy.Environment()

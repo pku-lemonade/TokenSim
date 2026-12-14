@@ -1,15 +1,15 @@
 """Shared fixed-batch decode and trace arguments."""
 
 import argparse
-from dataclasses import fields
 import json
+from dataclasses import fields
 from pathlib import Path
 
-from TokenSim.trace.rank_metrics import RankTraceEvent
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
-from TokenSim.trace.config import TraceConfig, EVENT_TYPES
+from TokenSim.trace.config import EVENT_TYPES, TraceConfig
 from TokenSim.trace.formats import TRACE_FORMATS, validate_trace_format
+from TokenSim.trace.rank_metrics import RankTraceEvent
 
 EVENT_FIELDS = tuple(field.name for field in fields(RankTraceEvent))
 

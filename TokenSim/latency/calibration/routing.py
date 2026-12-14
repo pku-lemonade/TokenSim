@@ -4,10 +4,10 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict
 
-from TokenSim.latency.estimates import freeze
-from TokenSim.latency.calibration.host import content_fingerprint
 from TokenSim.errors import ConfigurationError
-from TokenSim.moe.routing import RoutingAssignment
+from TokenSim.latency.calibration.host import content_fingerprint
+from TokenSim.latency.estimates import freeze
+from TokenSim.moe.routing_models import RoutingAssignment
 
 
 class _RequestView:

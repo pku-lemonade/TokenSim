@@ -1,16 +1,16 @@
 """Collect separate semantic and GPU timing passes from a warmed vLLM engine."""
 
 import argparse
-import importlib.metadata
 import hashlib
+import importlib.metadata
 import inspect
 import json
 import os
-from pathlib import Path
 import platform
 import random
 import subprocess
 import time
+from pathlib import Path
 
 from scripts.collect.operator_trace_worker import ProfilerWorkerExtension
 from TokenSim.profiler.collection import bind_captures, timing_quality
@@ -33,9 +33,10 @@ def run_generation(llm, prompts, sampling):
 
 
 def collect(args):
-    import torch
-    import vllm
-    from vllm import LLM, SamplingParams
+    # deferred optional: Collection requires both PyTorch and vLLM.
+    import torch  # noqa: PLC0415
+    import vllm  # noqa: PLC0415
+    from vllm import LLM, SamplingParams  # noqa: PLC0415
 
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)

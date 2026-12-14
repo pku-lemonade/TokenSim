@@ -5,8 +5,8 @@ with projection/compressor dtypes and cache entry sizes explicit. This is a
 growth model anchored to measured latency, not an absolute kernel benchmark.
 """
 
-from dataclasses import asdict, dataclass, replace
 import math
+from dataclasses import asdict, dataclass, replace
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import dtype_bytes

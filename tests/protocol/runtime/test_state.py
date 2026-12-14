@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
 import json
 import unittest
+from dataclasses import asdict, replace
+
 from pydantic import TypeAdapter
 
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
-from TokenSim.latency.rank.operator_table import RankComputeProvider
-from TokenSim.deployment.layout.topology import kv_head_partitions
-from TokenSim.block.replica_kv import ReplicaKVBlockManager
-from TokenSim.config.cluster_config import WorkerGroupConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.workload.request import Request, RequestStatus
-from TokenSim.reporting import get_af_stats
-from TokenSim.workload.source import LLMSource
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.model import (
     _compute_query,
@@ -26,6 +18,16 @@ from tests.protocol.support.model import (
     _runtime_plan,
 )
 from tests.support.hardware import make_device, make_hardware, make_model
+from TokenSim.block.replica_kv import ReplicaKVBlockManager
+from TokenSim.config.cluster_config import WorkerGroupConfig
+from TokenSim.deployment.layout.topology import kv_head_partitions
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.latency.rank.operator_table import RankComputeProvider
+from TokenSim.reporting import get_af_stats
+from TokenSim.scheduler.engine import Task
+from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.workload.source import LLMSource
 
 
 class RuntimePlannerAndSummaryTest(unittest.TestCase):
@@ -107,8 +109,6 @@ class RuntimePlannerAndSummaryTest(unittest.TestCase):
         env.process(LLMSource(env, engine, requests, qps=1, distribution="burst"))
 
         # Use the public task enum without reaching through the engine instance.
-        from TokenSim.scheduler.engine import Task
-
         def stop_when_done():
             while env.now < 1:
                 if all(request.is_done for request in requests):

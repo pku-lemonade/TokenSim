@@ -7,8 +7,8 @@ from typing import Literal
 from pydantic import ConfigDict, StrictInt
 from pydantic.dataclasses import Field, dataclass
 
-from TokenSim.config.protocol.common import _COLLECTIVE_OPERATIONS
 from TokenSim.comm.collective_types import ALGORITHMS
+from TokenSim.config.protocol.common import _COLLECTIVE_OPERATIONS
 from TokenSim.errors import ConfigurationError
 
 

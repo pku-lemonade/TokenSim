@@ -4,8 +4,11 @@ from functools import partial
 
 from TokenSim.config.cache_policy import PRESETS
 from TokenSim.errors import ConfigurationError
-from TokenSim.reporting.cache_control import CacheControlLog, write_summary
+from TokenSim.kv_transfer.policies.child import reclaim_child, skip_write
+from TokenSim.kv_transfer.policies.movement import MovementRuntime
+from TokenSim.kv_transfer.policies.quota import AdmissionPressure, should_defer
 from TokenSim.kv_transfer.policies.retention import RetentionRegistry
+from TokenSim.reporting.cache_control import CacheControlLog, write_summary
 from TokenSim.workload.session import conversation_id, is_child
 
 
@@ -33,8 +36,6 @@ class NativeCacheController:
         self.closed = False
         self.movement = None
         if self.preset.movement:
-            from TokenSim.kv_transfer.policies.movement import MovementRuntime
-
             self.movement = MovementRuntime(self)
         self.stats = dict(completions=0, cancellations=0, retained_blocks=0)
         self.admitted_at = {}
@@ -77,8 +78,6 @@ class NativeCacheController:
             return True
         if not self.preset.quota:
             return False
-        from TokenSim.kv_transfer.policies.quota import should_defer
-
         blocked = should_defer(
             scheduler,
             req,
@@ -95,8 +94,6 @@ class NativeCacheController:
     def reorder_waiting(self, scheduler):
         if not self.preset.quota or len(scheduler.waiting) < 2:
             return
-        from TokenSim.kv_transfer.policies.quota import AdmissionPressure, should_defer
-
         pressure = AdmissionPressure(scheduler)
 
         def key(req):
@@ -128,8 +125,6 @@ class NativeCacheController:
         return self.service_estimate * len(scheduler.waiting) / parallel
 
     def skip_write(self, manager, block, req):
-        from TokenSim.kv_transfer.policies.child import skip_write
-
         skipped = skip_write(self, manager, block, req)
         if skipped:
             self.stats["child_write_bypassed_pages"] = (
@@ -138,8 +133,6 @@ class NativeCacheController:
         return skipped
 
     def after_free(self, scheduler, req, block_ids):
-        from TokenSim.kv_transfer.policies.child import reclaim_child
-
         reclaim_child(self, scheduler, req, block_ids)
 
     def completed(self, scheduler, req):

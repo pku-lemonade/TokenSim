@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Iterable, Mapping
+
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
+from TokenSim.operator_data.importers.modules import import_modules
 from TokenSim.operator_data.package import OperatorDataPackage, PackageMeta
+
+from .attention import import_attention
+from .communication import import_collectives, import_expert_all_to_all
 from .context import ImportContext
 from .discovery import _system_gpus_per_node
 from .gemm import import_gemm
-from .attention import import_attention
 from .moe import import_moe
-from .communication import import_expert_all_to_all
-from .communication import import_collectives
 
 
 def import_aiconfigurator_system(
@@ -69,8 +71,6 @@ def import_aiconfigurator_system(
     sources = context.sources
     system_name = context.system_name
     tables = context.tables
-
-    from ..modules import import_modules
 
     import_modules(
         system_path,

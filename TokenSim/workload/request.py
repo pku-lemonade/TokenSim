@@ -1,11 +1,16 @@
-import simpy
 from dataclasses import dataclass, field
-from typing import Any, Sequence
 from enum import Enum, auto
+from typing import Any, Sequence
+
+import simpy
 
 from TokenSim.block.block import PhysicalTokenBlock
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.workload.request_time import RequestTime, LLMTime, TimingRecorder
+from TokenSim.workload.request_time import (
+    LLMTime as LLMTime,
+    RequestTime,
+    TimingRecorder as TimingRecorder,
+)
 from TokenSim.workload.session import Session
 
 
@@ -483,15 +488,4 @@ class Request:
         self.recompute_tokens = 0
 
     def complete_timing(self) -> RequestTime:
-        return RequestTime(
-            id=self.id,
-            steps=self.generation_idx,
-            total_time=self.total_time,
-            first_step_time=self.prefill_latency,
-            decode_time_sum=self.decode_time_sum,
-            decode_time_max_value=self.decode_time_max,
-            first_step_service_time=self.prefill_service_time,
-            decode_service_time_sum=self.decode_service_time_sum,
-            first_step_batch=self.prefill_batch_size,
-            decode_batch_sum=self.decode_batch_sum,
-        )
+        return RequestTime.capture(self)

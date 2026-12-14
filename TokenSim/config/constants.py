@@ -19,3 +19,7 @@ LEGACY_ROLE_CAPABILITIES = {
     "decode": frozenset({"decode_full"}),
     "hybrid": frozenset({"prefill", "decode_full"}),
 }
+
+
+# Candidate row tile sizes used by expert scheduling and workspace allocation.
+BLOCK_MS = (16, 32, 64, 128, 192, 240)

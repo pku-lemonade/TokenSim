@@ -1,7 +1,7 @@
 """Stateless acceptance draws keyed by the committed verification round."""
 
-from hashlib import blake2b
 import math
+from hashlib import blake2b
 
 
 def sample_acceptance(config, mean, seed, request_id, round_index):

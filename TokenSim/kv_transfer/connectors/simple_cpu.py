@@ -5,9 +5,9 @@ its own packed CPU pool and full-duplex PCIe queues. DMA references outlive
 request references; cancelled loads never publish their destination pages.
 """
 
+from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
-from TokenSim.config.validation import integer, number, boolean
 
 from .grouped_offload import AsyncOffloadConnector
 

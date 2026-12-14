@@ -5,9 +5,9 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from TokenSim.execution.resident import simulate_decode
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.resident import simulate_decode
 from TokenSim.operator_data.lookup import FALLBACK_POLICIES
 from TokenSim.trace.config import TraceConfig
 from TokenSim.trace.formats import TRACE_SUFFIXES, validate_trace_format, write_trace

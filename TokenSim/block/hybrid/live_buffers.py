@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .persistent_buffers import MIB, align, ceil_div
 
-
 PHASES = (
     "mtp_input",
     "mhc_attention",
@@ -41,21 +40,7 @@ def live_phases(
     join. Context indexer loop RHS may retain the previous logits allocation.
     Values are logical live storage, not measured CUDA reserved-memory peaks.
     """
-    spec, hidden, tp = (
-        model.components,
-        model.hidden_size,
-        parallel.tensor_parallel_size,
-    )
-    sp = parallel.pipeline_parallel_size == 1 and parallel.sequence_parallel_moe(
-        bool(native_moe)
-    )
-    shard = ceil_div(rows, tp) if sp else rows
-    gathered = shard * tp if sp else rows
-    heads = model.num_attention_heads // tp
-    groups = spec.o_groups // tp
-    hc, vector = shard * spec.hc_mult * hidden * 2, shard * hidden * 2
-    full_vector, full_hc = rows * hidden * 2, rows * spec.hc_mult * hidden * 2
-    compressed, indexer = kind != "swa", kind == "csa"
+    sizes = _BufferSizes(model, parallel, rows, native_moe)
     records = []
 
     def storage(name, size, begin, end, owner):
@@ -70,6 +55,61 @@ def live_phases(
                 }
             )
 
+    _residuals(storage, sizes, draft=draft, first_layer=first_layer)
+    _input_projections(storage, sizes, model, kind=kind, sms=sms)
+    if kind == "csa":
+        _indexer(storage, model, rows, graph=graph)
+    _attention_output(storage, sizes, model)
+    _experts(storage, sizes, model, native_moe=native_moe, shared_fusion=shared_fusion)
+    selected = min(rows, max_seqs if draft else max_seqs * query_width)
+    _output_head(storage, sizes, model, selected)
+    live = [
+        {
+            "phase": phase,
+            "bytes": sum(
+                r["bytes"] for r in records if r["begin_phase"] <= i < r["end_phase"]
+            ),
+        }
+        for i, phase in enumerate(PHASES)
+    ]
+    peak = max(live, key=lambda row: row["bytes"])
+    return {
+        "rows": rows,
+        "sp_rows": sizes.shard,
+        "gather_owner_rows": sizes.gathered,
+        "kind": kind,
+        "draft": draft,
+        "first_layer": first_layer,
+        "graph": graph,
+        "peak_bytes": peak["bytes"],
+        "peak_phase": peak["phase"],
+        "phases": live,
+        "storages": records,
+        "grade": "D source live-phase upper bound; allocator and parallel-branch simultaneity unmeasured",
+    }
+
+
+class _BufferSizes:
+    """Row counts and BF16 vector sizes before and after sequence sharding."""
+
+    def __init__(self, model, parallel, rows, native_moe):
+        self.rows = rows
+        self.tp = parallel.tensor_parallel_size
+        self.sp = (
+            parallel.pipeline_parallel_size == 1
+            and parallel.sequence_parallel_moe(bool(native_moe))
+        )
+        self.shard = ceil_div(rows, self.tp) if self.sp else rows
+        self.gathered = self.shard * self.tp if self.sp else rows
+        self.vector = self.shard * model.hidden_size * 2
+        self.hc = self.vector * model.components.hc_mult
+        self.full_vector = rows * model.hidden_size * 2
+        self.full_hc = self.full_vector * model.components.hc_mult
+
+
+def _residuals(storage, sizes, *, draft, first_layer):
+    hc, vector = sizes.hc, sizes.vector
+    full_hc, full_vector = sizes.full_hc, sizes.full_vector
     if draft:
         # MTP normalization precedes SP: shard views retain the full allocation.
         storage(
@@ -128,6 +168,12 @@ def live_phases(
             "first-layer embedding, including SP view owner",
         )
         storage("attention_residual", hc, 1, 7, "first-layer broadcast residual")
+
+
+def _input_projections(storage, sizes, model, *, kind, sms):
+    shard, gathered, rows = sizes.shard, sizes.gathered, sizes.rows
+    hc, vector, sp = sizes.hc, sizes.vector, sizes.sp
+    spec, hidden = model.components, model.hidden_size
     storage(
         "attention_input",
         gathered * hidden * 2,
@@ -189,75 +235,83 @@ def live_phases(
         3,
         "input FP8 quantization and packed scales",
     )
-    if compressed:
+    if kind != "swa":
         storage(
             "compressor_kv_score",
-            rows * (2 if indexer else 1) * model.head_dim * 2 * 4,
+            rows * (2 if kind == "csa" else 1) * model.head_dim * 2 * 4,
             2,
             6,
             "FP32 compressor projection retained by attention.forward",
         )
-    if indexer:
+
+
+def _indexer(storage, model, rows, *, graph):
+    spec = model.components
+    storage(
+        "indexer_compressor_kv_score",
+        rows * spec.index_head_dim * 4 * 4,
+        2,
+        6,
+        "FP32 indexer compressor projection",
+    )
+    storage(
+        "indexer_input_weights",
+        rows * spec.index_n_heads * 2,
+        2,
+        6,
+        "BF16 indexer weights projection",
+    )
+    storage(
+        "indexer_query_bf16",
+        rows * spec.index_n_heads * spec.index_head_dim * 2,
+        3,
+        4,
+        "parallel indexer query projection before quantization join",
+    )
+    entry = (
+        spec.index_head_dim // 2 + spec.index_head_dim // 32
+        if spec.indexer_cache_dtype == "mxfp4"
+        else spec.index_head_dim
+    )
+    storage(
+        "indexer_query_quant",
+        rows * spec.index_n_heads * entry,
+        3,
+        5,
+        "indexer quantized values/scales",
+    )
+    storage(
+        "indexer_output_weights",
+        rows * spec.index_n_heads * 4,
+        3,
+        5,
+        "FP32 indexer weights",
+    )
+    logits = (
+        rows * ceil_div(model.max_position_embeddings, 4) * 4 if graph else 512 * MIB
+    )
+    storage(
+        "indexer_logits",
+        logits,
+        4,
+        5,
+        "decode padded logits or context/profiling cap",
+    )
+    if not graph:
         storage(
-            "indexer_compressor_kv_score",
-            rows * spec.index_head_dim * 4 * 4,
-            2,
-            6,
-            "FP32 indexer compressor projection",
-        )
-        storage(
-            "indexer_input_weights",
-            rows * spec.index_n_heads * 2,
-            2,
-            6,
-            "BF16 indexer weights projection",
-        )
-        storage(
-            "indexer_query_bf16",
-            rows * spec.index_n_heads * spec.index_head_dim * 2,
-            3,
-            4,
-            "parallel indexer query projection before quantization join",
-        )
-        entry = (
-            spec.index_head_dim // 2 + spec.index_head_dim // 32
-            if spec.indexer_cache_dtype == "mxfp4"
-            else spec.index_head_dim
-        )
-        storage(
-            "indexer_query_quant",
-            rows * spec.index_n_heads * entry,
-            3,
-            5,
-            "indexer quantized values/scales",
-        )
-        storage(
-            "indexer_output_weights",
-            rows * spec.index_n_heads * 4,
-            3,
-            5,
-            "FP32 indexer weights",
-        )
-        logits = (
-            rows * ceil_div(model.max_position_embeddings, 4) * 4
-            if graph
-            else 512 * MIB
-        )
-        storage(
-            "indexer_logits",
+            "previous_indexer_logits",
             logits,
             4,
             5,
-            "decode padded logits or context/profiling cap",
+            "context chunk-loop RHS retains previous logits",
         )
-        if not graph:
-            storage(
-                "previous_indexer_logits",
-                logits,
-                4,
-                5,
-                "context chunk-loop RHS retains previous logits",
-            )
+
+
+def _attention_output(storage, sizes, model):
+    spec, hidden = model.components, model.hidden_size
+    gathered, rows, sp = sizes.gathered, sizes.rows, sizes.sp
+    heads = model.num_attention_heads // sizes.tp
+    groups = spec.o_groups // sizes.tp
     storage(
         "query_bf16",
         rows * heads * model.head_dim * 2,
@@ -320,13 +374,13 @@ def live_phases(
     )
     storage(
         "output_projection_result",
-        full_vector,
+        sizes.full_vector,
         5,
         7,
         "wo_b output retained during next mHC RHS",
     )
     if sp:
-        storage("reduced_attention_shard", vector, 5, 7, "reduce-scatter result")
+        storage("reduced_attention_shard", sizes.vector, 5, 7, "reduce-scatter result")
         if gathered != rows:
             storage(
                 "reduce_scatter_padding",
@@ -335,6 +389,10 @@ def live_phases(
                 6,
                 "padded full input before collective",
             )
+
+
+def _experts(storage, sizes, model, *, native_moe, shared_fusion):
+    vector, shard = sizes.vector, sizes.shard
     storage(
         "expert_bf16_y",
         vector,
@@ -368,21 +426,27 @@ def live_phases(
         storage(
             "unfused_shared_output", vector, 7, 8, "shared output added to routed y"
         )
-    storage("final_reconstructed_residual", hc, 8, 9, "mhc_post final reconstruction")
-    if sp:
+    storage(
+        "final_reconstructed_residual",
+        sizes.hc,
+        8,
+        9 if sizes.sp else 10,
+        "mhc_post final reconstruction",
+    )
+    if sizes.sp:
         storage(
             "final_gathered_residual",
-            gathered * spec.hc_mult * hidden * 2,
+            sizes.gathered * model.components.hc_mult * model.hidden_size * 2,
             8,
             10,
             "final SP gather owner, sliced to full positions",
         )
-    else:
-        # Reconstruction is the same tensor passed to hc_head, not a second copy.
-        records[-1]["end_phase"] = 10
+
+
+def _output_head(storage, sizes, model, selected):
+    full_vector, hidden, tp = sizes.full_vector, model.hidden_size, sizes.tp
     storage("head_output", full_vector, 9, 11, "hc_head BF16 output")
     storage("norm_output", full_vector, 9, 11, "final RMSNorm BF16 output")
-    selected = min(rows, max_seqs if draft else max_seqs * query_width)
     storage(
         "selected_hidden", selected * hidden * 2, 10, 11, "logits selected hidden rows"
     )
@@ -415,27 +479,3 @@ def live_phases(
         11,
         "local argmax and max before sample reduction",
     )
-    live = [
-        {
-            "phase": phase,
-            "bytes": sum(
-                r["bytes"] for r in records if r["begin_phase"] <= i < r["end_phase"]
-            ),
-        }
-        for i, phase in enumerate(PHASES)
-    ]
-    peak = max(live, key=lambda row: row["bytes"])
-    return {
-        "rows": rows,
-        "sp_rows": shard,
-        "gather_owner_rows": gathered,
-        "kind": kind,
-        "draft": draft,
-        "first_layer": first_layer,
-        "graph": graph,
-        "peak_bytes": peak["bytes"],
-        "peak_phase": peak["phase"],
-        "phases": live,
-        "storages": records,
-        "grade": "D source live-phase upper bound; allocator and parallel-branch simultaneity unmeasured",
-    }

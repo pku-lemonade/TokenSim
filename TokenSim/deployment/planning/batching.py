@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from TokenSim.config.protocol.links import AFLinkConfig
 from TokenSim.errors import ConfigurationError
-from TokenSim.moe.routing import LayerRoutingSnapshot
-
+from TokenSim.moe.routing_models import LayerRoutingSnapshot
 
 if TYPE_CHECKING:
     from TokenSim.workload.request import Request
@@ -57,8 +56,6 @@ class Microbatch:
     forward_phase: ForwardPhase | None = None
 
     def __post_init__(self) -> None:
-        from TokenSim.moe.routing import LayerRoutingSnapshot
-
         snapshots = tuple(self.routing_snapshots)
         by_layer: dict[int, LayerRoutingSnapshot] = {}
         decode_steps: set[int] = set()

@@ -1,12 +1,15 @@
-from dataclasses import replace
 import json
-from tempfile import TemporaryDirectory
 import unittest
+from dataclasses import replace
+from tempfile import TemporaryDirectory
 
-from TokenSim.latency.rank.operator_table import RankComputeProvider
-from TokenSim.latency.rank.queries import ComputeQuery
+from scripts.deepseek_v3_runtime import configuration
+from scripts.run_deepseek_mla import ROOT, simulate
+from tests.support.mla import core_key
 from TokenSim.deployment.layout.topology import kv_head_partitions
 from TokenSim.errors import ConfigurationError
+from TokenSim.latency.rank.operator_table import RankComputeProvider
+from TokenSim.latency.rank.queries import ComputeQuery
 from TokenSim.operator_data.analytical import Calibration, analytical_model_for
 from TokenSim.operator_data.lookup import (
     LookupPolicy,
@@ -19,10 +22,6 @@ from TokenSim.operator_data.package import (
     SourceRecord,
 )
 from TokenSim.operator_data.workload import work_for_table
-from scripts.run_deepseek_mla import ROOT, configuration, simulate
-
-
-from tests.support.mla import core_key
 
 
 def query(shape, contexts=(16, 24), phase="decode", tp=1):

@@ -2,41 +2,44 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
-import logging
 import simpy
+
 from TokenSim.config.config import (
     KVTransferConfig,
     ParallelConfig,
-    ParallelRankInfo,
     WorkerConfig,
 )
+from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.serving_domains import resolve_worker_config
+from TokenSim.config.speculative_execution import resolve_mtp_tokens
 from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.kv_transfer import KVConnectorFactory, KVConnectorMetadata
 from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.topology import TopologyPlacement
+from TokenSim.kv_transfer import KVConnectorFactory, KVConnectorMetadata
 from TokenSim.latency import build_latency_backend, effective_fallback
 from TokenSim.latency.operator_table import collective_model_for
+from TokenSim.moe import ExpertPlacement, MoEModelConfig
 from TokenSim.operator_data.coverage import MissingShapeReport
-from TokenSim.workload.request import Request
+from TokenSim.parallel import ParallelCommunicator
 from TokenSim.scheduler.core import (
     LLMDynamicScheduler,
     LLMPagedAttnScheduler,
     LLMStaticScheduler,
 )
-from TokenSim.parallel import ParallelCommunicator
-from TokenSim.moe import MoEModelConfig, ExpertPlacement
-from TokenSim.config.model_config import ModelSpec
+from TokenSim.workload.request import Request
+
 from .bindings import bind_worker
-from .worker_step import accept_requests, execute_worker_step, update_worker_status
 from .messages import (
     Task,
-    WorkerStatus,
     Worker,
-    _request_ids,
+    WorkerStatus,
     _merge_connector_metadata,
+    _request_ids,
 )
+from .worker_step import accept_requests, execute_worker_step, update_worker_status
 
 if TYPE_CHECKING:
     from TokenSim.scheduler.engine.core import LLMEngine
@@ -64,8 +67,6 @@ class LLMWorker(Worker):
         runtime_bindings=(),
         runtime_state=None,
     ):
-        from TokenSim.config.serving_domains import resolve_worker_config
-
         config = resolve_worker_config(
             engine.config, worker_config.simulation_overrides
         )
@@ -97,8 +98,6 @@ class LLMWorker(Worker):
         self.device_index = placement.device_index(self.id)
 
         self.block_size = config.block_size
-        from TokenSim.config.speculative_execution import resolve_mtp_tokens
-
         self.mtp_num_speculative_tokens = resolve_mtp_tokens(
             self.model_spec,
             config.mtp_acceptance_length,

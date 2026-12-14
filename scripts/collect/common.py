@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import platform
 import statistics
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from TokenSim.operator_data.manifest import ShapeManifest  # noqa: E402
+from TokenSim.operator_data.manifest import ShapeManifest
 
 TORCH_DTYPES = {
     "fp16": "float16",
@@ -22,15 +22,22 @@ TORCH_DTYPES = {
 }
 
 
+def require_torch():
+    # deferred optional: GPU collection requires PyTorch.
+    import torch  # noqa: PLC0415
+
+    return torch
+
+
 def torch_dtype(name: str):
-    import torch
+    torch = require_torch()
 
     return getattr(torch, TORCH_DTYPES[name])
 
 
 def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> float:
     """Median wall time of ``fn`` in microseconds, measured with CUDA events."""
-    import torch
+    torch = require_torch()
 
     for _ in range(warmup):
         fn()
@@ -48,7 +55,7 @@ def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> f
 
 
 def environment_record() -> dict[str, str]:
-    import torch
+    torch = require_torch()
 
     record = {
         "device_name": torch.cuda.get_device_name(0),
@@ -57,8 +64,6 @@ def environment_record() -> dict[str, str]:
         "python": platform.python_version(),
     }
     try:
-        import subprocess
-
         record["driver"] = subprocess.check_output(
             [
                 "nvidia-smi",

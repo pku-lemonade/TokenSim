@@ -1,20 +1,20 @@
 """Scheduling order, independent timing, lockstep DP, deadlines and result semantics."""
 
-from contextlib import redirect_stdout
 import heapq
 import io
 import json
-from pathlib import Path
 import random
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import simpy
 
-from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
+from tests.support.cli import MOE_CLUSTER, run_quiet, simulation_args
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.config.workload_config import WorkloadConfig
 from TokenSim.errors import (
@@ -22,18 +22,20 @@ from TokenSim.errors import (
     SimulationStateError,
     WorkloadValidationError,
 )
-from TokenSim.scheduler.engine import Message, Task
-from TokenSim.workload.request import Request
+from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
+from TokenSim.kv_transfer.connectors.p2p import P2PConnector
+from TokenSim.kv_transfer.transport.legacy import BlockingHandoff
 from TokenSim.scheduler.core import LLMDynamicScheduler, LLMStaticScheduler
+from TokenSim.scheduler.engine import Message, Task
 from TokenSim.workload.loaders import (
     apply_trace_timestamp_scaling,
     load_qwen_jsonl_workload,
     load_synthetic_workload,
     load_workload,
 )
+from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
 from TokenSim.workload.user_request import UserRequest
-from tests.support.cli import MOE_CLUSTER, run_quiet, simulation_args
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -258,9 +260,6 @@ class RuntimeTest(unittest.TestCase):
             )
 
     def test_pd_dynamic_batching_charges_every_transfer_plan(self):
-        from TokenSim.kv_transfer.connectors.p2p import P2PConnector
-        from TokenSim.kv_transfer.transport.legacy import BlockingHandoff
-
         issued, charged = [], []
         build, receive = P2PConnector.build_transfer_plan, BlockingHandoff.receive
 

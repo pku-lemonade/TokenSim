@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from TokenSim.config.config import CacheConfig, KVTransferConfig
-from TokenSim.workload.request import Request
+from TokenSim.errors import ConfigurationError
 from TokenSim.mooncake import Segment
 from TokenSim.mooncake.config import parse_mooncake_config
-from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from TokenSim.mooncake.metrics import MooncakeStats
+from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
+from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
 from .metadata import ConnectorTransferPlan
@@ -21,8 +22,6 @@ class MooncakeConnector(BaseKVConnector):
     ) -> None:
         super().__init__(config, cache_config)
         if config.kv_connector_extra_config.get("transfer_overlap", False):
-            from TokenSim.errors import ConfigurationError
-
             raise ConfigurationError(
                 "point-to-point metadata timing does not support transfer_overlap"
             )

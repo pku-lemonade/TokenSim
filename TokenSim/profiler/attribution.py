@@ -1,11 +1,11 @@
 """Associate device activities with observed CPU module ownership."""
 
+import re
 from bisect import bisect_right
 from collections import defaultdict
-import re
 from pathlib import Path
 
-from TokenSim.profiler.annotations import kernel_operation, fused_members
+from TokenSim.profiler.annotations import fused_members, kernel_operation
 from TokenSim.profiler.records import Span, annotation, canonical, union_duration
 
 

@@ -1,29 +1,31 @@
-from dataclasses import replace
 import json
+import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import simpy
 
-from TokenSim.execution import services as run_services
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
-from TokenSim.deployment.planning.batching import MicrobatchBuilder
-from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.config.config import KVTransferConfig
-from TokenSim.config.simulation import SimulationConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.hardware import HardwareContext
-from TokenSim.scheduler.engine import LLMEngine
-from TokenSim.workload.request import Request
-from scripts.run_deepseek_mla import configuration, simulate
+from scripts.deepseek_v3_runtime import configuration
+from scripts.run_deepseek_mla import simulate
 from tests.protocol.support.config import _cluster_dict, _with_prefill_pool
 from tests.protocol.support.execution import _run_request, af_test_hardware
 from tests.protocol.support.model import _moe
 from tests.protocol.support.observations import observe_services
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.config import KVTransferConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.deployment.planning.batching import MicrobatchBuilder
+from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution import services as run_services
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.hardware import HardwareContext
+from TokenSim.hardware.device.sourced_value import SourcedValue
+from TokenSim.scheduler.engine import LLMEngine
+from TokenSim.workload.request import Request
 
 
 class ModelExecutorTest(unittest.TestCase):
@@ -187,9 +189,6 @@ class ModelExecutorTest(unittest.TestCase):
         config = build_model_runtime(
             doc, hardware=hardware, model=hardware.model("deepseek-v3-671b-mla")
         )
-        from dataclasses import replace
-        from TokenSim.hardware.device.sourced_value import SourcedValue
-
         cluster = _with_prefill_pool(config.cluster)
         base = hardware.device(cluster.worker_groups[-1].hardware)
         hardware.devices.add(
@@ -243,8 +242,6 @@ class ModelExecutorTest(unittest.TestCase):
         self.assertTrue(any(e.stage == "shared_expert" for e in events))
 
     def test_non_v3_mla_metadata_uses_the_same_execution_path(self):
-        from dataclasses import replace
-
         config = configuration()
         model = replace(
             config.model,

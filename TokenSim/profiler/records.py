@@ -1,8 +1,7 @@
 """Normalized device spans with auditable membership and clock identities."""
 
-from dataclasses import asdict, dataclass, field
 import re
-
+from dataclasses import asdict, dataclass, field
 
 ALIASES = {
     "qkv_projection": "qkv",

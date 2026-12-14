@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
-from TokenSim.config.model_config import ModelCatalog, ModelSpec
+from TokenSim.config.model_catalog import ModelCatalog
+from TokenSim.config.model_config import ModelSpec
 from TokenSim.config.paths import default_data_root
+
 from .operations import KVAccess, Operation, Weight, operations
 
 

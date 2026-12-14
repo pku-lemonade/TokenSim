@@ -1,25 +1,25 @@
 """Run native fixed-batch decode with LP30 or Rubin catalog hardware."""
 
 import argparse
-from dataclasses import replace
 import json
-from pathlib import Path
 import sys
+from dataclasses import replace
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from TokenSim.comm.collective_types import ALGORITHMS
-from TokenSim.config.validation import integer
-from TokenSim.errors import ConfigurationError
-from TokenSim.execution.fixed_batch import run_fixed_batch
-from TokenSim.hardware import HardwareContext
 from scripts.fixed_batch_options import (
     add_fixed_batch_arguments,
     validate_fixed_batch_arguments,
 )
 from scripts.lpx_runtime import Layout, configuration
+from TokenSim.comm.collective_types import ALGORITHMS
+from TokenSim.config.validation import integer
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.fixed_batch import run_fixed_batch
+from TokenSim.hardware import HardwareContext
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_parser():

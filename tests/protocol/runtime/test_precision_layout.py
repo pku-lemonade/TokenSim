@@ -1,19 +1,10 @@
 """Per-layer attention and packed expert storage retain precise ownership."""
 
-from dataclasses import replace
 import json
 import unittest
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
-
-from TokenSim.execution.resident import build_model_runtime, simulate_decode
-from TokenSim.latency.rank.operator_table import RankComputeProvider
-from TokenSim.config.model_config import ModelSpec
-from TokenSim.dtypes import canonicalize_dtype, dtype_size_bytes
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware.device.spec import DeviceSpec
-from TokenSim.hardware.weight_storage import weight_storage_bytes
-from TokenSim.operator_data.analytical.base import analytical_model_for
-from TokenSim.operator_data.workload import work_for_table
 
 from tests.protocol.support.config import _cluster, _cluster_dict
 from tests.protocol.support.execution import af_test_hardware
@@ -21,8 +12,17 @@ from tests.protocol.support.model import (
     _compute_query,
     _moe,
     _runtime_hardware,
-    _runtime_plan,
 )
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.dtypes import canonicalize_dtype, dtype_size_bytes
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.resident import build_model_runtime, simulate_decode
+from TokenSim.hardware.device.spec import DeviceSpec
+from TokenSim.hardware.weight_storage import weight_storage_bytes
+from TokenSim.latency.rank.operator_table import RankComputeProvider
+from TokenSim.operator_data.analytical import base, gpu
+from TokenSim.operator_data.analytical.base import analytical_model_for
+from TokenSim.operator_data.workload import work_for_table
 
 
 class PrecisionLayoutTest(unittest.TestCase):
@@ -65,8 +65,6 @@ class PrecisionLayoutTest(unittest.TestCase):
             moe=_moe(top_k=1),
             operator_dtypes={"routed_experts": "mxfp4"},
         )
-        from TokenSim.deployment.layout.compiler import compile_rank_layout
-
         cluster = _cluster(a_tp=1, a_dp=1, f_tp=2, f_dp=2, f_ep=2)
         plan = compile_rank_layout(
             cluster_config=cluster,
@@ -138,9 +136,6 @@ class PrecisionLayoutTest(unittest.TestCase):
         self.assertEqual(estimate.work.weight_bytes, work.weight_bytes)
 
     def test_family_registration_is_independent_of_import_order(self):
-        from TokenSim.operator_data.analytical import base, gpu
-        from types import SimpleNamespace
-
         with patch.dict(
             base._MODELS, {"nvidia_gpu": gpu.GPURooflineModel()}, clear=True
         ):

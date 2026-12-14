@@ -1,16 +1,17 @@
 """Ordinary and AF decode use one invocation for a context histogram."""
 
+import json
 import unittest
 
+from tests.support.hardware import make_device, make_model
 from TokenSim.latency.operator_table import OperatorTableLatencyBackend
-from TokenSim.workload.request import Request
 from TokenSim.operator_data.lookup import MissingOperatorDataError
 from TokenSim.operator_data.package import (
     OperatorDataPackage,
     PackageMeta,
     SourceRecord,
 )
-from tests.support.hardware import make_device, make_model
+from TokenSim.workload.request import Request
 
 
 class RaggedDecodeTest(unittest.TestCase):
@@ -44,8 +45,6 @@ class RaggedDecodeTest(unittest.TestCase):
             req.scheduled_tokens = 1
             requests.append(req)
         self.backend.estimate_step_latency(requests)
-        import json
-
         expected = self.estimate(
             "ragged_generation_attention",
             {

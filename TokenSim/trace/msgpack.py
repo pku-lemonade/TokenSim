@@ -9,9 +9,9 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from TokenSim.errors import ConfigurationError
 from TokenSim.trace import pipeline
 from TokenSim.trace.export import _encode_event, _record_dict
-from TokenSim.errors import ConfigurationError
 
 HEADER = {
     "format": "tokensim-chrome-trace-msgpack",
@@ -22,7 +22,8 @@ HEADER = {
 
 def require_msgpack():
     try:
-        import msgpack
+        # deferred optional: Only binary traces need the trace extra.
+        import msgpack  # noqa: PLC0415
     except ImportError as exc:
         raise ConfigurationError(
             "MessagePack traces require msgpack; install tokensim[trace]"

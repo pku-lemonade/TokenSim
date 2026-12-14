@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from TokenSim.workload.request import Request
 from TokenSim.scheduler.speculative_acceptance import sample_acceptance
+from TokenSim.workload.request import Request
 
 
 class PagedTokenBudgetMixin:

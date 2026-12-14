@@ -3,13 +3,14 @@
 import gc
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from weakref import WeakValueDictionary
 
 import simpy
 
 from TokenSim.cli import build_parser, main
+from TokenSim.workload.request import Request
 
 
 def peak_rss_kib():
@@ -35,8 +36,6 @@ def run():
         step(env)
 
     if mode == "count":
-        from TokenSim.workload.user_request import Request
-
         live = WeakValueDictionary()
         peak = 0
         initialize = Request.__post_init__

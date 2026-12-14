@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from TokenSim.comm.traffic_types import (
-    CollectiveVolume,
+    CollectiveVolume as CollectiveVolume,
     TrafficPhase,
     TrafficPlan,
     Transmission,

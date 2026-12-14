@@ -1,11 +1,13 @@
 """Immutable runtime snapshots, prepared queries and bounded service caches."""
 
+import hashlib
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from functools import lru_cache, wraps
-import hashlib
 from operator import itemgetter
+
+from TokenSim.hardware.links import LinkCatalog
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,24 +206,6 @@ class PreparedQuery:
 
     def materialize(self):
         return self.skeleton.query_type(**self.values)
-
-
-def prepare_query(provider, query_type, **values):
-    from TokenSim.latency.rank.operator_table import (
-        RankComputeProvider,
-        TopologyTransferProvider,
-    )
-
-    method = getattr(provider.estimate, "__func__", None)
-    if (provider.cache_enabled if hasattr(provider, "cache_enabled") else False) and (
-        type(provider) in (RankComputeProvider, TopologyTransferProvider)
-        and method is getattr(method, "_prepared_query", None)
-        and getattr(provider, "query_fast_path", True)
-    ):
-        return PreparedQuery(query_skeleton(query_type), values)
-    if hasattr(provider, "query_constructions"):
-        provider.query_constructions += 1
-    return query_type(**values)
 
 
 _EXECUTION_FIELDS = frozenset(
@@ -439,8 +423,6 @@ class HardwareSnapshot(ConfigurationOwner):
     _configuration_fields = ("links",)
 
     def __init__(self, source):
-        from TokenSim.hardware.links import LinkCatalog
-
         self._source = source
         self._devices = {}
         self._packages = {}

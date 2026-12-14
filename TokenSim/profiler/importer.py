@@ -5,9 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.profiler.records import Span, canonical
-from TokenSim.profiler.io import _read, _complete, _manifest
 from TokenSim.profiler.attribution import _observed
+from TokenSim.profiler.io import _complete, _manifest, _read
+from TokenSim.profiler.paired import paired_observed
+from TokenSim.profiler.records import Span, canonical
 
 
 @dataclass
@@ -107,8 +108,6 @@ def read_trace(paths, *, simulated=False, aliases=None, manifest_path=None):
         if simulated:
             current = _simulated(path, rows, aliases)
         else:
-            from TokenSim.profiler.paired import paired_observed
-
             current = paired_observed(
                 path,
                 rows,

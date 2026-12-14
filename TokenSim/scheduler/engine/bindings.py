@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import simpy
 from typing import TYPE_CHECKING
-from TokenSim.config.config import WorkerConfig, ParallelRankInfo
+
+import simpy
+
+from TokenSim.config.config import ParallelRankInfo, WorkerConfig
+
 from .messages import WorkerStatus
 
 if TYPE_CHECKING:

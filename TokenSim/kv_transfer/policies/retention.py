@@ -1,7 +1,7 @@
 """Content-bound retention declarations independent of transfer references."""
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 from TokenSim.config.validation import integer, number
 from TokenSim.errors import ConfigurationError

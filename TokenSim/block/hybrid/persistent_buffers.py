@@ -7,9 +7,8 @@ allocator rounding and CUDA-graph driver memory remain explicit assumptions.
 
 from __future__ import annotations
 
+from TokenSim.config.constants import BLOCK_MS
 from TokenSim.errors import ConfigurationError
-from TokenSim.latency.moe_spectrum import BLOCK_MS
-
 
 MIB = 1024**2
 # Row tile heights (BLOCK_M) DeepGEMM MegaMoE may select for a rank's tokens.

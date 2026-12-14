@@ -1,5 +1,7 @@
 """SimPy ordering shared by schedulers and resource arbitration."""
 
+from heapq import heapify
+
 import simpy
 
 
@@ -21,11 +23,31 @@ def withdraw_timeout(timer):
     """
     if timer is None or timer.processed:
         return
-    from heapq import heapify
-
     queue = timer.env._queue
     for i, entry in enumerate(queue):
         if entry[-1] is timer:
             queue.pop(i)
             heapify(queue)
             return
+
+
+def join(env, jobs):
+    """Stop outstanding siblings when one operation fails or the batch is interrupted."""
+    yield from wait_all(env, [env.process(job) for job in jobs])
+
+
+def wait_all(env, processes):
+    try:
+        yield env.all_of(processes)
+    except BaseException:
+        for process in processes:
+            process.defused = True
+            if process.is_alive:
+                process.interrupt("batch interrupted")
+        for process in processes:
+            if not process.triggered:
+                try:
+                    yield process
+                except BaseException:
+                    pass
+        raise

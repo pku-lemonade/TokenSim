@@ -1,13 +1,13 @@
 """Pinned GPU and store pages at submission, cancellation and the run cutoff."""
 
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.test_uniform_async_store import setup
 from TokenSim.errors import SimulationStateError
 from TokenSim.execution.lifecycle import run_simulation
 from TokenSim.workload.request import Request
-from tests.test_uniform_async_store import setup
 
 
 class TransferLifecycleTest(unittest.TestCase):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
 from numbers import Real
 from typing import Any, Mapping, Protocol
 
@@ -144,6 +144,7 @@ def roofline_estimate(
 
 
 _MODELS: dict[str, AnalyticalModel] = {}
+_BUILTINS: dict[str, AnalyticalModel] = {}
 
 
 def register_model(model: AnalyticalModel) -> None:
@@ -151,20 +152,8 @@ def register_model(model: AnalyticalModel) -> None:
 
 
 def analytical_model_for(family: str) -> AnalyticalModel:
-    # Import lazily so that the family modules can import this one.
-    if family not in _MODELS or "generic" not in _MODELS:
-        previous = dict(_MODELS)
-        from TokenSim.operator_data.analytical import gpu, groq  # noqa: F401
-
-        _MODELS.update(previous)
-        for model in (
-            gpu.GPURooflineModel(),
-            gpu.GenericRooflineModel(),
-            groq.GroqTSPModel(),
-        ):
-            _MODELS.setdefault(model.family, model)
-
-    try:
+    if family in _MODELS:
         return _MODELS[family]
-    except KeyError:
-        return _MODELS["generic"]
+    if family in _BUILTINS:
+        return _BUILTINS[family]
+    return _MODELS.get("generic", _BUILTINS["generic"])

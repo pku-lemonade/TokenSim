@@ -5,13 +5,13 @@ Unequal/partially padded passes normalize source-derived physical work to a
 matching uniform module sample. The composition remains an explicit estimate.
 """
 
+import math
 from collections import Counter
 from dataclasses import dataclass
-import math
 from functools import lru_cache
 from pathlib import Path
 
-from TokenSim.utils import BoundedCache
+from TokenSim.config.paths import default_data_root
 from TokenSim.errors import ConfigurationError
 from TokenSim.execution.forward import (
     ForwardPass,
@@ -19,10 +19,11 @@ from TokenSim.execution.forward import (
     sp_valid_rows,
     uniform_decode_rows,
 )
-from TokenSim.operator_data.lookup import LookupPolicy, OperatorLookup
 from TokenSim.hardware.links import LinkCatalog
-from TokenSim.config.paths import default_data_root
+from TokenSim.latency.moe_efficiency import ExpertEfficiencyTransfer
 from TokenSim.latency.moe_work import MegaMoEWorkModel
+from TokenSim.operator_data.lookup import LookupPolicy, OperatorLookup
+from TokenSim.utils import BoundedCache
 
 
 @lru_cache(maxsize=4)
@@ -150,8 +151,6 @@ class MegaMoEEstimator:
             backend.moe_ep,
             nvlink_bytes_per_s=link.bandwidth_per_direction_bytes_per_s,
         )
-        from TokenSim.latency.moe_efficiency import ExpertEfficiencyTransfer
-
         self.efficiency_transfer = ExpertEfficiencyTransfer(self.work_model, rows)
         self.priced = BoundedCache(65536)
         self.reset_stats()

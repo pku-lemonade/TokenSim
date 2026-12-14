@@ -5,9 +5,9 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from TokenSim.config.kv_transfer_config import KVTransferConfig
+from TokenSim.errors import ConfigurationError
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
 from TokenSim.mooncake.store import MooncakeStore
-from TokenSim.errors import ConfigurationError
 from TokenSim.storage import StorageBackendFactory
 
 

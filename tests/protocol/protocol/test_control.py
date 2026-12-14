@@ -1,20 +1,12 @@
 """Native control serialization, preposted call order, and multi-owner rounds."""
 
-from dataclasses import replace
 import json
-from types import SimpleNamespace
 import unittest
+from dataclasses import replace
+from types import SimpleNamespace
 
 import simpy
 
-from TokenSim.latency.estimates import cached_estimate, initialize_cache
-from TokenSim.execution.control import encode_eager_control
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import simulate_decode
-from TokenSim.latency.rank.queries import ServiceEstimate, TransferQuery
-from TokenSim.deployment.layout.compiler import compile_rank_layout
-from TokenSim.trace.rank_metrics import summarize_timeline
-from TokenSim.errors import ConfigurationError, SimulationStateError
 from tests.protocol.support.batching import submit_owner
 from tests.protocol.support.config import _cluster
 from tests.protocol.support.execution import (
@@ -25,6 +17,14 @@ from tests.protocol.support.execution import (
 )
 from tests.protocol.support.model import _moe
 from tests.protocol.support.profiles import FixedHostFixture
+from TokenSim.deployment.layout.compiler import compile_rank_layout
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.execution.control import encode_eager_control
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import simulate_decode
+from TokenSim.latency.estimates import cached_estimate, initialize_cache
+from TokenSim.latency.rank.queries import ServiceEstimate, TransferQuery
+from TokenSim.trace.rank_metrics import summarize_timeline
 
 
 class NativeControlAndOrderTest(unittest.TestCase):

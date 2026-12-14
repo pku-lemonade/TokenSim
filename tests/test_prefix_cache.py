@@ -1,13 +1,12 @@
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
 import simpy
 
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.prefix_cache import build_prefix_keys
-from TokenSim.workload.request import Request
 from TokenSim.scheduler.core import LLMPagedAttnScheduler
-
+from TokenSim.workload.request import Request
 
 BLOCK_SIZE = 16
 

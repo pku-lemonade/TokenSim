@@ -1,23 +1,24 @@
 """Model-aware DAG ownership, dependencies and template equivalence."""
 
+import unittest
 from collections import Counter
 from dataclasses import replace
-import unittest
 from unittest.mock import patch
 
-from TokenSim.execution.resident import build_model_runtime
+from scripts.deepseek_v3_runtime import configuration
+from scripts.run_deepseek_mla import simulate
+from tests.protocol.support.config import _cluster
+from tests.protocol.support.model import _formal_runtime_plan, _small_formal_moe_dag
+from tests.protocol.support.observations import observe_services
+from TokenSim.config.protocol.domains import DomainCollectiveConfig
 from TokenSim.deployment.planning.batching import Microbatch
 from TokenSim.deployment.planning.dependencies import OperationGroup
 from TokenSim.deployment.planning.nodes import ExecutionNode, RankLocalWork
 from TokenSim.deployment.planning.planner import ParallelExecutionPlanner
-from TokenSim.config.protocol.domains import DomainCollectiveConfig
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.moe.config import MoEModelConfig
-from TokenSim.moe.routing import LayerRoutingSnapshot, RoutingAssignment
-from scripts.run_deepseek_mla import configuration, simulate
-from tests.protocol.support.config import _cluster
-from tests.protocol.support.model import _formal_runtime_plan, _small_formal_moe_dag
-from tests.protocol.support.observations import observe_services
+from TokenSim.moe.routing_models import LayerRoutingSnapshot, RoutingAssignment
 
 
 class DAGValidationTest(unittest.TestCase):

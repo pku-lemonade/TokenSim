@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from typing import Any
+
 from TokenSim.results import LLMResult, MetricData
-from TokenSim.workload.request import LLMTime
-from .stats import analytical_share_by_table
+from TokenSim.workload.request_time import LLMTime
+
 from .request_metrics import RequestLatencies
+from .stats import analytical_share_by_table
 
 
 def print_all_stats(

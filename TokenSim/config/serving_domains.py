@@ -1,8 +1,9 @@
 """Independent complete-model parallel groups for dedicated prefill/decode pools."""
 
+from dataclasses import replace
+
 from TokenSim.config.parallel_config import ParallelRankInfo
 from TokenSim.errors import ConfigurationError
-from dataclasses import replace
 
 OVERRIDE_FIELDS = {
     "gpu_memory_utilization",

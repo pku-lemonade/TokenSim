@@ -1,8 +1,8 @@
 """LRU ordering within evictable priority levels, with lazy TTL expiration."""
 
-from collections import OrderedDict
 import heapq
 import math
+from collections import OrderedDict
 
 
 class PriorityFreeMap(OrderedDict):

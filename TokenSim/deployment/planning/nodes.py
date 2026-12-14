@@ -5,16 +5,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Mapping
 
+from TokenSim.errors import ConfigurationError
 from TokenSim.latency.rank.queries import (
     ComputeStage,
-    RankEndpoint,
     LayerType,
+    RankEndpoint,
     RoutingEdge,
     TensorLayout,
     TensorSlice,
 )
-from TokenSim.errors import ConfigurationError
-
 
 NodeKind = Literal["compute", "communication"]
 

@@ -1,23 +1,25 @@
-"""Runtime compile."""
+"""Compile a rank layout from a model, cluster and memory constraints."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
+from TokenSim.config.model_config import ModelSpec
+from TokenSim.config.validation import integer, number
+from TokenSim.deployment.layout.admission import compile_replicas
+from TokenSim.deployment.layout.compressed import compressed_layout
+from TokenSim.deployment.layout.destinations import compile_partial_destinations
 from TokenSim.deployment.layout.memory import (
     _compile_physical_states,
-    _components_for_binding,
 )
 from TokenSim.deployment.layout.plan import RankLayout
+from TokenSim.deployment.layout.ranks import compile_rank_components
 from TokenSim.deployment.layout.records import (
     DomainLayout,
-    KVHeadPartition,
     LayerLayout,
-    ModelComponent,
     RankBinding,
-    ReplicaLayout,
     TensorOwnership,
-    RankKey,
 )
 from TokenSim.deployment.layout.topology import (
     _compile_collective_plans,
@@ -25,12 +27,10 @@ from TokenSim.deployment.layout.topology import (
     _compile_request_owners,
     _tensor_interval,
     _validate_parallel_shapes,
-    kv_head_partitions,
 )
-from TokenSim.config.cluster_config import ClusterConfig, WorkerConfig
-from TokenSim.config.constants import _GB
 from TokenSim.dtypes import dtype_size_bytes
 from TokenSim.errors import ConfigurationError
+from TokenSim.hardware.domains import physical_domain_config
 
 DEFAULT_KV_WATERMARK = 0.01
 
@@ -48,9 +48,93 @@ def compile_rank_layout(
     kv_cache_capacity_tokens_per_dp_rank: int | None = None,
     kv_cache_capacity_tokens_total: int | None = None,
 ) -> RankLayout:
-    from TokenSim.config.validation import integer
-    from TokenSim.config.validation import number
+    per_rank, total = _capacity_limits(
+        cluster_config,
+        block_size=block_size,
+        watermark=watermark,
+        usable_memory_fraction=usable_memory_fraction,
+        kv_cache_capacity_tokens_per_dp_rank=kv_cache_capacity_tokens_per_dp_rank,
+        kv_cache_capacity_tokens_total=kv_cache_capacity_tokens_total,
+    )
+    compressed_kv, effective_dtypes, link_dtypes = _execution_settings(
+        cluster_config, model, block_size, dtype
+    )
+    mla = model.mla_dimensions if model.attention_type == "mla" else None
+    kv_heads = 1 if mla else model.num_key_value_heads
+    layers = _layer_layouts(cluster_config, model, mla, kv_heads)
+    domain_configs, domains = _domain_layouts(cluster_config)
+    bindings, physical_states = _physical_layout(
+        cluster_config,
+        worker_configs=worker_configs,
+        hardware=hardware,
+        model=model,
+        domain_configs=domain_configs,
+        layers=layers,
+        block_size=block_size,
+        effective_dtypes=effective_dtypes,
+        mla=mla,
+        usable_memory_fraction=usable_memory_fraction,
+    )
+    binding_by_key = {binding.rank_key: binding for binding in bindings}
+    replicas = compile_replicas(
+        domain_configs,
+        binding_by_key,
+        physical_states,
+        block_size=block_size,
+        watermark=watermark,
+        compressed_kv=compressed_kv,
+        kv_cache_capacity_tokens_per_dp_rank=per_rank,
+        kv_cache_capacity_tokens_total=total,
+    )
+    tensor_ownerships = _tensor_ownerships(bindings, domains, model.hidden_size)
+    request_owners = _compile_request_owners(cluster_config, bindings)
+    partial_destinations = compile_partial_destinations(
+        cluster_config, tensor_ownerships, model.num_layers
+    )
+    collective_plans = _compile_collective_plans(cluster_config, binding_by_key)
 
+    plan = RankLayout(
+        hyper_residual_multiplier=model.components.hc_mult if model.components else 1,
+        compressed_kv_layout=compressed_kv,
+        mla=mla,
+        schema_version="3.0",
+        component_weight_dtypes=tuple(sorted(model.operator_dtypes.items())),
+        model=model.model_id,
+        block_size=block_size,
+        effective_dtypes=effective_dtypes,
+        total_layers=model.num_layers,
+        hidden_size=model.hidden_size,
+        num_attention_heads=model.num_attention_heads,
+        num_kv_heads=kv_heads,
+        head_dim=model.head_dim,
+        num_experts=(model.moe.num_experts if model.moe.enabled else 0),
+        domains=domains,
+        rank_bindings=tuple(
+            sorted(bindings, key=lambda binding: (binding.domain, binding.domain_rank))
+        ),
+        replicas=tuple(
+            sorted(replicas, key=lambda replica: (replica.domain, replica.dp_rank))
+        ),
+        physical_states=tuple(physical_states),
+        layers=layers,
+        request_owners=request_owners,
+        tensor_ownerships=tensor_ownerships,
+        partial_destinations=partial_destinations,
+        collective_plans=collective_plans,
+        link_effective_dtypes=link_dtypes,
+    )
+    plan.validate()
+    return plan
+
+
+def _capacity_limits(
+    cluster_config,
+    block_size,
+    watermark,
+    usable_memory_fraction,
+    kv_cache_capacity_tokens_per_dp_rank,
+    kv_cache_capacity_tokens_total,
+):
     number(usable_memory_fraction, "gpu_memory_utilization", positive=True, maximum=1)
     if (
         kv_cache_capacity_tokens_per_dp_rank is None
@@ -81,20 +165,17 @@ def compile_rank_layout(
         )
     if not cluster_config.af.enabled:
         raise ConfigurationError("AF runtime plan requires af.enabled=true")
-    from TokenSim.hardware.domains import physical_domain_config
-
     physical_domain_config(cluster_config.af)
     if not 0 <= watermark < 1:
         raise ConfigurationError("AF runtime watermark must be in [0, 1)")
-    from TokenSim.config.model_config import ModelSpec
+    return kv_cache_capacity_tokens_per_dp_rank, kv_cache_capacity_tokens_total
 
+
+def _execution_settings(cluster_config, model, block_size, dtype):
     if not isinstance(model, ModelSpec):
         raise ConfigurationError(
             f"AF runtime plan requires a ModelSpec, got {type(model).__name__}"
         )
-    model_id = model.model_id
-    from TokenSim.deployment.layout.compressed import compressed_layout
-
     compressed_kv = compressed_layout(
         model, block_size, cluster_config.af.af_block_size
     )
@@ -133,19 +214,16 @@ def compile_rank_layout(
         value != "bf16" for value in model.operator_dtypes.values()
     ):
         raise ConfigurationError("vllm_afd requires BF16 component weights")
-    weight_bytes = dtype_size_bytes(effective_dtypes.weight_dtype, role="weight_dtype")
-    kv_bytes = dtype_size_bytes(effective_dtypes.kv_cache_dtype, role="kv_cache_dtype")
+    return compressed_kv, effective_dtypes, link_dtypes
 
+
+def _layer_layouts(cluster_config, model, mla, kv_heads):
+    moe_config = model.moe
     hidden = model.hidden_size
     total_layers = model.num_layers
     attention_heads = model.num_attention_heads
-    mla = model.mla_dimensions if model.attention_type == "mla" else None
     head_dim = model.head_dim
-    kv_heads = 1 if mla else model.num_key_value_heads
-    intermediate, intermediate_source = (
-        model.intermediate_size,
-        "ModelSpec.intermediate_size",
-    )
+    intermediate = model.intermediate_size
     moe_intermediate = moe_config.moe_intermediate_size or intermediate
     shared_intermediate = moe_intermediate * (
         moe_config.num_shared_experts if moe_config.enabled else 0
@@ -203,12 +281,10 @@ def compile_rank_layout(
         has_dense=any(layer.layer_type == "dense" for layer in layers),
         has_moe=bool(moe_layer_ids),
     )
+    return layers
 
-    worker_by_physical = {
-        worker.physical_worker_ref.identity: worker
-        for worker in worker_configs
-        if worker.physical_worker_ref is not None
-    }
+
+def _domain_layouts(cluster_config):
     domain_configs = tuple(
         domain
         for domain in cluster_config.af.execution_domains
@@ -235,16 +311,36 @@ def compile_rank_layout(
         )
         for domain in domain_configs
     )
+    return domain_configs, domains
 
-    from TokenSim.deployment.layout.ranks import compile_rank_components
 
+def _physical_layout(
+    cluster_config,
+    worker_configs,
+    hardware,
+    model,
+    domain_configs,
+    layers,
+    block_size,
+    effective_dtypes,
+    mla,
+    usable_memory_fraction,
+):
+    hidden = model.hidden_size
+    weight_bytes = dtype_size_bytes(effective_dtypes.weight_dtype, role="weight_dtype")
+    kv_bytes = dtype_size_bytes(effective_dtypes.kv_cache_dtype, role="kv_cache_dtype")
+    worker_by_physical = {
+        worker.physical_worker_ref.identity: worker
+        for worker in worker_configs
+        if worker.physical_worker_ref is not None
+    }
     preliminary, kv_by_rank = compile_rank_components(
         domains=domain_configs,
         workers=worker_by_physical,
         model=model,
         layers=layers,
         hidden=hidden,
-        intermediate_source=intermediate_source,
+        intermediate_source="ModelSpec.intermediate_size",
         block_size=block_size,
         weight_bytes=weight_bytes,
         weight_dtype=effective_dtypes.weight_dtype,
@@ -260,13 +356,11 @@ def compile_rank_layout(
         hardware=hardware,
         usable_memory_fraction=usable_memory_fraction,
         cluster_config=cluster_config,
-        moe_config=moe_config,
+        moe_config=model.moe,
         hidden=hidden,
         effective_dtypes=effective_dtypes,
         model=model,
     )
-    state_by_physical = {state.physical_identity: state for state in physical_states}
-
     bindings = tuple(
         RankBinding(
             domain=item["domain"].name,
@@ -296,94 +390,11 @@ def compile_rank_layout(
         )
         for item in preliminary
     )
-    binding_by_key = {binding.rank_key: binding for binding in bindings}
+    return bindings, physical_states
 
-    replicas: list[ReplicaLayout] = []
-    for domain in domain_configs:
-        replica_capacity = kv_cache_capacity_tokens_per_dp_rank
-        if (
-            domain.capability == "af_attention"
-            and kv_cache_capacity_tokens_total is not None
-        ):
-            replica_capacity = (
-                kv_cache_capacity_tokens_total // domain.parallel.data_parallel_size
-            )
-            if replica_capacity < block_size:
-                raise ConfigurationError(
-                    "AF total capacity must allow at least one KV block per A replica"
-                )
-        for instance in domain.logical_instances:
-            instance_bindings = tuple(
-                sorted(
-                    (
-                        binding_by_key[(domain.name, mapping.domain_rank)]
-                        for mapping in instance.rank_mapping
-                    ),
-                    key=lambda binding: binding.tp_rank,
-                )
-            )
-            local_gpu: list[tuple[RankKey, int]] = []
-            local_cpu: list[tuple[RankKey, int]] = []
-            for binding in instance_bindings:
-                if binding.kv_partition is None:
-                    gpu_blocks = cpu_blocks = 0
-                else:
-                    state = state_by_physical[binding.physical_identity]
-                    raw_gpu_blocks = (
-                        state.capacity_bytes
-                        - state.model_bytes
-                        - state.protocol_buffer_bytes
-                    ) // binding.kv_partition.bytes_per_block
-                    gpu_blocks = max(
-                        0, raw_gpu_blocks - int(watermark * raw_gpu_blocks)
-                    )
-                    if replica_capacity is not None:
-                        gpu_blocks = min(
-                            gpu_blocks,
-                            replica_capacity // block_size,
-                        )
-                    cpu_blocks = int(
-                        min(
-                            32768,
-                            32768 * _GB // binding.kv_partition.bytes_per_block,
-                        )
-                    )
-                    if compressed_kv is not None:
-                        cpu_blocks = 0
-                local_gpu.append((binding.rank_key, gpu_blocks))
-                local_cpu.append((binding.rank_key, cpu_blocks))
-            leader = next(
-                (
-                    binding.rank_key
-                    for binding in instance_bindings
-                    if binding.is_scheduler_leader
-                ),
-                None,
-            )
-            replicas.append(
-                ReplicaLayout(
-                    domain=domain.name,
-                    capability=domain.capability,
-                    instance=instance.name,
-                    dp_rank=instance_bindings[0].dp_rank,
-                    rank_keys=tuple(binding.rank_key for binding in instance_bindings),
-                    leader_rank_key=leader,
-                    local_gpu_blocks=tuple(local_gpu),
-                    local_cpu_blocks=tuple(local_cpu),
-                    logical_gpu_blocks=(
-                        min(value for _, value in local_gpu)
-                        if domain.capability == "af_attention"
-                        else 0
-                    ),
-                    logical_cpu_blocks=(
-                        min(value for _, value in local_cpu)
-                        if domain.capability == "af_attention"
-                        else 0
-                    ),
-                )
-            )
 
-    tensor_ownerships = tuple(
+def _tensor_ownerships(bindings, domains, hidden):
+    return tuple(
         TensorOwnership(
             domain=binding.domain,
             domain_rank=binding.domain_rank,
@@ -405,43 +416,3 @@ def compile_rank_layout(
         )
         for binding in bindings
     )
-    request_owners = _compile_request_owners(cluster_config, bindings)
-    from TokenSim.deployment.layout.destinations import compile_partial_destinations
-
-    partial_destinations = compile_partial_destinations(
-        cluster_config, tensor_ownerships, total_layers
-    )
-    collective_plans = _compile_collective_plans(cluster_config, binding_by_key)
-
-    plan = RankLayout(
-        hyper_residual_multiplier=model.components.hc_mult if model.components else 1,
-        compressed_kv_layout=compressed_kv,
-        mla=mla,
-        schema_version="3.0",
-        component_weight_dtypes=tuple(sorted(model.operator_dtypes.items())),
-        model=model_id,
-        block_size=block_size,
-        effective_dtypes=effective_dtypes,
-        total_layers=total_layers,
-        hidden_size=hidden,
-        num_attention_heads=attention_heads,
-        num_kv_heads=kv_heads,
-        head_dim=head_dim,
-        num_experts=(moe_config.num_experts if moe_config.enabled else 0),
-        domains=domains,
-        rank_bindings=tuple(
-            sorted(bindings, key=lambda binding: (binding.domain, binding.domain_rank))
-        ),
-        replicas=tuple(
-            sorted(replicas, key=lambda replica: (replica.domain, replica.dp_rank))
-        ),
-        physical_states=tuple(physical_states),
-        layers=layers,
-        request_owners=request_owners,
-        tensor_ownerships=tensor_ownerships,
-        partial_destinations=partial_destinations,
-        collective_plans=collective_plans,
-        link_effective_dtypes=link_dtypes,
-    )
-    plan.validate()
-    return plan

@@ -8,14 +8,11 @@ from typing import Any
 from pydantic import ConfigDict, field_validator, model_validator
 from pydantic.dataclasses import Field, dataclass
 
-from TokenSim.config.protocol.jitter import AFJitterConfig
-from TokenSim.config.protocol.transport_effects import AFTransportEffectsConfig
-
 from TokenSim.config.protocol.common import (
-    AF_LATENCY_FALLBACKS,
-    AF_LATENCY_PROVIDERS,
     _AF_CONFIG_DTYPE_FIELDS,
     _NEW_DTYPE_FIELDS,
+    AF_LATENCY_FALLBACKS,
+    AF_LATENCY_PROVIDERS,
     _canonical_config_dtype,
     _capture_explicit_fields,
 )
@@ -24,7 +21,10 @@ from TokenSim.config.protocol.communication import (
     AFCommunicationTimingConfig,
 )
 from TokenSim.config.protocol.domains import ExecutionDomainConfig
+from TokenSim.config.protocol.jitter import AFJitterConfig
 from TokenSim.config.protocol.links import AFEffectiveDTypes, AFLinkConfig
+from TokenSim.config.protocol.transport_effects import AFTransportEffectsConfig
+from TokenSim.config.validation import integer, number
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.domains import CommunicationDomainConfig
 
@@ -149,8 +149,6 @@ class AFConfig:
     )
     @classmethod
     def _validate_graph_cost(cls, value: Any, info):
-        from TokenSim.config.validation import number
-
         number(value, info.field_name)
         return value
 
@@ -166,8 +164,6 @@ class AFConfig:
             raise ConfigurationError(
                 "wire occupancy requires endpoint communication resources"
             )
-        from TokenSim.config.validation import integer
-
         integer(self.dag_template_cache_max_tokens, "AF DAG cache token limit")
         integer(self.ffn_batch_max_tokens, "AF F batch token limit")
         integer(self.max_inflight_blocks, "AF in-flight block limit")
@@ -198,8 +194,6 @@ class AFConfig:
             raise ConfigurationError(
                 "af.execution_protocol must be partial_return or vllm_afd"
             )
-        from TokenSim.config.validation import number
-
         if self.compute_execution_mode not in {"eager", "cuda_graph"}:
             raise ConfigurationError(
                 "compute_execution_mode must be eager or cuda_graph"

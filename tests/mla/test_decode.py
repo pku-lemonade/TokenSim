@@ -1,14 +1,15 @@
-from dataclasses import replace
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
-from TokenSim.execution.executor import Executor
-from TokenSim.execution.resident import build_model_runtime
+from scripts.deepseek_v3_runtime import configuration
+from scripts.run_deepseek_mla import simulate
+from tests.protocol.support.model import _request
 from TokenSim.block.replica_kv import ReplicaKVBlockManager
 from TokenSim.errors import ConfigurationError, OutOfBlocksError, SimulationStateError
+from TokenSim.execution.executor import Executor
+from TokenSim.execution.resident import build_model_runtime
 from TokenSim.operator_data.workload import work_for_table
-from scripts.run_deepseek_mla import configuration, simulate
-from tests.protocol.support.model import _request
 
 
 def runtime(full=False, a_tp=1, f_tp=2, block=8, hypothetical=None):

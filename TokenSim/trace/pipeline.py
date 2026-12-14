@@ -1,16 +1,16 @@
 """Encode finalized trace prefixes while their events are still in memory."""
 
+import json
+import weakref
 from contextlib import closing
 from heapq import merge
-import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-import weakref
 
+from TokenSim.errors import ConfigurationError
 from TokenSim.trace.archive import ArchivedEventHistory, ArchivedTraceRecorder
 from TokenSim.trace.config import TraceConfig
 from TokenSim.trace.export import _encode_event, _event_encoder
-from TokenSim.errors import ConfigurationError
 
 
 def _cleanup(stream, path):

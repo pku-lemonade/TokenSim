@@ -1,36 +1,32 @@
 """LP30 catalog, unit/workspace accounting, native Cohort, and CLI behavior."""
 
+import json
+import os
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
-import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 
 import simpy
 import yaml
 
-from TokenSim.execution.resident import simulate_decode
-from TokenSim.deployment.layout.lpx_memory import (
-    LP30Memory,
-    validate_queries,
-    workspace_components,
-)
-from TokenSim.workload.cohorts import Cohort
-from TokenSim.config.cache_config import stage_layer_range
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.errors import ConfigurationError
-from TokenSim.hardware import DeviceCatalog, HardwareContext
-from TokenSim.hardware.device import DeviceSpec
-from TokenSim.hardware.placement import build_topology_placement
-from TokenSim.operator_data.analytical import analytical_model_for
-from TokenSim.operator_data.analytical.lp30 import LP30Pipeline
 from scripts.lpx_runtime import Layout, configuration
 from scripts.run_lpx import main
 from tests.support.lpx import tiny_moe
+from TokenSim.config.cache_config import stage_layer_range
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.deployment.layout.lpx_memory import validate_queries, workspace_components
+from TokenSim.errors import ConfigurationError
+from TokenSim.execution.resident import simulate_decode
+from TokenSim.hardware import DeviceCatalog, HardwareContext
+from TokenSim.hardware.device import DeviceSpec
+from TokenSim.hardware.device.lpx import LP30Memory, LP30Pipeline
+from TokenSim.hardware.placement import build_topology_placement
+from TokenSim.operator_data.analytical import analytical_model_for
+from TokenSim.workload.cohorts import Cohort
 
 ROOT = Path(__file__).resolve().parents[1]
 

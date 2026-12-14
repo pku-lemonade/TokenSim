@@ -13,10 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+import yaml
+
 from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.config.model_config import ModelSpec
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware._yaml import load_yaml_mapping
+from TokenSim.latency.projection import attention_projections
 from TokenSim.operator_data.schema import TABLE_SPECS
 
 DEFAULT_BATCH_SIZES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
@@ -127,8 +130,6 @@ class ShapeManifest:
         }
 
     def write(self, path: str | Path) -> Path:
-        import yaml
-
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -216,8 +217,6 @@ def _add_model_shapes(
     token_counts = sorted(set(grid.batch_sizes) | set(grid.prefill_tokens))
     for m in token_counts:
         if model.components is not None:
-            from TokenSim.latency.projection import attention_projections
-
             for projection in attention_projections(model, tp):
                 manifest.add(
                     projection.table, projection.key(m), f"{tag}:{projection.name}"

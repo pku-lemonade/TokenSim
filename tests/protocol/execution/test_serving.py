@@ -2,35 +2,36 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import simpy
+from pydantic import TypeAdapter
 
-from tests.support.cli import run_quiet, simulation_args
-from TokenSim.config.cluster_config import ClusterConfig
-from TokenSim.config.config import KVTransferConfig, ParallelConfig
-from TokenSim.config.simulation import SimulationConfig
-from TokenSim.errors import ConfigurationError, SimulationStateError
-from TokenSim.scheduler.engine import LLMEngine, LLMWorker
-from TokenSim.workload.request import Request
-from TokenSim.reporting import get_af_stats
 from tests.protocol.support.config import _cluster, _cluster_dict, _with_prefill_pool
 from tests.protocol.support.execution import (
     FixedComputeProvider,
     FixedTransferProvider,
-    _DTypeCheckingComputeProvider,
     _build_engine,
     _disabled_cluster,
+    _DTypeCheckingComputeProvider,
     _run_request,
     _typed_cluster,
     af_test_hardware,
 )
 from tests.protocol.support.model import _moe
+from tests.support.cli import run_quiet, simulation_args
+from TokenSim.config.cluster_config import ClusterConfig
+from TokenSim.config.config import KVTransferConfig, ParallelConfig
+from TokenSim.config.simulation import SimulationConfig
+from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.reporting import get_af_stats
+from TokenSim.scheduler.engine import LLMEngine, LLMWorker
+from TokenSim.scheduler.engine.messages import Task
+from TokenSim.workload.request import Request
 
 
 class AFEngineIntegrationTest(unittest.TestCase):
@@ -279,8 +280,6 @@ class MixedServingTest(unittest.TestCase):
             return original(worker, running)
 
         with patch.object(LLMWorker, "dynamic_batch", complete):
-            from TokenSim.scheduler.engine.messages import Task
-
             worker = engine.decode_workers.workers[0]
             for req in requests:
                 req.generation_idx = 1
@@ -325,8 +324,6 @@ class AFCLIIntegrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             cluster_path = path / "cluster.json"
-            from pydantic import TypeAdapter
-
             cluster_path.write_text(
                 TypeAdapter(ClusterConfig)
                 .dump_json(

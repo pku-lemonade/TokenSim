@@ -10,16 +10,18 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from TokenSim.operator_data.lookup import (
     LookupPolicy,
     MissingOperatorDataError,
     OperatorLookup,
 )
-from TokenSim.operator_data.manifest import ShapeManifest
 from TokenSim.operator_data.package import OperatorDataPackage
 from TokenSim.operator_data.schema import TABLE_SPECS
+
+if TYPE_CHECKING:
+    from TokenSim.operator_data.manifest import ShapeManifest
 
 
 @dataclass

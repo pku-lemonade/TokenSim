@@ -1,0 +1,18 @@
+#!/bin/sh
+# Inspect the index even when files are only partially staged.
+set -eu
+git diff --cached --check
+if git diff --cached --quiet -- '*.py' 'scripts/*.sh' pyproject.toml .githooks/pre-commit; then
+    exit 0
+fi
+python="$PWD/.venv/bin/python"
+if [ ! -x "$python" ]; then
+    python=python3
+fi
+mkdir -p .cache
+snapshot=$(mktemp -d "$PWD/.cache/quality.XXXXXXXX")
+trap 'rm -rf "$snapshot"' EXIT
+git ls-files -z -- '*.py' 'scripts/*.sh' pyproject.toml > "$snapshot/paths"
+git checkout-index --prefix="$snapshot/" --stdin -z < "$snapshot/paths"
+cd "$snapshot"
+"$python" -m scripts.quality

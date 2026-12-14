@@ -11,10 +11,10 @@ from TokenSim.config.cluster_config import (
     validate_worker_count,
 )
 from TokenSim.config.constants import (
-    KV_TRANSFER_ROLES,
-    WORKER_ROLES,
-    WORKER_ROLE_PREFIXES,
     _GB,
+    KV_TRANSFER_ROLES,
+    WORKER_ROLE_PREFIXES,
+    WORKER_ROLES,
 )
 from TokenSim.config.kv_transfer_config import KVTransferConfig, infer_kv_role
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo

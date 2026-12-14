@@ -3,11 +3,11 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from TokenSim.errors import SimulationStateError
 from TokenSim.mooncake.config import MooncakeConfig
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.pool_key import PoolKey
 from TokenSim.mooncake.ssd import OffloadTier
-from TokenSim.errors import SimulationStateError
 
 
 @dataclass

@@ -11,6 +11,7 @@ from collections import defaultdict
 from math import ceil, prod
 from typing import TYPE_CHECKING, Any
 
+from TokenSim.config.dspark import add_dspark_weights
 from TokenSim.config.parallel_config import ParallelConfig, ParallelRankInfo
 from TokenSim.errors import ConfigurationError
 from TokenSim.hardware.device import dtype_bytes
@@ -298,8 +299,6 @@ def packed_weight_memory(
             hc_head(prefix + ".hc_head")
 
     if model.dspark is not None and include_mtp:
-        from TokenSim.config.dspark import add_dspark_weights
-
         add_dspark_weights(model, add, hc_head)
 
     totals = {

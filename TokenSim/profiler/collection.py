@@ -5,7 +5,7 @@ from pathlib import Path
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.profiler.attribution import _rank
-from TokenSim.profiler.io import _read, _complete
+from TokenSim.profiler.io import _complete, _manifest, _read
 from TokenSim.profiler.paired import kernel_correspondence
 
 
@@ -69,8 +69,6 @@ def timing_quality(baseline, profiled):
 
 
 def collection_inputs(manifest_path):
-    from TokenSim.profiler.io import _manifest
-
     path = Path(manifest_path).resolve()
     manifest = _manifest(path, exact=True)
     if manifest.get("status") != "completed":

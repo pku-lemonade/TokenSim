@@ -7,16 +7,20 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import count
 
+from TokenSim.block.ranges import LocalCopies
 from TokenSim.deployment.tensors import (
     SHARDED_INPUTS,
     activation_transfers,
     kv_transfers,
 )
 from TokenSim.hardware.device import dtype_bytes
+from TokenSim.latency.operator_table.forward_capture import ForwardCapture
 from TokenSim.trace.events import TraceEvent, forward_metadata
-from .batch import join
+
+from .events import join, wait_all
+from .expert_service import submit_experts
 from .launch import run_kernel
-from .queues import transfer_cost
+from .queues import network_resources, transfer_cost
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -292,8 +296,6 @@ class Batch:
             else:
                 yield from run(index, step)
         if tasks:
-            from .batch import wait_all
-
             yield from wait_all(self.env, tuple(tasks.values()))
         return next(
             (outputs[i] for i in reversed(range(len(steps))) if outputs[i] is not None),
@@ -301,8 +303,6 @@ class Batch:
         )
 
     def move_context(self, requests):
-        from TokenSim.block.ranges import LocalCopies
-
         manager = getattr(self.worker.scheduler, "block_manager", None)
         copies = LocalCopies(self.model, self.plan.decode, manager)
         jobs = []
@@ -326,6 +326,67 @@ class Batch:
         return tuple(tails) or tuple(self.external)
 
 
+def queued_forward(batch, tails):
+    """Schedule the same forward estimate at its physical resource boundaries."""
+    executor = batch.executor
+    captures = batch.trace.forward_capture if batch.trace else executor.captures
+    for stage in batch.worker.forward_stages:
+        if stage.id not in captures:
+            captures[stage.id] = ForwardCapture(stage)
+        backend = stage.latency_backend
+        defer = (
+            backend.ep_enabled
+            and not backend.native_moe
+            and backend.moe_step is None
+            and stage.parallel_config.expert_parallel_replicas_per_group > 1
+        )
+        _, segments = captures[stage.id].estimate(batch.requests, defer_experts=defer)
+        if defer:
+            batch.experts = None
+            batch.expert_counted = False
+            batch.expert_backend = backend
+        ranks = batch.plan.physical_group(stage.parallel_communicator.tp_group())
+        for segment in segments:
+            if batch.cancelled:
+                return tails
+            details = segment.details
+            if details.get("deferred"):
+                batch.layer = segment.layer
+                tails = yield from submit_experts(batch, stage, tails)
+                continue
+            workers = (
+                batch.plan.physical_group(details["participants"])
+                if "participants" in details
+                else ranks
+            )
+            keys = tuple(f"worker:{w}" for w in ranks)
+            category = segment.category
+            if category == "collective":
+                layout = executor.plan.topology.layout(workers)
+                if segment.operation == "send_recv":
+                    category = "transfer"
+                    keys = network_resources(executor, layout, workers[:1], workers[1:])
+                else:
+                    keys += network_resources(
+                        executor, layout, workers, workers, collective=True
+                    )
+            batch.layer = segment.layer
+            tails = yield from batch.interval(
+                segment.operation,
+                workers,
+                keys,
+                segment.seconds,
+                details.get("latency_source", segment.source),
+                details.get("match_type", segment.match),
+                tails,
+                details["tokens"],
+                category=category,
+                nbytes=details.get("payload_bytes"),
+                details=details,
+            )
+    return tails
+
+
 def execute_operations(executor, worker, phase, requests):
     start = executor.env.now
     batch = Batch(executor, worker, phase, requests)
@@ -344,8 +405,6 @@ def execute_operations(executor, worker, phase, requests):
         if handoffs:
             tails = yield from batch.move_context(handoffs)
     if phase.whole_forward:
-        from .batch import queued_forward
-
         tails = yield from queued_forward(batch, tails)
     else:
         tails = yield from run_placed(batch, phase, tails)

@@ -2,14 +2,13 @@
 
 import simpy
 
-from TokenSim.errors import ConfigurationError
+from TokenSim.comm.domain_scheduler import DomainScheduler
 from TokenSim.config.validation import number
+from TokenSim.errors import ConfigurationError
 
 
 class EndpointResources:
     def __init__(self, env, networks, identities, *, transfer_occupancy="service"):
-        from TokenSim.comm.resources import DomainScheduler
-
         self.env, self.networks, self.identities = env, networks, set(identities)
         if transfer_occupancy not in {"service", "wire"}:
             raise ConfigurationError(

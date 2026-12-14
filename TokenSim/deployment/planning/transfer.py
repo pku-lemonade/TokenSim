@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from TokenSim.deployment.planning.nodes import ExecutionNode, _TransferCopy
 from TokenSim.config.protocol.links import AFLinkConfig
+from TokenSim.deployment.planning.nodes import ExecutionNode, _TransferCopy
 from TokenSim.errors import ConfigurationError
 
 
