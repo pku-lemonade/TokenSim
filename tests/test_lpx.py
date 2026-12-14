@@ -9,7 +9,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import simpy
 import yaml
@@ -294,7 +293,7 @@ class NativeLPXRuntimeTest(unittest.TestCase):
         service.release(session)
         self.assertFalse(service.memory.leases)
 
-    def test_native_cli_checkpoints_and_invalid_partition_rejection(self):
+    def test_native_cli_independent_batches_and_invalid_partition_rejection(self):
         with TemporaryDirectory() as directory:
             output = Path(directory)
             arguments = [
@@ -320,16 +319,19 @@ class NativeLPXRuntimeTest(unittest.TestCase):
                 self.assertEqual(main(arguments), 0)
             summary = json.loads((output / "summary.json").read_text())
             self.assertEqual(len(summary["results"]), 2)
-            with (
-                redirect_stdout(StringIO()),
-                patch(
-                    "TokenSim.af.factory.simulate_decode",
-                    side_effect=AssertionError("reran"),
-                ),
-            ):
-                for location in (str(output), os.path.relpath(output)):
-                    arguments[-1] = location
-                    self.assertEqual(main(arguments), 0)
+            self.assertEqual([row["batch_size"] for row in summary["results"]], [1, 2])
+            for row in summary["results"]:
+                self.assertIsNone(row["profile"])
+                self.assertNotIn("checkpoint_key", row)
+                self.assertNotIn("checkpoint_directory", row)
+            self.assertEqual(list(output.iterdir()), [output / "summary.json"])
+            relative = output / "repeat"
+            arguments[-1] = os.path.relpath(relative)
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main(arguments), 0)
+            self.assertEqual(
+                json.loads((relative / "summary.json").read_text()), summary
+            )
             absent = output / "absent"
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 main(

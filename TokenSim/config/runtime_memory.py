@@ -1,13 +1,37 @@
 """Deployment-bound observations of KV bytes after runtime reservations."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, is_dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
 
 from TokenSim.config.moe_execution import MoEExecutionConfig
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
-from TokenSim.experiments.fingerprints import identity
+
+
+def _json_default(value):
+    if isinstance(value, Path):
+        return str(value.resolve())
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    raise TypeError(f"cannot encode {type(value).__name__}")
+
+
+def _digest(value):
+    """Keep the canonical UTF-8 encoding used by schema version 1 profiles."""
+    try:
+        payload = json.dumps(
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            ensure_ascii=False,
+            default=_json_default,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(f"invalid runtime memory identity: {exc}") from exc
+    return sha256(payload.encode("utf-8")).hexdigest()
 
 
 def runtime_memory_identity(model, device, parallel, **settings):
@@ -17,8 +41,8 @@ def runtime_memory_identity(model, device, parallel, **settings):
         MoEExecutionConfig.from_value(settings.get("moe_execution"))
     )
     return {
-        "model_sha256": identity(model.to_dict()),
-        "device_sha256": identity(device.to_dict()),
+        "model_sha256": _digest(model.to_dict()),
+        "device_sha256": _digest(device.to_dict()),
         "parallel": parallel.to_dict(),
         "settings": settings,
     }
@@ -115,7 +139,7 @@ class RuntimeMemoryProfile:
         """Replace available KV bytes once; retain analytical deductions as diagnostics."""
         integer(rank, "runtime memory global rank")
         integer(world_size, "runtime memory world size", minimum=1)
-        if identity(self.deployment_identity) != identity(deployment_identity):
+        if _digest(self.deployment_identity) != _digest(deployment_identity):
             raise ConfigurationError(
                 "runtime memory profile deployment identity mismatch"
             )
@@ -134,7 +158,7 @@ class RuntimeMemoryProfile:
             "available_kv_bytes": capacity,
             "capacity_source": "runtime_observation",
             "runtime_observation": {
-                "profile_sha256": identity(asdict(self)),
+                "profile_sha256": _digest(asdict(self)),
                 "deployment_identity": self.deployment_identity,
                 "provenance": self.provenance,
                 "uncertainty_bytes": self.uncertainty_bytes,

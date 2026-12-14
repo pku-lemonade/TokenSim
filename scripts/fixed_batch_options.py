@@ -1,19 +1,24 @@
-"""Shared AF trace arguments, independent of model and hardware settings."""
+"""Shared fixed-batch decode and trace arguments."""
 
 import argparse
 from dataclasses import fields
 import json
 from pathlib import Path
 
-from TokenSim.trace.config import TraceConfig, EVENT_TYPES
 from TokenSim.af.trace.metrics import AFTraceEvent
-from TokenSim.trace.formats import TRACE_FORMATS
+from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
+from TokenSim.trace.config import TraceConfig, EVENT_TYPES
+from TokenSim.trace.formats import TRACE_FORMATS, validate_trace_format
 
 EVENT_FIELDS = tuple(field.name for field in fields(AFTraceEvent))
 
 
-def add_trace_arguments(parser):
+def add_fixed_batch_arguments(parser, *, batches, context):
+    parser.add_argument("--batches", type=int, nargs="+", default=batches)
+    parser.add_argument("--context", type=int, default=context)
+    parser.add_argument("--steps", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=42)
     group = parser.add_argument_group("trace collection and export")
     group.add_argument(
         "--trace-format",
@@ -68,7 +73,13 @@ def add_trace_arguments(parser):
     )
 
 
-def trace_configuration(args):
+def validate_fixed_batch_arguments(args) -> TraceConfig:
+    """Validate the complete list before starting any of the requested runs."""
+    for batch in args.batches:
+        integer(batch, "batch", minimum=1)
+    integer(args.context, "context", minimum=1)
+    integer(args.steps, "steps", minimum=1)
+    integer(args.seed, "seed")
     values = {"mode": "full"}
     path = getattr(args, "trace_config", None)
     if path is not None:
@@ -85,9 +96,11 @@ def trace_configuration(args):
     names = {"mode": "trace", "validate": "trace_validation"}
     for field in fields(TraceConfig):
         if field.name in ("format", "output"):
-            # Standalone experiments own their output paths and representation.
+            # The scripts choose the output directory and trace format.
             continue
         value = getattr(args, names.get(field.name, "trace_" + field.name), None)
         if value is not None:
             values[field.name] = value
-    return TraceConfig.from_mapping(values)
+    options = TraceConfig.from_mapping(values)
+    validate_trace_format(args.trace_format, require_dependency=options.mode == "full")
+    return options

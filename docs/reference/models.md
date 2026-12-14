@@ -67,7 +67,10 @@ $$
 
 On `groq_lp30` (`data/devices/groq_lp30.yaml`, 500 MB on-chip SRAM at 150 TB/s and 1.25 TB/s per-direction injection per chip across 256 chips in `groq_lpx256`), admission enforces strict on-chip SRAM residency for weights, protocol workspaces (`analytical.lpx_memory`) and windowed KV state; `rubin.yaml` and `rubin_nvl72.yaml` provide the companion Vera Rubin NVL72 catalog.
 
-Run a fixed-batch colocated LPX256 decode sweep with checkpoint reuse:
+## Fixed-batch decode
+
+The [LPX script](../../scripts/run_lpx.py) runs each requested batch size independently on a colocated deployment.
+This example uses LPX256 with 16 tensor-parallel ranks per pipeline stage and 16 pipeline stages.
 
 ```bash
 python scripts/run_lpx.py \
@@ -82,3 +85,26 @@ python scripts/run_lpx.py \
   --steps 2 \
   --output outputs/lpx
 ```
+
+The [DeepSeek-V3 script](../../scripts/run_deepseek_mla.py) uses the same fixed-batch execution and trace settings.
+The command below runs two decode steps on a single MoE layer.
+Use `--full-model` to include all 61 layers.
+
+```bash
+python scripts/run_deepseek_mla.py \
+  --batches 1 2 \
+  --context 8 \
+  --steps 2 \
+  --trace full \
+  --output outputs/deepseek-v3
+```
+
+Each invocation computes every requested case and writes `summary.json` in the output directory.
+Each result includes the average step time in microseconds, aggregate and per-user output tokens per simulated second, operator statistics and transfer details.
+With `--trace full` (the default), `profile` names the trace file beside the summary.
+Use `--trace-format` to select `json`, `msgpack` or `archive`.
+The `validate` and `off` trace modes leave `profile` null.
+
+Remove `--resume`, `--no-resume` and `--verify-checkpoints` from existing commands.
+When reading LPX results, resolve the profile filename relative to the summary directory.
+The script no longer emits `checkpoint_key` or `checkpoint_directory`.

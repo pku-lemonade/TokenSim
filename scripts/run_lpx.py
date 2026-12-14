@@ -10,12 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from TokenSim.af.experiments import AFExperimentRunner
 from TokenSim.comm.collective_types import ALGORITHMS
 from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.fixed_batch import run_fixed_batch
 from TokenSim.hardware import HardwareContext
-from scripts.af_trace_options import add_trace_arguments, trace_configuration
+from scripts.fixed_batch_options import (
+    add_fixed_batch_arguments,
+    validate_fixed_batch_arguments,
+)
 from scripts.lpx_runtime import Layout, configuration
 
 
@@ -28,28 +31,21 @@ def build_parser():
     parser.add_argument("--pipeline-layer-counts", type=int, nargs="+")
     parser.add_argument("--dtype", choices=("bf16", "fp16", "fp8"))
     parser.add_argument("--kv-cache-dtype", choices=("bf16", "fp16", "fp8"))
-    parser.add_argument("--batches", type=int, nargs="+", default=[1])
-    parser.add_argument("--context", type=int, default=1024)
-    parser.add_argument("--steps", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--collective-algorithm", choices=ALGORITHMS, default="ring")
     parser.add_argument(
         "--execution-mode", choices=("eager", "cuda_graph"), default="cuda_graph"
     )
     parser.add_argument("--colocated-dense-reuse", action="store_true")
-    parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
     parser.add_argument("--output", type=Path, default=ROOT / "outputs/lpx")
-    add_trace_arguments(parser)
+    add_fixed_batch_arguments(parser, batches=[1], context=1024)
     return parser
 
 
 def run(args):
-    for name in ("tp", "pp", "context", "steps"):
+    trace_config = validate_fixed_batch_arguments(args)
+    for name in ("tp", "pp"):
         integer(getattr(args, name), name, minimum=1)
-    integer(args.seed, "seed", minimum=0)
-    for batch in args.batches:
-        integer(batch, "batch", minimum=1)
     hardware = HardwareContext.load(args.data_root)
     model = hardware.models.resolve(args.model)
     changes = {
@@ -82,26 +78,20 @@ def run(args):
         pipeline_layer_counts=args.pipeline_layer_counts,
     )
     output = args.output.expanduser().resolve()
-    runner = AFExperimentRunner(
-        runtime,
-        output / "points",
-        fallback="analytical_only",
-        seed=args.seed,
-        resume=args.resume,
-        trace_config=trace_configuration(args),
-        trace_format=args.trace_format,
-        code_paths=(ROOT / "TokenSim", Path(__file__), ROOT / "scripts/lpx_runtime.py"),
-    )
     results = []
     for batch in args.batches:
-        receipt = runner.run(batch, args.context, steps=args.steps)
-        results.append(
-            dict(
-                **receipt.result["summary"],
-                checkpoint_key=receipt.key,
-                checkpoint_directory=str(receipt.directory.relative_to(output)),
-            )
+        result = run_fixed_batch(
+            runtime,
+            batch,
+            args.context,
+            steps=args.steps,
+            output=output,
+            fallback="analytical_only",
+            seed=args.seed,
+            trace_config=trace_config,
+            trace_format=args.trace_format,
         )
+        results.append(result["summary"])
     summary = dict(
         status="native_analytical_decode",
         model=model.to_dict(),
@@ -114,6 +104,7 @@ def run(args):
             "Simulated native tokens; no text generation or model-quality evaluation.",
         ],
     )
+    output.mkdir(parents=True, exist_ok=True)
     (output / "summary.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
