@@ -45,6 +45,7 @@ target-version = ["py311", "py312"]
 testpaths = ["tests"]
 
 [tool.setuptools.data-files]
+"share/tokensim/data/deployments" = ["data/deployments/*.yaml"]
 "share/tokensim/data/clusters/af" = [
     "data/clusters/af/decode_half_duplex.json",
     "data/clusters/af/decode_tp2_dp2_ep4_rank_reuse.json",
