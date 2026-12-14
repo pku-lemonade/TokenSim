@@ -68,8 +68,24 @@ def copies(source, target, nbytes, *, src_sharded, dst_sharded):
 class Instruction:
     binding: Binding
     parents: tuple[int, ...]
-    # Fused gate and up projections share a launch and an input transfer.
+    # The names identify logical results produced by this launch.
     outputs: tuple[str, ...]
+
+    @property
+    def fused_experts(self):
+        return self.name == "routed_experts" and "combine" in self.outputs
+
+    @property
+    def consumer(self):
+        # A complete module consumes input rows. An expert shard consumes
+        # individual assignments after the top-k expansion.
+        return "combine" if self.fused_experts else self.name
+
+    @property
+    def width(self):
+        return self.binding.operation.width * (
+            2 if "gate_proj" in self.outputs and "up_proj" in self.outputs else 1
+        )
 
     @property
     def name(self):
@@ -91,6 +107,24 @@ def instructions(bindings):
             if up.operation.name == "up_proj" and up.pool == binding.pool:
                 outputs += ("up_proj",)
                 i += 1
+        if (
+            op.name == "routed_experts"
+            and len(binding.experts) == op.weights[0].shape[0]
+        ):
+            # Preserve the measured MoE kernel and its single TP reduction when
+            # the entire expert module is resident on the same ranks.
+            j = i + 1
+            while (
+                j < len(bindings)
+                and bindings[j].operation.fusion == "experts"
+                and bindings[j].pool == binding.pool
+                and bindings[j].devices == binding.devices
+            ):
+                if bindings[j].operation.name == "combine":
+                    outputs = tuple(b.operation.name for b in bindings[i : j + 1])
+                    i = j
+                    break
+                j += 1
         parents = tuple(
             dict.fromkeys(index for name in op.inputs for index in by_name[name])
         )
@@ -152,22 +186,30 @@ def _weights(binding, pool, width):
         )
 
 
-def kv_width(model, binding, tp):
-    kv = binding.operation.kv
-    if model.kv_cache_dim is not None:
-        if model.kv_cache_dim % tp:
-            raise ConfigurationError(
-                f"{binding.rule.selector} requires a divisible KV width"
-            )
-        return 2 * model.kv_cache_dim // tp
-    return 2 * local_kv_heads(kv.heads, tp) * kv.head_dim
+def _kv_extent(model, binding, tp, rank):
+    """A contiguous interval of heads, or of channels for a fixed-width cache."""
+    heads = model.kv_cache_dim or binding.operation.kv.heads
+    if model.kv_cache_dim and heads % tp:
+        raise ConfigurationError(
+            f"{binding.rule.selector} requires a divisible KV width"
+        )
+    start = rank * heads // tp
+    return start, start + local_kv_heads(heads, tp)
+
+
+def _union_size(extents):
+    end = size = 0
+    for lo, hi in sorted(extents):
+        size += max(0, hi - max(lo, end))
+        end = max(hi, end)
+    return size
 
 
 def budgets(model, deployment, phases, hardware, config):
     """Count physical allocations once across phases and cap every owner by its shards."""
     weights = defaultdict(dict)
     scratch = defaultdict(int)
-    caches = defaultdict(dict)
+    caches = defaultdict(lambda: defaultdict(set))
     # The scheduler reserves a common page number on every participating rank.
     members = defaultdict(set)
     rows = (
@@ -213,8 +255,10 @@ def budgets(model, deployment, phases, hardware, config):
                     if op.kv is not None:
                         replica = rank // (pool.tp * pool.pp)
                         key = (phase.owner, replica, layer)
-                        caches[device][key] = ceil(
-                            kv_width(model, b, pool.tp) * dtype_bytes(op.kv.dtype)
+                        # Live pages with the same owner may cross a TP change.
+                        # Retain the union of their local KV heads until handoff.
+                        caches[device][key].add(
+                            _kv_extent(model, b, pool.tp, rank % pool.tp)
                         )
                         members[phase.owner, replica].add(device)
     result = {}
@@ -226,7 +270,19 @@ def budgets(model, deployment, phases, hardware, config):
         )
         allocated = sum(weights[device].values())
         available = capacity - allocated - scratch[device]
-        row = sum(caches[device].values())
+        row = sum(
+            ceil(
+                _union_size(heads)
+                * 2
+                * dtype_bytes(model.kv_cache_dtype)
+                * (
+                    1
+                    if model.kv_cache_dim is not None
+                    else model.attention_geometry(layer).head_dim
+                )
+            )
+            for (_, _, layer), heads in caches[device].items()
+        )
         if available < row * config.block_size:
             raise ConfigurationError(
                 f"device {device} cannot fit weights={allocated}, workspace={scratch[device]} and KV bytes per block={row*config.block_size} in {capacity} bytes"

@@ -68,6 +68,7 @@ class Simulation:
             config=self.config,
             parallel=self.parallel,
             dtype=dtype,
+            kv_transfer=self.kv_transfer,
         )
         cluster = plan.cluster
         if plan.rank_layout is not None:

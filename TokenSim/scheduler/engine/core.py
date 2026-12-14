@@ -26,7 +26,7 @@ from TokenSim.config.model_config import ModelSpec
 from .messages import Task, Worker, RequestCompletionDebugPrinter
 from .worker import LLMWorker
 from .workers import initialize_workers
-from .replicas import validate_layouts, validate_request_capacity
+from .replicas import validate_request_capacity
 
 logger = logging.getLogger(__name__)
 
@@ -81,16 +81,10 @@ class LLMEngine(Worker):
             config=config,
             parallel=self.parallel_config,
             dtype=dtype,
+            kv_transfer=kv_transfer_config,
         )
         worker_configs = self.plan.workers
         self.rank_layout = self.plan.rank_layout
-        validate_layouts(
-            self.plan,
-            model_spec,
-            self.parallel_config,
-            config,
-            kv_transfer_config,
-        )
         self.placement = self.plan.topology
         self.cluster_config = cluster_config
         initialize_workers(

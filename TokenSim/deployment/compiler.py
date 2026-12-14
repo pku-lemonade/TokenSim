@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Mapping, TYPE_CHECKING
 
-from TokenSim.config.cache_config import local_kv_heads
+from TokenSim.config.cache_config import CacheConfig, local_kv_heads, stage_layer_count
 from TokenSim.config.validation import integer
 from TokenSim.config.cluster_config import (
     ClusterConfig,
@@ -19,16 +19,18 @@ from TokenSim.hardware import HardwareContext
 from TokenSim.hardware.placement import build_topology_placement
 from TokenSim.hardware.topology import TopologyPlacement
 from TokenSim.model import ModelSpec
+from TokenSim.parallel import RankGroups, parallel_groups
 from .definition import Deployment
 from .tensors import (
     Budget,
     Copy,
     Instruction,
     activation_transfers,
-    budgets,
     instructions,
 )
-from .placement import Placement, LayerBindings
+from .placement import Placement, LayerBindings, physical_layers
+from .capacity import compile_capacity
+from .validation import validate_layouts, validate_tables
 
 if TYPE_CHECKING:
     from .layout.plan import RankLayout
@@ -39,7 +41,7 @@ class PhasePlan:
     layers: LayerBindings
     owner: str
     kv_pools: frozenset[str]
-    # A dedicated owner can issue a whole forward as a single timed operation.
+    # A complete, symmetric placement can reuse the full forward cost estimate.
     whole_forward: bool
     steps: tuple[tuple[Instruction, ...], ...]
 
@@ -54,10 +56,14 @@ class ExecutionPlan:
     topology: TopologyPlacement
     rank_layout: RankLayout | None
     worker_ids: Mapping[int, int]
+    groups: Mapping[int, RankGroups]
     prefill: PhasePlan
     decode: PhasePlan
     budgets: Mapping[int, Budget]
     page_limits: Mapping[tuple[str, int], int]
+    cache_configs: Mapping[int, CacheConfig]
+    shared_batch: bool
+    local_handoff: bool
 
     def worker_group(self, binding, replica):
         pool = self.deployment.pools[binding.pool]
@@ -106,13 +112,22 @@ class ExecutionPlan:
                 i
                 for i, step in enumerate(steps)
                 if name in step.outputs
-                and step.binding.pool == binding.pool
-                and step.binding.experts == binding.experts
+                and (
+                    not binding.experts
+                    or expert is None
+                    or expert in step.binding.experts
+                )
             )
             return index, self.worker_group(binding, replica)
 
         src, senders = resolve(source, source_replica)
         dst, receivers = resolve(target, target_replica)
+        if (
+            src == dst
+            and steps[src].fused_experts
+            and source in self.placement.lookup(phase, layer, target).operation.inputs
+        ):
+            return ()
         if src not in steps[dst].parents:
             raise ConfigurationError(
                 f"{source} is not an input to {target} at layer {layer}"
@@ -124,8 +139,8 @@ class ExecutionPlan:
             senders,
             receivers,
             producer.name,
-            steps[dst].name,
-            producer.binding.operation.width * len(producer.outputs),
+            steps[dst].consumer,
+            producer.width,
             rows,
         )
 
@@ -134,25 +149,35 @@ class ExecutionPlan:
         return self.prefill.owner != self.decode.owner
 
     @property
-    def local_handoff(self):
-        return (
-            not self.disaggregated
-            and self.prefill.kv_pools | self.decode.kv_pools != {self.prefill.owner}
-        )
-
-    @property
     def uses_operations(self):
         return not (self.prefill.whole_forward and self.decode.whole_forward)
 
 
-def _phase(layers, pools):
+def _phase(layers, deployment):
+    pools = deployment.pools
     if not layers:
         raise ConfigurationError(
             "serving requires placement for both prefill and decode"
         )
     owner = next(b.pool for b in layers[0] if b.operation.kv is not None)
     single = all(b.pool == owner for group in layers for b in group)
-    whole = single and pools[owner].layer_counts is None
+    pool = pools[owner]
+
+    balanced = tuple(
+        stage_layer_count(len(layers), pool.pp, stage) for stage in range(pool.pp)
+    )
+    whole = single and pool.layer_counts in (None, balanced)
+    if deployment.cluster is None and pool.tp > 1:
+        whole = whole and all(
+            len(
+                {
+                    deployment.hardware.device_at(d)
+                    for d in pool.devices[i : i + pool.tp]
+                }
+            )
+            == 1
+            for i in range(0, len(pool.devices), pool.tp)
+        )
     templates = {}
     for layer in layers:
         if id(layer) not in templates:
@@ -263,11 +288,14 @@ def compile_plan(
     config: SimulationConfig | None = None,
     parallel=None,
     dtype: str | None = None,
+    kv_transfer=None,
 ) -> ExecutionPlan:
     """Compile static bindings. Replica choice and routing stay dynamic."""
     hardware = hardware or HardwareContext.load()
-    config = config or SimulationConfig()
+    config = config or SimulationConfig(batching="paged-attn")
     original_cluster = deployment.cluster
+    if original_cluster is None and parallel is not None:
+        raise ConfigurationError("set parallelism on each deployment pool")
     if original_cluster is not None and original_cluster.af.enabled:
         if config.dp_lockstep:
             raise ConfigurationError("dp_lockstep cannot be combined with AF execution")
@@ -291,8 +319,26 @@ def compile_plan(
         raise ConfigurationError(
             "AF serving requires a complete-model worker with 'prefill' capability"
         )
-    prefill = _phase(resolved.prefill, deployment.pools)
-    decode = _phase(resolved.decode, deployment.pools)
+    prompt, token = physical_layers(deployment, resolved)
+    prefill = _phase(prompt, deployment)
+    decode = _phase(token, deployment)
+    shared_batch = prefill.owner == decode.owner and all(
+        len(p) == len(d)
+        and all(
+            (a.pool, a.experts, a.devices) == (b.pool, b.experts, b.devices)
+            for a, b in zip(p, d)
+        )
+        for p, d in zip(prompt, token)
+    )
+    local_handoff = (
+        not shared_batch
+        and prefill.owner == decode.owner
+        and any(
+            next(b.devices for b in p if b.operation.kv)
+            != next(b.devices for b in d if b.operation.kv)
+            for p, d in zip(prompt, token)
+        )
+    )
     cluster = original_cluster or _inventory(deployment, prefill, decode, hardware)
     workers, topology, layout = bind_devices(
         model, cluster, hardware, config, parallel, dtype
@@ -301,11 +347,9 @@ def compile_plan(
         i if deployment.cluster is not None else worker.device_index: i
         for i, worker in enumerate(workers)
     }
-    memory, limits = {}, {}
-    if deployment.cluster is None and not (
-        prefill.whole_forward and decode.whole_forward
-    ):
-        memory, limits = budgets(model, deployment, (prefill, decode), hardware, config)
+    effective = cluster.effective_parallel_config(parallel)
+    connector = cluster.effective_kv_transfer(kv_transfer)
+    empty = MappingProxyType({})
     plan = ExecutionPlan(
         model,
         deployment,
@@ -315,14 +359,20 @@ def compile_plan(
         topology,
         layout,
         MappingProxyType(ids),
+        MappingProxyType(parallel_groups(workers, effective, layout)),
         prefill,
         decode,
-        MappingProxyType(memory),
-        MappingProxyType(limits),
+        budgets=empty,
+        page_limits=empty,
+        cache_configs=empty,
+        shared_batch=shared_batch,
+        local_handoff=local_handoff,
     )
     if deployment.cluster is None:
         _validate_operations(plan, model, config)
-    return plan
+    validate_layouts(plan, model, effective, config, connector)
+    validate_tables(plan, hardware, config)
+    return compile_capacity(plan, hardware, config, effective, connector)
 
 
 def _validate_operations(plan, model, config):

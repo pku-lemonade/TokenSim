@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from itertools import count
 from math import ceil
 
-from TokenSim.comm.resources import DomainScheduler
 from TokenSim.comm.collectives import CollectiveQuery
 from TokenSim.deployment.tensors import (
     REDUCE,
@@ -15,7 +15,7 @@ from TokenSim.deployment.tensors import (
     kv_transfers,
 )
 from TokenSim.hardware.device import dtype_bytes
-from TokenSim.latency.operations import PlacementCosts
+from .queues import network_resources, transfer_cost
 from TokenSim.trace.events import TraceEvent
 from .batch import join
 
@@ -29,35 +29,6 @@ class Output:
     predecessors: tuple[str, ...]
 
 
-def bind_operations(executor, engine):
-    """Allocate the shared physical queues once per run."""
-    executor.costs = PlacementCosts(engine)
-    executor.links = engine.hardware.links
-    executor.queue = DomainScheduler(
-        engine.env,
-        (
-            f"{resource}:{worker.id}"
-            for worker in engine.workers
-            for resource in ("worker", "send", "receive", "link")
-        ),
-    )
-    executor.submissions = count()
-    executor.replicas = {}
-
-
-def transfer_cost(executor, source, target, nbytes):
-    topology = executor.plan.topology
-    group = (source, target)
-    layout = topology.layout(group)
-    link = topology.topology.level_link(layout.lowest_common_level, executor.links)
-    keys = (
-        (f"send:{source}", f"receive:{target}")
-        if link.duplex == "full"
-        else tuple(f"link:{i}" for i in group)
-    )
-    return keys, executor.costs.links[source].point_to_point(nbytes, layout)
-
-
 class Batch:
     def __init__(self, executor, worker, phase, requests):
         self.executor = executor
@@ -69,13 +40,12 @@ class Batch:
         self.costs = executor.costs
         self.requests = requests
         self.request_ids = tuple(r.id for r in requests)
-        self.phase = "prefill" if phase is self.plan.prefill else "decode"
-        self.rows = sum(r.query_tokens for r in requests)
-        self.logits = sum(
-            r.logits_tokens
-            for r in requests
-            if r.num_computed_tokens + r.query_tokens >= r.context_len
-        )
+        self.by_phase = {}
+        for request in requests:
+            self.by_phase.setdefault(
+                "prefill" if request.is_prefill else "decode", []
+            ).append(request)
+        self.phase = next(iter(self.by_phase)) if len(self.by_phase) == 1 else "mixed"
         self.bytes = dtype_bytes(self.model.activation_dtype)
         self.replicas = dict.fromkeys(phase.kv_pools, worker.dp_rank)
         self.trace = self.engine.trace_session
@@ -118,6 +88,7 @@ class Batch:
         *,
         category="compute",
         nbytes=None,
+        details=None,
     ):
         identity = next(self.executor.submissions)
         if self.trace is None:
@@ -151,6 +122,7 @@ class Batch:
                 match_type=match,
                 run_phase=self.trace.run_phase,
                 details=dict(
+                    details or {},
                     request_ids=self.request_ids,
                     participants=workers,
                     device_id=self.engine.workers[workers[0]].hardware,
@@ -189,6 +161,7 @@ class Batch:
         completed.extend(event)
 
     def record(self, name, group, nbytes, estimate):
+        self.worker.latency_backend.stats.record_component("comm", estimate.latency_s)
         self.worker.parallel_communicator._record(
             name, group[-1], nbytes, estimate.latency_s, group, estimate
         )
@@ -240,26 +213,32 @@ class Batch:
         name = step.name
         rows = (
             self.logits
-            if name in ("lm_head", "logit_softcap", "final_norm", "token_selection")
+            if name in ("lm_head", "logit_softcap", "token_selection")
             else self.rows
         )
-        if b.experts:
+        if b.experts and not step.fused_experts:
             rows = sum(self.experts.get(e, 0) for e in b.experts)
         if not rows:
             return None
         workers = self.workers(b)
-        parents = yield from self.route(inputs, workers, name, rows)
-        estimate = max(
+        parents = yield from self.route(inputs, workers, step.consumer, rows)
+        estimate, components = max(
             (
                 self.costs.for_rank(w, len(workers), self.layer).estimate(
-                    step, rows, self.requests, self.experts
+                    step, rows, self.shape, self.experts
                 )
                 for w in workers
             ),
-            key=lambda e: e.latency_us,
+            key=lambda item: item[0].latency_us,
         )
+        # A synchronous launch completes at its slowest rank. Preserve lookup
+        # provenance for every rank but account the elapsed components once.
+        for component, us in components:
+            self.worker.latency_backend.stats.record_component(component, us * 1e-6)
         if b.experts:
-            self.expert_load[workers[0]] = self.expert_load.get(workers[0], 0) + rows
+            self.expert_load[workers[0]] = self.expert_load.get(workers[0], 0) + sum(
+                self.experts.get(e, 0) for e in b.experts
+            )
             self.expert_costs.append(estimate.latency_us * 1e-6)
         resources = tuple(f"worker:{i}" for i in workers)
         parents = yield from self.interval(
@@ -277,7 +256,10 @@ class Batch:
         )
         if (name in REDUCE or gather or b.experts) and len(workers) > 1:
             operation = "all_gather" if gather else "all_reduce"
-            nbytes = ceil(rows * b.operation.width * self.bytes)
+            width = b.operation.width
+            if gather:
+                width = ceil(width / len(workers)) * len(workers)
+            nbytes = ceil(rows * width * self.bytes)
             query = CollectiveQuery(
                 operation,
                 nbytes,
@@ -285,6 +267,9 @@ class Batch:
                 self.model.activation_dtype,
             )
             reduction = self.costs.links[workers[0]].estimate(query)
+            resources += network_resources(
+                self.executor, query.layout, workers, workers, collective=True
+            )
             self.record("tp_collective", workers, nbytes, reduction)
             parents = yield from self.interval(
                 operation,
@@ -300,7 +285,7 @@ class Batch:
             )
         return Output(
             workers,
-            b.operation.width * len(step.outputs),
+            step.width,
             rows,
             "logits" if gather else name,
             parents,
@@ -338,11 +323,32 @@ class Batch:
         )
 
     def move_context(self, requests):
-        # The owner keeps its logical pages pinned while this batch is running.
+        # A prefill hit proves only the original layout. The first decode
+        # materializes the other layout on the same pinned logical pages.
+        manager = getattr(self.worker.scheduler, "block_manager", None)
+        layout = self.plan.decode
+        pending = {}
         jobs = []
         tails = []
         for request in requests:
+            if request.cancel_requested:
+                continue
             count = request.num_computed_tokens
+            if manager is not None:
+                blocks = manager.block_table.get_blocks(request.id)
+                for block in blocks[: count // manager.block_size]:
+                    if not block.cached:
+                        continue
+                    if block.decode_layout is layout:
+                        count -= manager.block_size
+                    else:
+                        # Requests sharing the same physical page await one copy.
+                        readers = pending.setdefault((block, block.content_epoch), [])
+                        if readers:
+                            count -= manager.block_size
+                        readers.append(request)
+            if not count:
+                continue
             transfers = kv_transfers(
                 self.plan, self.model, self.worker.dp_rank, self.worker.dp_rank, count
             )
@@ -352,6 +358,11 @@ class Batch:
             )
         if jobs:
             yield from join(self.env, jobs)
+            for (block, epoch), readers in pending.items():
+                if block.content_epoch == epoch and any(
+                    not reader.cancel_requested for reader in readers
+                ):
+                    block.decode_layout = layout
         return tuple(tails) or tuple(self.external)
 
 
@@ -365,23 +376,63 @@ def execute_operations(executor, worker, phase, requests):
         ]
         if handoffs:
             tails = yield from batch.move_context(handoffs)
+    if phase.whole_forward:
+        from .batch import queued_forward
+
+        tails = yield from queued_forward(batch, tails)
+    else:
+        tails = yield from run_placed(batch, phase, tails)
+    if batch.trace is not None:
+        batch.trace._complete(batch.iteration, batch.external)
+        for request_id in batch.request_ids:
+            batch.trace.request_tails[request_id] = (tails[0], batch.env.now)
+    return batch.env.now - start
+
+
+def run_placed(batch, phase, tails):
+    worker, requests = batch.worker, batch.requests
+    batch.shape = worker.latency_backend.forward_shape(requests)
+    batch.rows = batch.shape.tokens
+    batch.logits = batch.shape.logits
     previous = Output(batch.workers(phase.layers[0][0]), 1, batch.rows, "input", tails)
     worker.latency_backend.stats.step_count += 1
+    overhead = worker.device.step_overhead_us.value * 1e-6
+    if overhead:
+        worker.latency_backend.stats.record_component("overhead", overhead)
+        ready = yield from batch.interval(
+            "step_overhead",
+            previous.workers,
+            tuple(f"worker:{w}" for w in previous.workers),
+            overhead,
+            worker.hardware,
+            "configured",
+            tails,
+            batch.rows,
+        )
+        previous = Output(previous.workers, 1, batch.rows, "input", ready)
     counted = False
+    fused_histogram = None
     for layer, steps in enumerate(phase.steps):
         batch.layer = layer
         routed = any(step.binding.experts for step in steps)
         if routed:
             router = worker.latency_backend.expert_routing
-            snapshot = router.snapshot_for_layer(
-                requests,
-                iteration_id=batch.iteration,
-                phase=batch.phase,
-                decode_step=max(r.generation_idx for r in requests),
-                layer_id=layer,
-                a_dp_rank=worker.dp_rank,
-            )
-            batch.experts = snapshot.histogram
+            if any(step.fused_experts for step in steps):
+                if fused_histogram is None:
+                    fused_histogram = router.histogram_for_step(requests)
+                batch.experts = fused_histogram
+            else:
+                batch.experts = Counter()
+                for route_phase, group in batch.by_phase.items():
+                    snapshot = router.snapshot_for_layer(
+                        group,
+                        iteration_id=batch.iteration,
+                        phase=route_phase,
+                        decode_step=max(r.generation_idx for r in group),
+                        layer_id=layer,
+                        a_dp_rank=worker.dp_rank,
+                    )
+                    batch.experts.update(snapshot.histogram)
             batch.expert_load = {}
             batch.expert_costs = []
         previous = yield from batch.run_layer(steps, previous)
@@ -396,11 +447,4 @@ def execute_operations(executor, worker, phase, requests):
                 all2all_event_count=int(len(batch.expert_load) > 1),
             )
             counted = True
-    if batch.trace is not None:
-        batch.trace._complete(batch.iteration, batch.external)
-        for request_id in batch.request_ids:
-            batch.trace.request_tails[request_id] = (
-                previous.predecessors[0],
-                batch.env.now,
-            )
-    return batch.env.now - start
+    return previous.predecessors

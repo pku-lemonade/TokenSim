@@ -8,11 +8,38 @@ from typing import Any, Mapping
 from TokenSim.workload.request import Request
 from TokenSim.operator_data.ragged_attention import generation_attention_query
 from TokenSim.errors import ConfigurationError
-from .stats import OperatorEstimate
+from .stats import OperatorEstimate, _MOE_DISTRIBUTION_CANDIDATES
 
 
 class OperatorQueries:
     """Price primitive operators and route measured-table misses to formulas."""
+
+    def bind_expert_costs(self, model):
+        routing = model.moe.routing.distribution if model.moe.routing else "uniform"
+        distribution = (
+            model.operator_modules.get("moe", {}).get("key", {}).get("distribution")
+        )
+        self.moe_distributions = (
+            (distribution,)
+            if distribution
+            else _MOE_DISTRIBUTION_CANDIDATES.get(routing, ("uniform", "balanced"))
+        )
+        self.moe_dtype = model.operator_dtype(
+            "routed_experts", model.operator_dtype("routed_expert")
+        )
+
+    def routed_experts(self, tokens, tp, ep=1):
+        model = self.model
+        base_key = {
+            "dtype": self.moe_dtype,
+            "hidden_size": model.hidden_size,
+            "inter_size": model.moe_intermediate_size,
+            "top_k": model.moe.num_experts_per_tok,
+            "num_experts": model.moe.num_experts,
+            "tp_size": tp,
+            "ep_size": ep,
+        }
+        return self.moe_query({**base_key, "num_tokens": max(1, int(round(tokens)))})
 
     def shared_experts(self, rows: int, *, tp: int = 1) -> float:
         """One MoE layer's shared experts for ``rows`` tokens, TP-sharded ``tp`` ways."""
@@ -49,6 +76,12 @@ class OperatorQueries:
                 "hidden_size": int(hidden),
             },
         ).latency_us
+
+    def attention_cost(self, shape):
+        return sum(
+            self._attention_prefill(count, width, context)
+            for (width, context), count in shape.context.items()
+        ) + self._attention_decode_batch(shape.decode)
 
     def _attention_prefill(self, batch: int, q_len: int, kv_len: int) -> float:
         model = self.model
@@ -114,7 +147,6 @@ class OperatorQueries:
 
     def _moe_layers(self, tokens: int, requests: list[Request]) -> float:
         """Expert compute for all MoE layers on this rank, including straggler time."""
-        model = self.model
         if self.expert_placement is None:
             return 0.0
         histogram = self.expert_routing.histogram_for_step(requests)
@@ -138,18 +170,7 @@ class OperatorQueries:
             if mean_load > 0 and max_load > mean_load:
                 imbalance = max_load / mean_load
         group_tokens = tokens * self.moe_token_multiplier
-        base_key = {
-            "dtype": self.moe_dtype,
-            "hidden_size": model.hidden_size,
-            "inter_size": model.moe_intermediate_size,
-            "top_k": model.moe.num_experts_per_tok,
-            "num_experts": model.moe.num_experts,
-            "tp_size": self.moe_tp,
-            "ep_size": self.moe_ep,
-        }
-        balanced = self.moe_query(
-            {**base_key, "num_tokens": max(1, int(round(group_tokens)))}
-        )
+        balanced = self.routed_experts(group_tokens, self.moe_tp, self.moe_ep)
         compute_s = balanced.latency_us * self.moe_layers_local * 1e-6
         straggler_s = 0.0
         # A power-law measurement already includes its distribution's slow
@@ -163,8 +184,8 @@ class OperatorQueries:
             # The step waits for the busiest expert rank. Its load equals a
             # balanced layer fed with ``imbalance`` times as many tokens, which
             # keeps memory-bound small batches from being over-scaled.
-            busiest = self.moe_query(
-                {**base_key, "num_tokens": max(1, int(round(group_tokens * imbalance)))}
+            busiest = self.routed_experts(
+                group_tokens * imbalance, self.moe_tp, self.moe_ep
             )
             straggler_s = (
                 max(0.0, busiest.latency_us - balanced.latency_us)

@@ -99,15 +99,9 @@ def initialize_workers(
                 worker_parallel_config = (
                     worker_config.parallel_config or engine.parallel_config
                 )
-            from TokenSim.moe import build_expert_placement
-
             worker_experts = (
-                build_expert_placement(
-                    engine.moe_config,
-                    worker_parallel_config,
-                    total_layers=engine.model_spec.num_layers,
-                )
-                if worker_config.parallel_config is not None
+                engine.plan.cache_configs[worker_id].expert_placement
+                if cache_config_override is None
                 else engine.expert_placement
             )
             worker = LLMWorker(
@@ -122,9 +116,6 @@ def initialize_workers(
                 parallel_config=worker_parallel_config,
                 moe_config=engine.moe_config,
                 expert_placement=worker_experts,
-                kv_cache_capacity_tokens_per_dp_rank=cluster_config.effective_kv_cache_capacity_per_dp_rank(
-                    worker_parallel_config
-                ),
                 runtime_role=(
                     "hybrid"
                     if prefill and decode
@@ -146,9 +137,12 @@ def initialize_workers(
             )
         engine.workers.append(worker)
     bind_ordinary_replicas(engine.request_workers)
+    local_handoff = engine.plan.deployment.cluster is None and engine.plan.local_handoff
     for worker in engine.request_workers:
+        if local_handoff and config.batching == "paged-attn":
+            cache = worker.scheduler.block_manager.kv_cache_manager
+            cache.output_prefix_compatible = False
         worker.connector.bind_runtime(worker)
-        worker.parallel_communicator.workers = engine.workers
 
     recorder = None
     if engine.rank_layout is not None:
@@ -200,7 +194,7 @@ def initialize_workers(
     if engine.plan.deployment.cluster is None and (
         engine.plan.disaggregated or engine.plan.uses_operations
     ):
-        from TokenSim.execution.operations import bind_operations
+        from TokenSim.execution.queues import bind_operations
 
         bind_operations(engine.executor, engine)
 

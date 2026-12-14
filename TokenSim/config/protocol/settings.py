@@ -265,6 +265,14 @@ class AFConfig:
                 )
         if self.af_block_size < 1:
             raise ConfigurationError("af_block_size must be a positive integer")
+        if (
+            self.execution_protocol == "partial_return"
+            and self.ffn_batching
+            and 0 < self.ffn_batch_max_tokens < self.af_block_size
+        ):
+            raise ConfigurationError(
+                "ffn_batch_max_tokens must fit one af_block_size microbatch"
+            )
         if self.latency_provider not in AF_LATENCY_PROVIDERS:
             raise ConfigurationError(
                 "af.latency_provider must be one of " + ", ".join(AF_LATENCY_PROVIDERS)

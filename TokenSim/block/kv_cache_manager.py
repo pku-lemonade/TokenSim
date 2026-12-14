@@ -48,6 +48,7 @@ class KVCacheManager:
         self._cache: dict[PrefixCacheKey, PhysicalTokenBlock] = {}
         self._duplicates: dict[PrefixCacheKey, dict[int, PhysicalTokenBlock]] = {}
         self._access_counter = 0
+        self.output_prefix_compatible = True
         # plan_reuse() runs for the waiting-queue head on every scheduling
         # attempt; cache the sha256 key chain per live request.
         self._input_keys_cache: dict[int, tuple[PrefixCacheKey, ...]] = {}
@@ -114,7 +115,9 @@ class KVCacheManager:
     def register_output_blocks(
         self, req: Request, blocks: list[PhysicalTokenBlock]
     ) -> None:
-        if not req.output_hash_ids:
+        # Generated pages exist only in the decode layout. Without a reverse
+        # copy they cannot extend the prompt index for a different layout.
+        if not req.output_hash_ids or not self.output_prefix_compatible:
             return
         if req.prefill_len % self.block_size != 0:
             return

@@ -66,6 +66,12 @@ class FFNBatchingTest(unittest.TestCase):
             online.observe(event)
         self.assertEqual(online.summary([]), metrics)
 
+    def test_limit_must_fit_the_initial_microbatch(self):
+        with self.assertRaisesRegex(
+            ConfigurationError, "ffn_batch_max_tokens.*af_block_size"
+        ):
+            batch_runtime(owners=2, max_tokens=1)
+
     def test_limit_and_same_owner_keep_batches_separate(self):
         for owners, limit, count, expected in ((4, 4, 2, 2), (1, 0, 4, 2)):
             with self.subTest(owners=owners):

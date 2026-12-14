@@ -31,7 +31,7 @@ def layout(placement, **pools):
     )
 
 
-class ExecutionTest(TestCase):
+class ExecutionFixture(TestCase):
     @classmethod
     def setUpClass(cls):
         cls.hardware = HardwareContext.load(ROOT / "data")
@@ -77,6 +77,8 @@ class ExecutionTest(TestCase):
         ]
         return engine, events
 
+
+class ExecutionTest(ExecutionFixture):
     def test_placement_api_and_legacy_cli_overrides(self):
         legacy = Deployment.load(ROOT / "data/clusters/8_h100/tp8.json")
         override = ParallelConfig(tensor_parallel_size=4, pipeline_parallel_size=2)

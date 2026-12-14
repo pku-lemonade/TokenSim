@@ -4,53 +4,8 @@ from collections import defaultdict
 
 from TokenSim.block.block_manager import BlockManager
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
-from TokenSim.config.serving_domains import resolve_worker_config
 from TokenSim.errors import ConfigurationError
 from TokenSim.scheduler.routing.policies import replica_key
-
-
-def validate_layouts(plan, model, parallel, config, kv_transfer):
-    if parallel.enable_expert_parallel and not model.is_moe:
-        raise ConfigurationError("enable_expert_parallel requires a MoE model config")
-    for worker in plan.workers:
-        effective = worker.parallel_config or parallel
-        settings = resolve_worker_config(config, worker.simulation_overrides)
-        if effective.enable_expert_parallel and not model.is_moe:
-            raise ConfigurationError(
-                f"worker group {worker.name} enables expert parallelism on a dense model"
-            )
-        if settings.prefill_schedule_interval > 1 and (
-            not settings.dp_lockstep
-            or effective.data_parallel_size <= 1
-            or settings.batching != "paged-attn"
-        ):
-            raise ConfigurationError(
-                f"worker group {worker.name}: prefill_schedule_interval requires "
-                "paged-attn and multiple synchronized DP ranks"
-            )
-        if effective.pipeline_parallel_size > 1:
-            if plan.rank_layout is not None:
-                raise ConfigurationError(
-                    "The ordinary worker layout in an AF cluster requires PP1; "
-                    "configure AF pipeline stages on their AF execution domains"
-                )
-            connector = worker.kv_transfer or kv_transfer
-            mapped = plan.deployment.cluster is None and plan.disaggregated
-            hybrid = worker.role in {None, "hybrid"} and {
-                "prefill",
-                "decode_full",
-            }.issubset(worker.capabilities)
-            supported = (
-                mapped
-                and connector.kv_connector in {"NoopConnector", "P2PConnector"}
-                or hybrid
-                and connector.kv_connector == "NoopConnector"
-            )
-            if settings.dp_lockstep or model.components is not None or not supported:
-                raise ConfigurationError(
-                    "Ordinary PP requires hybrid workers or mapped P/D, uniform KV without offload, "
-                    "and independent DP steps"
-                )
 
 
 def bind_ordinary_replicas(workers):

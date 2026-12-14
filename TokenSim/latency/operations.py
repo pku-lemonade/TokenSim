@@ -1,6 +1,5 @@
 """Price a placed operation with the same lookups as an aggregated forward."""
 
-from collections import Counter
 from dataclasses import replace
 from math import ceil
 from functools import cached_property
@@ -9,7 +8,6 @@ from TokenSim.config.cache_config import local_kv_heads
 from TokenSim.deployment.tensors import projection_widths
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency import effective_fallback
-from TokenSim.latency.base import is_decode_step
 from TokenSim.latency.operator_table.communication import collective_model_for
 from TokenSim.latency.operator_table.queries import OperatorQueries
 from TokenSim.latency.operator_table.resolver import OperatorResolver
@@ -36,48 +34,47 @@ class OperationCosts(OperatorQueries):
         self.heads_local = model.num_attention_heads // tp
         self.analytical_reference_us = resolver.analytical_reference_us
         self.sources = {}
+        self.bind_expert_costs(model)
 
     @cached_property
     def kv_heads_local(self):
         return local_kv_heads(self.model.num_key_value_heads, self.tp)
 
     def query(self, table, key):
-        item = self.resolver.query(table, key)
+        return self._track(self.resolver.query(table, key))
+
+    def query_moe(self, key, distributions):
+        return self._track(self.resolver.query_moe(key, distributions))
+
+    def _track(self, item):
         self.sources[item.source_id, item.match_type] = item.match_type
         return item
 
-    def estimate(self, step, rows, requests, expert_counts):
+    def estimate(self, step, rows, shape, expert_counts):
         self.sources.clear()
-        duration, component = self._price(step, rows, requests, expert_counts)
-        self.resolver.stats.record_component(component, duration * 1e-6)
+        duration, component = self._price(step, rows, shape, expert_counts)
+        components = (
+            ((component, duration),) if isinstance(component, str) else component
+        )
         matches = set(self.sources.values())
         match = next(iter(matches)) if len(matches) == 1 else "mixed"
-        return OperatorEstimate(
-            duration,
-            match,
-            "+".join(dict.fromkeys(source for source, _ in self.sources)),
+        return (
+            OperatorEstimate(
+                duration,
+                match,
+                "+".join(dict.fromkeys(source for source, _ in self.sources)),
+            ),
+            components,
         )
 
-    def _price(self, step, rows, requests, expert_counts):
+    def _price(self, step, rows, shape, expert_counts):
         model = self.model
         op = step.binding.operation
         name = op.name
         hidden = model.hidden_size
         tp = self.tp
         if name == "attention_kernel":
-            context, decode = Counter(), Counter()
-            for req in requests:
-                width = req.query_tokens
-                length = req.num_computed_tokens + width
-                if is_decode_step(req):
-                    decode[length, width] += 1
-                else:
-                    context[width, length] += 1
-            us = sum(
-                self._attention_prefill(n, width, length)
-                for (width, length), n in context.items()
-            )
-            return us + self._attention_decode_batch(decode), "attention"
+            return self.attention_cost(shape), "attention"
         if name == "qkv_proj":
             h = model.head_dim
             q, kv = projection_widths(model, self.geometry, tp)
@@ -87,16 +84,23 @@ class OperationCosts(OperatorQueries):
                 hidden,
                 dtype=op.weights[0].dtype,
             )
+            preprocessing = 0.0
             for norm, _, _ in op.preprocessing:
                 if norm == "rope":
-                    us += self.elementwise("rope", rows, q + kv)
+                    preprocessing += self.elementwise("rope", rows, q + kv)
                 else:
                     count = (
                         self.heads_local if norm == "q_norm" else self.kv_heads_local
                     )
-                    us += self.elementwise("rmsnorm", rows * count, h)
-            return us, "gemm"
+                    preprocessing += self.elementwise("rmsnorm", rows * count, h)
+            return us + preprocessing, (("gemm", us), ("elementwise", preprocessing))
         if name == "routed_experts":
+            if step.fused_experts:
+                return (
+                    self.routed_experts(rows, tp).latency_us
+                    + self.shared_experts(rows, tp=tp),
+                    "moe",
+                )
             # One matrix pair per selected expert. A fused MoE table cannot
             # price a subset of its expert assignments.
             width = ceil(model.moe_intermediate_size / tp)
@@ -143,7 +147,12 @@ class OperationCosts(OperatorQueries):
             hidden = model.vocab_size
         else:
             raise ConfigurationError(f"no cost for placed {name}")
-        return self.elementwise(operation, rows, hidden), "elementwise"
+        component = (
+            "lm_head"
+            if name in {"final_norm", "logit_softcap", "token_selection"}
+            else "elementwise"
+        )
+        return self.elementwise(operation, rows, hidden), component
 
 
 class PlacementCosts:

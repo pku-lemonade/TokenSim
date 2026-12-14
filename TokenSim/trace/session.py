@@ -9,8 +9,8 @@ from TokenSim.errors import SimulationStateError
 from TokenSim.trace.archive import ArchivedTraceRecorder
 from TokenSim.trace.iterations import IterationObserver
 from TokenSim.trace.pd_scope import EndpointTransferObserver
-from TokenSim.trace.composition import Segment
-from TokenSim.trace.forward_capture import ForwardCapture
+from TokenSim.latency.operator_table.segments import Segment
+from TokenSim.latency.operator_table.forward_capture import ForwardCapture
 from TokenSim.trace.events import TraceEvent
 from TokenSim.trace.formats import write_trace
 from TokenSim.trace.transient import ValidationTraceRecorder

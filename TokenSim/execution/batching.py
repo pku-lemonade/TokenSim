@@ -101,7 +101,16 @@ class FFNBatcher:
             and step.stage in {"router", "routed_expert", "weighted_combine"}
         )
 
+    def _limit(self):
+        config = self.executor.cluster_config
+        return config.af.ffn_batch_max_tokens or (
+            config.af.af_block_size * config.af_domains[0].parallel.data_parallel_size
+        )
+
     def run(self, block, layer, step, query, resources, submit_us):
+        limit = self._limit()
+        if limit and (query.original_token_count or block.token_count) > limit:
+            raise ConfigurationError("FFN submission exceeds ffn_batch_max_tokens")
         key = (
             (
                 self.executor.native_batches.transaction(block)
@@ -169,21 +178,18 @@ class FFNBatcher:
                         yield task
 
     def _select(self, key):
-        config = self.executor.cluster_config
         if self.executor.native_batches.enabled:
             selected = [m for m in self.pending[key] if not m.cancelled]
             self.pending[key] = []
             return selected
-        limit = config.af.ffn_batch_max_tokens or (
-            config.af.af_block_size * config.af_domains[0].parallel.data_parallel_size
-        )
+        limit = self._limit()
         selected, retained, owners, tokens = [], [], set(), 0
         for member in self.pending[key]:
             if member.cancelled:
                 continue
             owner = (member.block.placement.a_domain, member.block.placement.a_dp_rank)
             count = member.query.original_token_count or member.block.token_count
-            if owner in owners or (selected and tokens + count > limit):
+            if owner in owners or tokens + count > limit:
                 retained.append(member)
             else:
                 selected.append(member)

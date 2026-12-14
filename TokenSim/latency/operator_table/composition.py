@@ -93,8 +93,15 @@ class StepComposition:
             ]
             attn_gemm_us = sum(projection_us)
         else:
-            qkv_us = self.gemm(T, self.q_dim_local + 2 * self.kv_dim_local, h)
-            attn_output_us = self.gemm(T, h, self.q_dim_local)
+            qkv_us = self.gemm(
+                T,
+                self.q_dim_local + (1 if model.k_eq_v else 2) * self.kv_dim_local,
+                h,
+                dtype=model.operator_dtype("attention"),
+            )
+            attn_output_us = self.gemm(
+                T, h, self.q_dim_local, dtype=model.operator_dtype("attention")
+            )
             attn_gemm_us = qkv_us + attn_output_us
         # mHC runs on SP shards before the attention all-gather. Match the
         # serving predicate; TP1 DEP8 keeps its full row count.
@@ -170,11 +177,8 @@ class StepComposition:
             ffn_norm_us = self.elementwise("rmsnorm", T, h)
             ffn_residual_us = self.elementwise("residual_add", T, h)
             dense_ffn_elem_us = ffn_norm_us + ffn_residual_us
-            if model.gated:
-                ffn_activation_us = self.elementwise(
-                    model.activation, T, self.inter_local
-                )
-                dense_ffn_elem_us += ffn_activation_us
+            ffn_activation_us = self.elementwise(model.activation, T, self.inter_local)
+            dense_ffn_elem_us += ffn_activation_us
             if model.block_layout.ffn_output_norm:
                 ffn_output_norm_us = self.elementwise("rmsnorm", T, h)
                 dense_ffn_elem_us += ffn_output_norm_us

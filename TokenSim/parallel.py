@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -108,20 +109,59 @@ class ParallelStats:
         }
 
 
-class ParallelCommunicator:
-    """Estimates collective and point-to-point latency for one worker.
+@dataclass(frozen=True, slots=True)
+class RankGroups:
+    tensor: tuple[int, ...]
+    expert: tuple[int, ...]
+    next_stage: int | None
 
-    Groups are derived from the rank coordinates of the engine's workers; the
-    cost of a collective comes from :class:`CollectiveModel`, which consults
-    measured tables first and the hierarchical alpha-beta model otherwise.
-    """
+
+def parallel_groups(workers, parallel, layout=None):
+    """Resolve participants once from assigned ranks, excluding unbound devices."""
+    tensors, experts, stages = defaultdict(list), defaultdict(list), {}
+    ranks = {}
+    for index, worker in enumerate(workers):
+        worker_id = getattr(worker, "id", index)
+        rank = getattr(worker, "rank_info", worker)
+        if rank is None:
+            continue
+        config = getattr(worker, "parallel_config", None) or parallel
+        domain = getattr(worker, "execution_domain", None)
+        if layout is not None:
+            bindings = layout.bindings_for_physical(worker.physical_worker_ref.identity)
+            if bindings:
+                rank = next((b for b in bindings if b.is_scheduler_leader), bindings[0])
+                domain = rank.domain
+                config = layout.domain_runtime(domain).parallel_config()
+        dp, pp, tp = rank.dp_rank, rank.pp_rank, rank.tp_rank
+        tensor = (domain, pp, dp)
+        expert = (domain, pp, config.expert_parallel_group(dp, tp))
+        tensors[tensor].append(worker_id)
+        experts[expert].append(worker_id)
+        stages[domain, pp, dp, tp] = worker_id
+        ranks[worker_id] = (config, tensor, expert, (domain, pp + 1, dp, tp))
+    tensors = {key: tuple(ids) for key, ids in tensors.items()}
+    experts = {key: tuple(ids) for key, ids in experts.items()}
+    return {
+        worker_id: RankGroups(
+            tensors[tensor] if config.tensor_parallel_size > 1 else (worker_id,),
+            experts[expert],
+            stages.get(successor),
+        )
+        for worker_id, (config, tensor, expert, successor) in ranks.items()
+    }
+
+
+class ParallelCommunicator:
+    """Estimate collective and point-to-point costs for a compiled rank group."""
 
     def __init__(
         self,
         *,
         placement: TopologyPlacement,
         collective_model: CollectiveModel,
-        workers: Sequence[Any] | None,
+        workers: Sequence[Any] | None = None,
+        groups: RankGroups | None = None,
         worker_id: int,
         rank_info: ParallelRankInfo,
         parallel_config: ParallelConfig,
@@ -129,75 +169,24 @@ class ParallelCommunicator:
     ) -> None:
         self.placement = placement
         self.collective_model = collective_model
-        self.workers = list(workers or [])
+        if groups is None:
+            groups = parallel_groups(workers or (), parallel_config).get(worker_id)
+        self.groups = groups or RankGroups((worker_id,), (worker_id,), None)
         self.worker_id = worker_id
         self.rank_info = rank_info
         self.parallel_config = parallel_config
         self.dtype = dtype
         self.stats = ParallelStats()
         self.collective_observer = None
-        self._group_cache: dict[str, tuple[int, ...]] = {}
-
-    # -- group discovery ------------------------------------------------------
-
-    def _ranks(self, kind: str) -> tuple[int, ...]:
-        cached = self._group_cache.get(kind)
-        if cached is not None and len(self.workers) > 0:
-            return cached
-        me = self.rank_info
-        config = self.parallel_config
-        if kind == "tp" and config.tensor_parallel_size == 1:
-            return (self.worker_id,)
-        local = next(
-            (worker for worker in self.workers if worker.id == self.worker_id), None
-        )
-        domains = {binding.domain for binding in getattr(local, "rank_bindings", ())}
-        my_ep_group = config.expert_parallel_group(me.dp_rank, me.tp_rank)
-        ids: list[int] = []
-        for worker in self.workers:
-            if getattr(local, "execution_domain", None) != getattr(
-                worker, "execution_domain", None
-            ):
-                continue
-            remote_domains = {
-                binding.domain for binding in getattr(worker, "rank_bindings", ())
-            }
-            if bool(domains) != bool(remote_domains) or (
-                domains and not domains.intersection(remote_domains)
-            ):
-                continue
-            dp = getattr(worker, "dp_rank", None)
-            tp = getattr(worker, "tp_rank", None)
-            pp = getattr(worker, "pp_rank", None)
-            if kind == "tp" and dp == me.dp_rank and pp == me.pp_rank:
-                ids.append(worker.id)
-            elif (
-                kind == "ep" and pp == me.pp_rank and dp is not None and tp is not None
-            ):
-                # Only ranks that share this rank's copy of the experts take
-                # part in dispatch/combine (per_dp: the replica's TP ranks;
-                # global: every rank of the stage).
-                if config.expert_parallel_group(dp, tp) == my_ep_group:
-                    ids.append(worker.id)
-            elif kind == "pp_next":
-                next_pp = me.pp_rank + 1
-                if dp == me.dp_rank and tp == me.tp_rank and pp == next_pp:
-                    ids.append(worker.id)
-        if self.worker_id not in ids and kind != "pp_next":
-            ids.append(self.worker_id)
-        result = tuple(sorted(set(ids)))
-        self._group_cache[kind] = result
-        return result
 
     def tp_group(self) -> tuple[int, ...]:
-        return self._ranks("tp")
+        return self.groups.tensor
 
     def ep_group(self) -> tuple[int, ...]:
-        return self._ranks("ep")
+        return self.groups.expert
 
     def pp_next_worker(self) -> int | None:
-        ids = self._ranks("pp_next")
-        return ids[0] if ids else None
+        return self.groups.next_stage
 
     def _link_type(self, worker_ids: Sequence[int]) -> str:
         return self.placement.level_name(self.placement.lowest_common_level(worker_ids))

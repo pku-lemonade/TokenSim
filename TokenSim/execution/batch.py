@@ -69,28 +69,6 @@ def _occupy(executor, stage, duration):
         trace.mark_submitted(stage.id)
     request = None
     try:
-        if getattr(executor, "costs", None) is not None:
-            keys = tuple(
-                f"worker:{i}"
-                for i in (stage.parallel_communicator.tp_group() or (stage.id,))
-            )
-            ready, start, end = yield from executor.queue.run(
-                keys,
-                duration,
-                (next(executor.submissions),),
-                on_start=(
-                    (
-                        lambda ready, started: trace.mark_started(
-                            stage.id, started, duration
-                        )
-                    )
-                    if trace
-                    else None
-                ),
-            )
-            if trace is not None:
-                trace.finish(stage.id, start, duration)
-            return
         if executor.resources is not None:
             resource = executor.resources.compute_slots[stage.id]
             request = resource.request()
@@ -112,9 +90,58 @@ def _occupy(executor, stage, duration):
         trace.finish(stage.id, env.now - duration, duration)
 
 
+def queued_forward(batch, tails):
+    """Schedule the same forward estimate at its physical resource boundaries."""
+    from TokenSim.latency.operator_table.forward_capture import ForwardCapture
+    from .queues import network_resources
+
+    executor = batch.executor
+    captures = batch.trace.forward_capture if batch.trace else executor.captures
+    for stage in batch.worker.forward_stages:
+        if stage.id not in captures:
+            captures[stage.id] = ForwardCapture(stage)
+        _, segments = captures[stage.id].estimate(batch.requests)
+        ranks = stage.parallel_communicator.tp_group()
+        for segment in segments:
+            details = segment.details
+            workers = details.get("participants", ranks)
+            keys = tuple(f"worker:{w}" for w in ranks)
+            category = segment.category
+            if category == "collective":
+                layout = executor.plan.topology.layout(workers)
+                if segment.operation == "send_recv":
+                    category = "transfer"
+                    keys = network_resources(executor, layout, workers[:1], workers[1:])
+                else:
+                    keys += network_resources(
+                        executor, layout, workers, workers, collective=True
+                    )
+            batch.layer = segment.layer
+            tails = yield from batch.interval(
+                segment.operation,
+                workers,
+                keys,
+                segment.seconds,
+                details.get("latency_source", segment.source),
+                details.get("match_type", segment.match),
+                tails,
+                details["tokens"],
+                category=category,
+                nbytes=details.get("payload_bytes"),
+                details=details,
+            )
+    return tails
+
+
 def _submit(executor, worker, phase, requests):
-    if phase.whole_forward and not (
-        phase is executor.plan.decode and executor.plan.local_handoff
+    if phase.whole_forward and (
+        executor.costs is None
+        or (
+            not executor.plan.uses_operations
+            and worker.parallel_config.tensor_parallel_size == 1
+            and worker.parallel_config.pipeline_parallel_size == 1
+            and not worker.parallel_config.enable_expert_parallel
+        )
     ):
         return (yield from _forward(executor, worker, requests))
     if executor.runtime_plan is not None:
@@ -129,16 +156,16 @@ def _submit(executor, worker, phase, requests):
 
 def execute_batch(executor, worker, requests):
     plan = executor.plan
-    if not plan.uses_operations:
-        return (yield from _forward(executor, worker, requests))
+    if plan.shared_batch:
+        return (yield from _submit(executor, worker, plan.prefill, requests))
+    # A phase change only splits a scheduled batch when placement changes.
+    # Recovery changes the query shape, never its owner.
     groups = {}
     for request in requests:
-        groups.setdefault((request.is_prefill, request.needs_recompute), []).append(
-            request
-        )
+        groups.setdefault(request.is_prefill, []).append(request)
     jobs = [
         _submit(executor, worker, plan.prefill if prefill else plan.decode, group)
-        for (prefill, _), group in groups.items()
+        for prefill, group in groups.items()
     ]
     if len(jobs) == 1:
         return (yield from jobs[0])

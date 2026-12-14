@@ -202,3 +202,52 @@ def resolve(deployment: Deployment, model: ModelSpec) -> Placement:
             (phase, name, expand(rows)) for (phase, name), rows in alternatives.items()
         ),
     )
+
+
+def physical_layers(deployment, placement):
+    """Intern aliases for execution while preserving the user's rules for inspection."""
+    if deployment.cluster is not None:
+        return placement.prefill, placement.decode
+    layouts = {}
+    names = {}
+    count = len(placement.prefill)
+    for name, pool in deployment.pools.items():
+        key = (
+            pool.devices,
+            pool.tp,
+            pool.dp,
+            pool.ep,
+            pool.expert_placement_strategy,
+            _stage_table(pool, count),
+        )
+        names[name] = layouts.setdefault(key, name)
+    templates = {}
+
+    def bind(layer):
+        if id(layer) in templates:
+            return templates[id(layer)]
+        result = []
+        assignments = {}
+        for binding in layer:
+            if binding.pool != names[binding.pool]:
+                binding = replace(
+                    binding, rule=replace(binding.rule, pool=names[binding.pool])
+                )
+            if binding.experts:
+                key = (binding.pool, binding.ranks)
+                if key in assignments:
+                    idx = assignments[key]
+                    earlier = result[idx]
+                    result[idx] = replace(
+                        earlier,
+                        experts=tuple(sorted(earlier.experts + binding.experts)),
+                    )
+                    continue
+                assignments[key] = len(result)
+            result.append(binding)
+        templates[id(layer)] = tuple(result)
+        return templates[id(layer)]
+
+    return tuple(bind(layer) for layer in placement.prefill), tuple(
+        bind(layer) for layer in placement.decode
+    )

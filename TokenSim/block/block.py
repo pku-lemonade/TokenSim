@@ -28,9 +28,12 @@ class PhysicalTokenBlock:
         self.cached = False
         self.last_accessed = 0
         self.content_epoch = 0
+        # A complete prompt page can also be resident in the owner's decode layout.
+        self.decode_layout: object | None = None
 
     def clear_cache_metadata(self) -> None:
         self.content_epoch += 1
+        self.decode_layout = None
         self.block_hash = None
         self.is_full = False
         self.cached = False

@@ -1,7 +1,7 @@
 """Capture the existing operator estimates while a worker plans a forward."""
 
 from TokenSim.config.cache_config import stage_layer_range
-from TokenSim.trace.composition import expand_composition
+from TokenSim.latency.operator_table.segments import expand_composition
 
 
 class ForwardCapture:
@@ -10,22 +10,19 @@ class ForwardCapture:
         self.communicator = worker.parallel_communicator
         self.captured = []
         self.communications = []
-        self.collecting = False
         self.backends = []
-        self.communicator.collective_observer = self._record_collective
         self._configure(self.backend)
 
     def _record_collective(self, kind, nbytes, duration, group, estimate):
-        if self.collecting:
-            self.communications.append(
-                dict(
-                    kind=kind,
-                    bytes=nbytes,
-                    seconds=duration,
-                    group=tuple(group),
-                    estimate=estimate,
-                )
+        self.communications.append(
+            dict(
+                kind=kind,
+                bytes=nbytes,
+                seconds=duration,
+                group=tuple(group),
+                estimate=estimate,
             )
+        )
 
     def _configure(self, current):
         self.backends.append(current)
@@ -56,15 +53,15 @@ class ForwardCapture:
         self.communications.clear()
         if self.backend.native_attention:
             self.backend.native_attention.trace_layer_costs.clear()
-        self.collecting = True
+        observer = self.communicator.collective_observer
+        self.communicator.collective_observer = self._record_collective
         try:
             duration = self.backend.estimate_step_latency(requests)
         finally:
-            self.collecting = False
+            self.communicator.collective_observer = observer
         return duration, sorted(self.captured, key=_segment_order)
 
     def close(self):
-        self.communicator.collective_observer = None
         for backend in self.backends:
             backend.trace_composition = None
             backend.trace_communication_start = None

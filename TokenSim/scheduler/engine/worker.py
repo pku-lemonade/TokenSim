@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import logging
 import simpy
 from TokenSim.config.config import (
-    CacheConfig,
     KVTransferConfig,
     ParallelConfig,
     ParallelRankInfo,
@@ -22,7 +21,6 @@ from TokenSim.latency.operator_table import collective_model_for
 from TokenSim.operator_data.coverage import MissingShapeReport
 from TokenSim.workload.request import Request
 from TokenSim.scheduler.core import (
-    DEFAULT_MAX_NUM_BATCHED_TOKENS,
     LLMDynamicScheduler,
     LLMPagedAttnScheduler,
     LLMStaticScheduler,
@@ -60,7 +58,6 @@ class LLMWorker(Worker):
         parallel_config: ParallelConfig | None = None,
         moe_config: MoEModelConfig | None = None,
         expert_placement: ExpertPlacement | None = None,
-        kv_cache_capacity_tokens_per_dp_rank: int | None = None,
         runtime_role: str | None = None,
         cache_config_override=None,
         block_manager=None,
@@ -107,69 +104,8 @@ class LLMWorker(Worker):
             config.mtp_acceptance_length,
             config.mtp_num_speculative_tokens,
         )
-        if (
-            self.model_spec.components is not None
-            and config.max_num_batched_tokens is None
-        ):
-            raise ConfigurationError(
-                "hybrid KV allocation requires a finite prefill token budget"
-            )
-        if (
-            config.runtime_memory_profile is not None
-            and cache_config_override is not None
-        ):
-            raise ConfigurationError(
-                "runtime memory profiles cannot replace an AF cache configuration"
-            )
-        if (
-            config.kv_cache_memory_bytes is not None
-            and cache_config_override is not None
-        ):
-            raise ConfigurationError(
-                "Physical KV byte budget requires ordinary serving workers"
-            )
-        plan = getattr(engine, "plan", None)
-        self.cache_config = cache_config_override or CacheConfig(
-            self.block_size,
-            self.device,
-            self.model_spec,
-            parallel_config=self.parallel_config,
-            rank_info=self.rank_info,
-            expert_placement=self.expert_placement,
-            usable_memory_fraction=config.gpu_memory_utilization,
-            kv_cache_memory_bytes=config.kv_cache_memory_bytes,
-            placement_budget=plan.budgets.get(self.device_index) if plan else None,
-            pipeline_layer_counts=(
-                plan.deployment.pools[self.name].layer_counts
-                if plan and plan.budgets
-                else None
-            ),
-            page_limit=(
-                plan.page_limits.get((self.name, self.dp_rank)) if plan else None
-            ),
-            max_num_batched_tokens=config.max_num_batched_tokens
-            or DEFAULT_MAX_NUM_BATCHED_TOKENS,
-            max_num_seqs=config.max_num_seqs,
-            kv_cache_capacity_tokens_per_dp_rank=kv_cache_capacity_tokens_per_dp_rank,
-            moe_execution=(
-                config.moe_execution
-                if config.moe_execution is not None
-                else {"backend": "generic"}
-            ),
-            attention_backend=config.attention_backend,
-            speculative_tokens=self.mtp_num_speculative_tokens,
-            runtime_memory_profile=config.runtime_memory_profile,
-            runtime_memory_context={
-                "operator_backend": worker_config.operator_backend
-                or config.operator_backend,
-                "mhc_backend": config.mhc_backend,
-                "batching": config.batching,
-                "dp_lockstep": config.dp_lockstep,
-                "dp_sync_interval": config.dp_sync_interval,
-                "kv_connector": kv_transfer_config.kv_connector,
-                "kv_connector_extra_config": kv_transfer_config.kv_connector_extra_config,
-            },
-        )
+        plan = engine.plan
+        self.cache_config = cache_config_override or plan.cache_configs[self.id]
         self.preempted_cnt = 0
         self.pending_connector_metadata: KVConnectorMetadata | None = None
 
@@ -195,7 +131,7 @@ class LLMWorker(Worker):
         self.parallel_communicator = ParallelCommunicator(
             placement=self.placement,
             collective_model=self.collective_model,
-            workers=self.engine.workers,
+            groups=plan.groups[self.id],
             worker_id=self.id,
             rank_info=self.rank_info,
             parallel_config=self.parallel_config,

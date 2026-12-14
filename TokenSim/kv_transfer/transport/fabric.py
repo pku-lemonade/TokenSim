@@ -181,18 +181,26 @@ class TopologyFabric:
         self.active = 0
 
     def transfer(self, source, target, bytes_):
-        from TokenSim.execution.operations import transfer_cost
+        from TokenSim.execution.queues import transfer_cost
 
         executor = self.engine.executor
         queue = executor.queue
         keys, estimate = transfer_cost(executor, source, target, bytes_)
         self.active += 1
         try:
-            _, start, end = yield from queue.run(
+            ready, start, end = yield from queue.run(
                 keys, estimate.latency_s, (next(executor.submissions),)
             )
             self.completed.append(
-                dict(source=source, target=target, bytes=bytes_, start=start, end=end)
+                dict(
+                    source=source,
+                    target=target,
+                    bytes=bytes_,
+                    ready=ready,
+                    start=start,
+                    end=end,
+                    resource_ids=keys,
+                )
             )
         finally:
             self.active -= 1

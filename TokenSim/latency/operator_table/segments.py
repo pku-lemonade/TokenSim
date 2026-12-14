@@ -5,7 +5,7 @@ import math
 
 from TokenSim.config.cache_config import stage_layer_range
 from TokenSim.errors import SimulationStateError
-from TokenSim.trace.work_shapes import attention_components, moe_key
+from TokenSim.latency.operator_table.work_shapes import attention_components, moe_key
 
 
 @dataclass(frozen=True)
@@ -189,6 +189,18 @@ def expand_composition(backend, values, communications):
     layer_specs = (
         model.layer_specs(include_mtp=False) if backend.native_attention else None
     )
+    # All layers governed by this estimate share the same request shapes.
+    attention_details = (
+        {}
+        if backend.native_attention
+        else dict(
+            query_context_lengths=tuple(
+                (req.query_tokens, req.num_computed_tokens + req.query_tokens)
+                for req in values["requests_list"]
+            ),
+            work_components=attention_components(backend, values["requests_list"]),
+        )
+    )
     for layer in layers:
         scalar("attention_norm", "attn_norm_us", layer)
         scalar("mhc_module", "mhc_us", layer)
@@ -218,15 +230,7 @@ def expand_composition(backend, values, communications):
                 "attention",
                 values["attention_us"],
                 layer,
-                details={
-                    "query_context_lengths": tuple(
-                        (req.query_tokens, req.num_computed_tokens + req.query_tokens)
-                        for req in values["requests_list"]
-                    ),
-                    "work_components": attention_components(
-                        backend, values["requests_list"]
-                    ),
-                },
+                details=attention_details,
             )
         for projection, us in outputs:
             add(
