@@ -8,7 +8,13 @@ from math import ceil
 
 from TokenSim.comm.resources import DomainScheduler
 from TokenSim.comm.collectives import CollectiveQuery
-from TokenSim.deployment.tensors import REDUCE, SHARDED, copies, kv_transfers
+from TokenSim.deployment.tensors import (
+    REDUCE,
+    SHARDED,
+    copies,
+    kv_transfers,
+    projection_transfers,
+)
 from TokenSim.hardware.device import dtype_bytes
 from TokenSim.latency.operations import PlacementCosts
 from TokenSim.trace.events import TraceEvent
@@ -226,13 +232,23 @@ class Batch:
             if key in self.arrivals:
                 dependencies.extend(self.arrivals[key])
                 continue
-            transfers = copies(
-                value.workers,
-                workers,
-                nbytes,
-                src_sharded=value.name in SHARDED,
-                dst_sharded=sharded,
-            )
+            if value.name == "qkv_proj":
+                transfers = projection_transfers(
+                    self.model,
+                    self.layer,
+                    value.workers,
+                    workers,
+                    payload_rows,
+                    self.bytes,
+                )
+            else:
+                transfers = copies(
+                    value.workers,
+                    workers,
+                    nbytes,
+                    src_sharded=value.name in SHARDED,
+                    dst_sharded=sharded,
+                )
             if transfers:
                 completed = transfers_by_value[key] = []
                 jobs.extend(

@@ -9,10 +9,10 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.scheduler.routing.policies import replica_key
 
 
-def validate_layouts(cluster, workers, model, parallel, config, kv_transfer):
+def validate_layouts(plan, model, parallel, config, kv_transfer):
     if parallel.enable_expert_parallel and not model.is_moe:
         raise ConfigurationError("enable_expert_parallel requires a MoE model config")
-    for worker in workers:
+    for worker in plan.workers:
         effective = worker.parallel_config or parallel
         settings = resolve_worker_config(config, worker.simulation_overrides)
         if effective.enable_expert_parallel and not model.is_moe:
@@ -29,22 +29,26 @@ def validate_layouts(cluster, workers, model, parallel, config, kv_transfer):
                 "paged-attn and multiple synchronized DP ranks"
             )
         if effective.pipeline_parallel_size > 1:
-            if cluster.af.enabled:
+            if plan.rank_layout is not None:
                 raise ConfigurationError(
                     "The ordinary worker layout in an AF cluster requires PP1; "
                     "configure AF pipeline stages on their AF execution domains"
                 )
             connector = worker.kv_transfer or kv_transfer
-            if (
-                settings.dp_lockstep
-                or model.components is not None
-                or worker.role not in {None, "hybrid"}
-                or set(worker.capabilities) & {"prefill", "decode_full"}
-                != {"prefill", "decode_full"}
-                or connector.kv_connector != "NoopConnector"
-            ):
+            mapped = plan.deployment.cluster is None and plan.disaggregated
+            hybrid = worker.role in {None, "hybrid"} and {
+                "prefill",
+                "decode_full",
+            }.issubset(worker.capabilities)
+            supported = (
+                mapped
+                and connector.kv_connector in {"NoopConnector", "P2PConnector"}
+                or hybrid
+                and connector.kv_connector == "NoopConnector"
+            )
+            if settings.dp_lockstep or model.components is not None or not supported:
                 raise ConfigurationError(
-                    "Ordinary PP requires hybrid workers, uniform KV without offload, "
+                    "Ordinary PP requires hybrid workers or mapped P/D, uniform KV without offload, "
                     "and independent DP steps"
                 )
 

@@ -86,8 +86,7 @@ class LLMEngine(Worker):
         worker_configs = self.plan.workers
         self.rank_layout = self.plan.rank_layout
         validate_layouts(
-            cluster_config,
-            worker_configs,
+            self.plan,
             model_spec,
             self.parallel_config,
             config,
@@ -264,7 +263,7 @@ class LLMEngine(Worker):
                 continue
             pool.reset_stats()
 
-    def validate_request_capacity(self, requests: list[Request]) -> None:
+    def validate_request_capacity(self, requests) -> None:
         validate_request_capacity(self, requests)
 
     def _build_worker_pool(self, workers, pool_cls):

@@ -6,6 +6,7 @@ from math import ceil
 from functools import cached_property
 
 from TokenSim.config.cache_config import local_kv_heads
+from TokenSim.deployment.tensors import projection_widths
 from TokenSim.errors import ConfigurationError
 from TokenSim.latency import effective_fallback
 from TokenSim.latency.base import is_decode_step
@@ -20,6 +21,7 @@ class OperationCosts(OperatorQueries):
 
     def __init__(self, model, geometry, window, tp, resolver):
         self.resolver = resolver
+        self.geometry = geometry
         self.model = replace(
             model,
             attention_windows=(),
@@ -78,12 +80,7 @@ class OperationCosts(OperatorQueries):
             return us + self._attention_decode_batch(decode), "attention"
         if name == "qkv_proj":
             h = model.head_dim
-            q = self.heads_local * h
-            kv = (
-                model.kv_dim // tp
-                if model.kv_cache_dim is not None
-                else self.kv_heads_local * h
-            )
+            q, kv = projection_widths(model, self.geometry, tp)
             us = self.gemm(
                 rows,
                 q + (1 if model.k_eq_v else 2) * kv,

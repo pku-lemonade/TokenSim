@@ -113,22 +113,40 @@ class Budget:
     available: int
 
 
-def _weights(binding, pool):
+def projection_widths(model, geometry, tp):
+    """Size the local query and one KV projection, including replicated heads."""
+    query = model.num_attention_heads // tp * geometry.head_dim
+    kv = (
+        model.kv_cache_dim // tp
+        if model.kv_cache_dim is not None
+        else local_kv_heads(geometry.num_key_value_heads, tp) * geometry.head_dim
+    )
+    return query, kv
+
+
+def _weights(binding, pool, width):
     op = binding.operation
     for weight in op.weights:
         elements = weight.elements
         shards = pool.tp
         if op.name == "routed_experts":
-            elements = elements // weight.shape[0] * len(binding.experts)
+            elements //= weight.shape[0]
             if pool.ep > 1:
                 shards = 1
-        if (
+        if weight.name == "qkv_proj":
+            elements = width * weight.shape[1]
+            # The projection has already been partitioned by local head count.
+            shards = 1
+        elif (
             op.name == "router"
             or weight.name.endswith("norm")
             or len(weight.shape) == 1
         ):
             shards = 1
-        yield weight.name, ceil(elements / shards * dtype_bytes(weight.dtype))
+        partition = pool.tp if weight.name == "qkv_proj" else shards
+        yield weight.name, partition, ceil(
+            elements / shards * dtype_bytes(weight.dtype)
+        )
 
 
 def kv_width(model, binding, tp):
@@ -158,8 +176,12 @@ def budgets(model, deployment, phases, hardware, config):
             for b in group:
                 pool = deployment.pools[b.pool]
                 op = b.operation
-                tensors = tuple(_weights(b, pool))
                 width = ceil(op.width / pool.tp) if op.name in SHARDED else op.width
+                if op.name == "qkv_proj":
+                    geometry = model.attention_geometry(layer)
+                    q, kv = projection_widths(model, geometry, pool.tp)
+                    width = q + geometry.kv_projections * kv
+                tensors = tuple(_weights(b, pool, width))
                 if op.name == "gate_proj" and any(
                     x.operation.name == "up_proj" and x.pool == b.pool for x in group
                 ):
@@ -171,15 +193,11 @@ def budgets(model, deployment, phases, hardware, config):
                 else:
                     tokens = rows
                 for rank, device in zip(b.ranks, b.devices):
-                    for name, amount in tensors:
-                        key = (
-                            None if name in ("embedding", "lm_head") else layer,
-                            name,
-                            b.experts,
-                            pool.tp,
-                            rank % pool.tp,
-                        )
-                        weights[device][key] = amount
+                    for name, partitions, amount in tensors:
+                        index = None if name in ("embedding", "lm_head") else layer
+                        for expert in b.experts or (None,):
+                            key = (index, name, expert, partitions, rank % partitions)
+                            weights[device][key] = amount
                     # Input and output buffers coexist until dependent data is consumed.
                     scratch[device] = max(
                         scratch[device],
@@ -221,6 +239,41 @@ def budgets(model, deployment, phases, hardware, config):
     return result, limits
 
 
+def _head_copies(totals, sources, targets, heads, per_head):
+    """Copy each missing head from one replica and reuse local replicas."""
+    local = local_kv_heads(heads, len(targets))
+    replicas = max(1, len(sources) // heads)
+    for i, target in enumerate(targets):
+        begin = i * heads // len(targets)
+        for head in range(begin, begin + local):
+            start = head * len(sources) // heads
+            if target in sources[start : start + replicas]:
+                continue
+            source = sources[start + i % replicas]
+            totals[source, target] += per_head
+
+
+def projection_transfers(model, layer, sources, targets, rows, element_bytes):
+    """Q heads are sharded independently of the replicated K and V heads."""
+    if sources == targets:
+        return ()
+    geometry = model.attention_geometry(layer)
+    q, kv = projection_widths(model, geometry, 1)
+    heads = geometry.num_key_value_heads
+    if model.kv_cache_dim is not None or heads >= max(len(sources), len(targets)):
+        total = ceil(rows * (q + geometry.kv_projections * kv) * element_bytes)
+        return copies(sources, targets, total, src_sharded=True, dst_sharded=True)
+    totals = defaultdict(int)
+    query_bytes = ceil(rows * q * element_bytes)
+    for copy in copies(
+        sources, targets, query_bytes, src_sharded=True, dst_sharded=True
+    ):
+        totals[copy.source, copy.target] += copy.nbytes
+    per_head = ceil(rows * (kv // heads) * geometry.kv_projections * element_bytes)
+    _head_copies(totals, sources, targets, heads, per_head)
+    return tuple(Copy(src, dst, size) for (src, dst), size in totals.items())
+
+
 def kv_transfers(plan, model, source_replica, target_replica, tokens):
     """Group KV head copies by physical endpoints, across pipeline stages."""
     totals = defaultdict(int)
@@ -257,14 +310,5 @@ def kv_transfers(plan, model, source_replica, target_replica, tokens):
         per_head = ceil(
             tokens * 2 * geometry.head_dim * dtype_bytes(model.kv_cache_dtype)
         )
-        local = local_kv_heads(heads, len(targets))
-        for i, target in enumerate(targets):
-            begin = i * heads // len(targets)
-            for head in range(begin, begin + local):
-                source_rank = head * len(sources) // heads
-                if len(sources) > heads:
-                    source_rank += i % (len(sources) // heads)
-                source = sources[source_rank]
-                if source != target:
-                    totals[source, target] += per_head
+        _head_copies(totals, sources, targets, heads, per_head)
     return tuple(Copy(src, dst, size) for (src, dst), size in totals.items())

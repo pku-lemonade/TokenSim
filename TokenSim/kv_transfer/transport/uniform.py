@@ -192,7 +192,7 @@ def build_pd_handoff(engine, kv_config):
     if (
         specification is None
         and _mapped(engine)
-        and kv_config.kv_connector == "NoopConnector"
+        and kv_config.kv_connector in {"NoopConnector", "P2PConnector"}
     ):
         # Use physical links unless the user configured a bandwidth-sharing fabric.
         return PDHandoff(engine, None)

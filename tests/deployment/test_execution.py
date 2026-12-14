@@ -282,3 +282,63 @@ class ExecutionTest(TestCase):
         invalid = layout(dict(default="g", qkv_proj="f"), **pools)
         with self.assertRaises(ConfigurationError):
             compile_plan(self.model, invalid, hardware=self.hardware)
+
+    def test_partial_expert_migration_reuses_resident_weights(self):
+        model = self.hardware.model("moe-toy")
+
+        def compile_expert(phase):
+            rule = dict(expert=0, pool="remote")
+            if phase:
+                rule["phase"] = phase
+            dep = layout(dict(default="local", rules=[rule]))
+            return compile_plan(model, dep, hardware=self.hardware).budgets
+
+        both = compile_expert(None)
+        decode = compile_expert("decode")
+        # Two layers with a gate, up, and down matrix for the selected expert.
+        expert_bytes = 2 * 3 * 128 * 64 * 2
+        self.assertEqual(both[1].weights, expert_bytes)
+        self.assertEqual(decode[1].weights, expert_bytes)
+        self.assertEqual(decode[0].weights, both[0].weights + expert_bytes)
+
+    def test_replicated_projection_weights_and_transfers(self):
+        model = replace(self.model, num_key_value_heads=1)
+        dep = layout(
+            dict(default="main", qkv_proj="projection"),
+            main=dict(devices=[0, 1], tp=2),
+            projection=dict(devices=[2, 3], tp=2),
+        )
+        engine, events = self.simulate(dep, model=model)
+        width = (16 + 1 + 1) * 128
+        for device in (2, 3):
+            self.assertEqual(engine.plan.budgets[device].weights, 32 * width * 4096 * 2)
+        payloads = [
+            event
+            for event in events
+            if event["event_type"] == "transfer" and event["worker_id"] in {2, 3}
+        ]
+        self.assertEqual(len(payloads), 2 * 2 * 32)
+        for event in payloads:
+            self.assertEqual(event["payload_bytes"], event["token_count"] * width * 2)
+
+    def test_mapped_pipeline_and_explicit_peer_transfer(self):
+        from TokenSim.config.kv_transfer_config import KVTransferConfig
+
+        for parallelism in ("pp", "tp"):
+            with self.subTest(parallelism=parallelism):
+                dep = layout(
+                    dict(default="prompt", decode="token"),
+                    prompt=dict(devices=[0, 1], **{parallelism: 2}),
+                    token=dict(devices=[2, 3], **{parallelism: 2}),
+                )
+                engine, _ = self.simulate(
+                    dep, kv_transfer=KVTransferConfig(kv_connector="P2PConnector")
+                )
+                transfer = engine.result.pd_transport
+                flows = transfer["network"]["completed"]
+                self.assertEqual(
+                    [(f["source"], f["target"], f["bytes"]) for f in flows],
+                    [(0, 2, 1 << 20), (1, 3, 1 << 20)],
+                )
+                self.assertEqual(transfer["receiver_reserved_pages"], 0)
+                self.assertEqual(transfer["pinned_source_pages"], 0)
