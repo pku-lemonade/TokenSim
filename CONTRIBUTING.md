@@ -17,6 +17,8 @@ git config --local core.hooksPath .githooks
 - Keep changes focused and split large files by responsibility.
 - Search existing code, helpers, configuration, and tests before implementing changes.
 - Reuse or extend existing logic, avoid redundant abstractions, and prefer composition or functions over new mixins.
+- Call the implementation directly when a wrapper only forwards its arguments.
+  Keep wrappers that provide a public API, translate errors, or let subclasses change behavior.
 - Keep configuration and validation, simulation, latency estimation, and export in their own modules.
 - Keep functions focused, name them descriptively, and pass only the inputs they need.
 - Use keywords for easily confused arguments and separate orchestration from computation.
@@ -74,18 +76,20 @@ An error or a failed tool returns a nonzero exit status.
 | TS104 | Literal module names passed to dynamic import functions | Error |
 | TS105 | Type checking blocks after definitions or before remaining runtime imports | Error |
 | TS201, TS202 | Functions over 100 lines and classes with a `Mixin` suffix | Review |
+| TS203 | Functions that return a local import or the result of a single call with unchanged arguments | Review |
 
 For a deferred import, put a reason directly above the import group and mark each import with `# noqa: PLC0415`.
 The checker ignores other lint suppressions.
 Use `optional` for packages listed in `optional-imports`, `initialization` for required project initialization order, or `startup` with a measured cost in milliseconds or seconds.
-For example, a binary trace writer can load its optional dependency on demand.
+Import an optional package directly where it is used.
+Avoid helpers that only return the imported module.
 
 ```python
-def require_msgpack():
+def pack_event(event):
     # deferred optional: Only binary traces need the trace extra.
     import msgpack  # noqa: PLC0415
 
-    return msgpack
+    return msgpack.packb(event, use_bin_type=True)
 ```
 
 Before committing, sort imports and apply the pinned Black formatter to the files you changed.

@@ -448,7 +448,7 @@ class Request:
             ):
                 self.status = RequestStatus.FINISHED_LENGTH_CAPPED
             self.completed_at = env.now
-            request_time = self.complete_timing()
+            request_time = RequestTime.capture(self)
             if self.record_timing and timing_recorder is not None:
                 timing_recorder.record_request(request_time)
             if (
@@ -486,6 +486,3 @@ class Request:
         self.recomputed_tokens_total += self.recompute_tokens
         self.recompute_service_time += latency
         self.recompute_tokens = 0
-
-    def complete_timing(self) -> RequestTime:
-        return RequestTime.capture(self)

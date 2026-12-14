@@ -276,8 +276,49 @@ class Deployment:
 
     @classmethod
     def from_cluster(cls, cluster: ClusterConfig) -> Deployment:
-        """Keep the original settings for transport, memory and protocol behavior."""
-        return _normalize(cluster)
+        """Preserve cluster settings and keep worker IDs distinct from topology slots."""
+        workers = cluster.workers()
+        if not workers:
+            raise ConfigurationError("a deployment requires at least one worker")
+        device_types = tuple(w.hardware for w in workers)
+        networks = {w.nettype for w in workers}
+        hardware = Hardware(
+            device=device_types[0] if len(set(device_types)) == 1 else device_types,
+            count=len(workers),
+            topology=cluster.topology,
+            network=next(iter(networks)) if len(networks) == 1 else None,
+        )
+        pools, rules = {}, []
+        complete = {}
+        for phase, capability in (("prefill", "prefill"), ("decode", "decode_full")):
+            if phase == "decode" and cluster.af.enabled:
+                continue
+            groups = {}
+            for index, worker in enumerate(workers):
+                if capability in worker.capabilities:
+                    groups.setdefault(worker.execution_domain or phase, []).append(
+                        index
+                    )
+            names = []
+            for name, group in groups.items():
+                indices = tuple(group)
+                if indices not in complete:
+                    complete[indices] = _complete_pool(cluster, workers, name, indices)
+                pool = complete[indices]
+                pools[pool.name] = pool
+                names.append(pool.name)
+            if names:
+                rules.append(Rule(names[0], phase, alternatives=tuple(names[1:])))
+        if cluster.af.enabled:
+            devices = {w.physical_worker_ref.identity: i for i, w in enumerate(workers)}
+            attention, ffn = cluster.af_domains
+            for domain in (attention, ffn):
+                if domain.name in pools:
+                    raise ConfigurationError(f"duplicate pool {domain.name!r}")
+                pools[domain.name] = _domain_pool(domain, devices)
+            rules.append(Rule(attention.name, "decode"))
+            rules.append(Rule(ffn.name, "decode", "ffn"))
+        return cls(hardware, pools, tuple(rules), cluster)
 
     def resolve(self, model: ModelSpec) -> Placement:
         return resolve(self, model)
@@ -329,47 +370,3 @@ def _domain_pool(domain, devices):
         expert_ranks=tuple(item.ep_rank for item in mappings),
         expert_placement_strategy=layout.expert_placement_strategy,
     )
-
-
-def _normalize(cluster: ClusterConfig) -> Deployment:
-    """Keep physical worker IDs distinct from network topology slot numbers."""
-    workers = cluster.workers()
-    if not workers:
-        raise ConfigurationError("a deployment requires at least one worker")
-    device_types = tuple(w.hardware for w in workers)
-    networks = {w.nettype for w in workers}
-    hardware = Hardware(
-        device=device_types[0] if len(set(device_types)) == 1 else device_types,
-        count=len(workers),
-        topology=cluster.topology,
-        network=next(iter(networks)) if len(networks) == 1 else None,
-    )
-    pools, rules = {}, []
-    complete = {}
-    for phase, capability in (("prefill", "prefill"), ("decode", "decode_full")):
-        if phase == "decode" and cluster.af.enabled:
-            continue
-        groups = {}
-        for index, worker in enumerate(workers):
-            if capability in worker.capabilities:
-                groups.setdefault(worker.execution_domain or phase, []).append(index)
-        names = []
-        for name, group in groups.items():
-            indices = tuple(group)
-            if indices not in complete:
-                complete[indices] = _complete_pool(cluster, workers, name, indices)
-            pool = complete[indices]
-            pools[pool.name] = pool
-            names.append(pool.name)
-        if names:
-            rules.append(Rule(names[0], phase, alternatives=tuple(names[1:])))
-    if cluster.af.enabled:
-        devices = {w.physical_worker_ref.identity: i for i, w in enumerate(workers)}
-        attention, ffn = cluster.af_domains
-        for domain in (attention, ffn):
-            if domain.name in pools:
-                raise ConfigurationError(f"duplicate pool {domain.name!r}")
-            pools[domain.name] = _domain_pool(domain, devices)
-        rules.append(Rule(attention.name, "decode"))
-        rules.append(Rule(ffn.name, "decode", "ffn"))
-    return Deployment(hardware, pools, tuple(rules), cluster)

@@ -32,6 +32,40 @@ class SourceChecks(unittest.TestCase):
             {("TS201", "review"), ("TS202", "review")},
         )
 
+    def test_forwarding_candidates_only_trigger_review(self):
+        for source in (
+            "def load():\n    import torch\n    return torch",
+            "def load():\n    from pkg import backend as b\n    return b",
+            "def relay(x, *args, mode, **kw): return run(x, *args, mode=mode, **kw)",
+            "async def relay(x): return await run(x)",
+            "class C:\n    def profile(self): return self.store.describe()",
+            "class C:\n    def timing(self): return Time.capture(self)",
+            "class C:\n    @staticmethod\n    def rank(x): return Selector.rank(x)",
+            "class C:\n    @classmethod\n    def build(cls, x):\n"
+            '        """Build a cluster."""\n        return normalize(x)',
+        ):
+            with self.subTest(source=source):
+                issues = self.findings({"x.py": source})
+                self.assertEqual(
+                    [(i.code, i.severity) for i in issues], [("TS203", "review")]
+                )
+
+    def test_forwarding_review_skips_added_behavior(self):
+        for source in (
+            "def load():\n    import torch\n    return torch.float32",
+            "def load():\n    try: import torch\n"
+            "    except ImportError: return None\n    return torch",
+            "def relay(x): return run(x + 1)",
+            "def relay(x, y): return run(y, x)",
+            "def relay(x=1): return run(x)",
+            "def relay(x): return select().run(x)",
+            "@cache\ndef relay(x): return run(x)",
+            "class C:\n    @classmethod\n    def build(cls, x): return cls(x)",
+            "class C:\n    def enqueue(self, req): self.waiting.append(req)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.findings({"x.py": source}), [])
+
     def test_cross_package_exports(self):
         files = {
             "pkg/api.py": "from .impl import Model\n",

@@ -169,6 +169,55 @@ def type_imports(path, tree):
             )
 
 
+def forwarding_target(node):
+    """Find direct returns of a local import or a call with unchanged inputs."""
+    if (node.name.startswith("__") and node.name.endswith("__")) or any(
+        not isinstance(d, ast.Name) or d.id not in {"classmethod", "staticmethod"}
+        for d in node.decorator_list
+    ):
+        return None
+    body = (
+        node.body[1:] if ast.get_docstring(node, clean=False) is not None else node.body
+    )
+    if not body or not isinstance(body[-1], ast.Return):
+        return None
+    value = body[-1].value
+    if len(body) == 2 and isinstance(body[0], (ast.Import, ast.ImportFrom)):
+        if len(body[0].names) == 1 and isinstance(value, ast.Name):
+            alias = body[0].names[0]
+            if value.id == (alias.asname or alias.name.partition(".")[0]):
+                return ast.unparse(body[0])
+        return None
+
+    if isinstance(value, ast.Await):
+        value = value.value
+    if len(body) != 1 or not isinstance(value, ast.Call):
+        return None
+    if isinstance(value.func, ast.Name) and value.func.id in {"self", "cls"}:
+        return None
+    receiver = value.func
+    while isinstance(receiver, ast.Attribute):
+        receiver = receiver.value
+    if not isinstance(receiver, ast.Name):
+        return None
+
+    args = node.args
+    if args.defaults or any(args.kw_defaults):
+        return None
+    expected = [a.arg for a in args.posonlyargs + args.args]
+    if args.vararg:
+        expected.append("*" + args.vararg.arg)
+    expected.extend(f"{a.arg}={a.arg}" for a in args.kwonlyargs)
+    if args.kwarg:
+        expected.append("**" + args.kwarg.arg)
+    actual = [ast.unparse(arg) for arg in (*value.args, *value.keywords)]
+    if actual == expected or (
+        expected and expected[0] in {"self", "cls"} and actual == expected[1:]
+    ):
+        return ast.unparse(value.func)
+    return None
+
+
 def source_findings(path, tree, review_lines):
     yield from type_imports(path, tree)
     loaders = {"__import__"}
@@ -191,6 +240,14 @@ def source_findings(path, tree, review_lines):
                     node.lineno,
                     "TS201",
                     f"{node.name} spans {count} lines. Review its responsibilities.",
+                    "review",
+                )
+            if target := forwarding_target(node):
+                yield Finding(
+                    str(path),
+                    node.lineno,
+                    "TS203",
+                    f"Review whether {node.name} needs a separate interface for {target}.",
                     "review",
                 )
         elif isinstance(node, ast.ClassDef) and node.name.endswith("Mixin"):

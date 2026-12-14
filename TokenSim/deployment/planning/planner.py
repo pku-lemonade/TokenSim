@@ -28,6 +28,15 @@ if TYPE_CHECKING:
     from TokenSim.deployment.layout.plan import RankLayout
 
 
+def _instance_dp_rank(instance: LogicalInstanceConfig) -> int:
+    ranks = {mapping.dp_rank for mapping in instance.rank_mapping}
+    if len(ranks) != 1:
+        raise ConfigurationError(
+            f"logical instance {instance.name!r} must represent one DP replica"
+        )
+    return next(iter(ranks))
+
+
 class GlobalRoundRobinReplicaSelector:
     def __init__(self) -> None:
         self._cursors: dict[str, int] = {}
@@ -39,36 +48,23 @@ class GlobalRoundRobinReplicaSelector:
         self._cursors[key] = cursor + 1
         return replicas[cursor % len(replicas)]
 
-    @classmethod
+    @staticmethod
     def ordered_replicas(
-        cls, domain: ExecutionDomainConfig
+        domain: ExecutionDomainConfig,
     ) -> tuple[LogicalInstanceConfig, ...]:
-        replicas = tuple(
-            sorted(
-                domain.logical_instances,
-                key=lambda item: (cls._instance_dp_rank(item), item.name),
-            )
-        )
+        replicas = domain.logical_instances
         if not replicas:
             raise ConfigurationError(
                 f"execution domain {domain.name!r} has no DP replicas"
             )
-        dp_ranks = [cls._instance_dp_rank(instance) for instance in replicas]
-        if len(dp_ranks) != len(set(dp_ranks)):
+        dp_ranks = [_instance_dp_rank(instance) for instance in replicas]
+        by_rank = dict(zip(dp_ranks, replicas, strict=True))
+        if len(by_rank) != len(replicas):
             raise ConfigurationError(
                 f"execution domain {domain.name!r} has duplicate DP replica ranks "
-                f"{dp_ranks}"
+                f"{sorted(dp_ranks)}"
             )
-        return replicas
-
-    @staticmethod
-    def _instance_dp_rank(instance: LogicalInstanceConfig) -> int:
-        ranks = {mapping.dp_rank for mapping in instance.rank_mapping}
-        if len(ranks) != 1:
-            raise ConfigurationError(
-                f"logical instance {instance.name!r} must represent one DP replica"
-            )
-        return next(iter(ranks))
+        return tuple(by_rank[rank] for rank in sorted(by_rank))
 
 
 @dataclass(frozen=True)
@@ -189,10 +185,10 @@ class ParallelExecutionPlanner(
         return MicrobatchPlacement(
             a_domain=a_domain.name,
             a_instance=a_instance.name,
-            a_dp_rank=self.instance_dp_rank(a_instance),
+            a_dp_rank=_instance_dp_rank(a_instance),
             f_domain=f_domain.name,
             f_instance=f_instance.name,
-            f_dp_rank=self.instance_dp_rank(f_instance),
+            f_dp_rank=_instance_dp_rank(f_instance),
             expert_placement=self._expert_placement_view(f_domain, f_instance),
         )
 
@@ -261,10 +257,6 @@ class ParallelExecutionPlanner(
             f"execution domain {domain.name!r} has no logical instance mapped to "
             f"physical worker {physical_identity!r}"
         )
-
-    @staticmethod
-    def instance_dp_rank(instance: LogicalInstanceConfig) -> int:
-        return GlobalRoundRobinReplicaSelector._instance_dp_rank(instance)
 
     def _build_native_moe_tail(
         self,

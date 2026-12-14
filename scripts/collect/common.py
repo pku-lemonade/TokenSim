@@ -22,22 +22,17 @@ TORCH_DTYPES = {
 }
 
 
-def require_torch():
+def torch_dtype(name: str):
     # deferred optional: GPU collection requires PyTorch.
     import torch  # noqa: PLC0415
-
-    return torch
-
-
-def torch_dtype(name: str):
-    torch = require_torch()
 
     return getattr(torch, TORCH_DTYPES[name])
 
 
 def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> float:
     """Median wall time of ``fn`` in microseconds, measured with CUDA events."""
-    torch = require_torch()
+    # deferred optional: GPU collection requires PyTorch.
+    import torch  # noqa: PLC0415
 
     for _ in range(warmup):
         fn()
@@ -55,7 +50,8 @@ def time_kernel(fn: Callable[[], Any], *, warmup: int = 5, iters: int = 20) -> f
 
 
 def environment_record() -> dict[str, str]:
-    torch = require_torch()
+    # deferred optional: GPU collection requires PyTorch.
+    import torch  # noqa: PLC0415
 
     record = {
         "device_name": torch.cuda.get_device_name(0),

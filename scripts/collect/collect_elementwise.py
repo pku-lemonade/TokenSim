@@ -22,13 +22,7 @@ import argparse
 import datetime as _dt
 from pathlib import Path
 
-from common import (
-    environment_record,
-    manifest_keys,
-    require_torch,
-    time_kernel,
-    torch_dtype,
-)
+from common import environment_record, manifest_keys, time_kernel, torch_dtype
 
 from TokenSim.operator_data.generator import merge_packages
 from TokenSim.operator_data.package import (
@@ -39,7 +33,8 @@ from TokenSim.operator_data.package import (
 
 
 def _eager_ops(x, y, w, cos, sin, h, dtype, op):
-    torch = require_torch()
+    # deferred optional: GPU collection requires PyTorch.
+    import torch  # noqa: PLC0415
 
     if op == "rmsnorm":
         return (
@@ -66,9 +61,8 @@ def _vllm_ops(x, y, w, cos, sin, h, dtype, op):
         # fused_add_rms_norm includes RMSNorm, which the compositor prices
         # separately. It cannot supply the primitive residual_add table row.
         return None
-    torch = require_torch()
-
-    # deferred optional: Only vLLM collection needs this backend.
+    # deferred optional: The fused kernels require both PyTorch and vLLM.
+    import torch  # noqa: PLC0415
     from vllm import _custom_ops as ops  # noqa: PLC0415
 
     out = torch.empty_like(x)
@@ -115,7 +109,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    torch = require_torch()
+    # deferred optional: Keep --help available without PyTorch.
+    import torch  # noqa: PLC0415
 
     env = environment_record()
     build = _vllm_ops if args.kernel == "vllm" else _eager_ops
