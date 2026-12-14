@@ -2,71 +2,40 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from typing import List, Any
-from TokenSim.results import MetricData
-from TokenSim.llm.llm_request import LLMTime, Request
-from .stats import (
-    get_prefix_reuse_stats,
-    get_connector_stats,
-    get_parallel_stats,
-    get_latency_stats,
-    analytical_share_by_table,
-    get_moe_stats,
-    get_mooncake_stats,
-)
-
+from typing import Any
+from TokenSim.results import LLMResult, MetricData
+from TokenSim.llm.llm_request import LLMTime
+from .stats import analytical_share_by_table
 from .request_metrics import RequestLatencies
-
-if TYPE_CHECKING:
-    from TokenSim.llm.llm_engine import LLMEngine
 
 
 def print_all_stats(
     g_time: LLMTime,
-    requests: list[Request],
-    engine: LLMEngine,
-    duration: float,
-    request_count: int,
-    prefill_lens: list[int],
-    slo: dict[str, Any] | None = None,
+    samples: RequestLatencies,
+    result: LLMResult,
+    stats: dict[str, Any],
 ):
-    samples = RequestLatencies.finished(requests)
-    prefill_latency = [sample.first_token for sample in samples]
-    decode_latency = [sample.tpot for sample in samples if sample.tpot is not None]
-    request_time = MetricData.from_list([sample.end_to_end for sample in samples])
-    prefill_time = MetricData.from_list(prefill_latency)
-    decode_time = MetricData.from_list(decode_latency)
-    decode_max_time = MetricData.from_list(
-        [sample.max_gap for sample in samples if sample.max_gap is not None]
-    )
-    prefill_idle_time = MetricData.from_list(g_time.prefill_idle)
-    decode_idle_time = MetricData.from_list(g_time.decode_idle)
-
-    # Print timing metrics.
+    """Report the same observation window and aggregates used for JSON."""
     print_metrics(
-        request_time,
-        prefill_time,
-        decode_time,
-        decode_max_time,
-        prefill_idle_time,
-        decode_idle_time,
+        result.request_time,
+        result.prefill_time,
+        result.decode_time,
+        MetricData.from_list(
+            [r.decode_time_max for r in samples.completed if r.generation_idx > 1]
+        ),
+        MetricData.from_list(g_time.prefill_idle),
+        MetricData.from_list(g_time.decode_idle),
     )
-    # Print latency statistics.
-    print_latency_stats(prefill_latency, decode_latency)
-    # Print throughput statistics.
-    print_throughput_stats(
-        duration, request_count, [r.generation_idx for r in requests]
-    )
-    print(f"Total preemptions: {sum([wkr.preempted_cnt for wkr in engine.workers])}")
-    print_prefix_reuse_stats(requests)
-    print_connector_stats(engine)
-    print_mooncake_stats(engine)
-    print_parallel_stats(engine)
-    print_moe_stats(engine)
-    print_operator_latency_stats(engine)
-    print_slo_stats(slo)
+    print_latency_stats(samples.first_token, [t for t in samples.tpot if t is not None])
+    print_throughput_stats(result)
+    print(f"Total preemptions: {result.preemption_count}")
+    print_prefix_reuse_stats(stats)
+    print_connector_stats(stats)
+    print_mooncake_stats(stats)
+    print_parallel_stats(stats)
+    print_moe_stats(stats)
+    print_operator_latency_stats(stats)
+    print_slo_stats(result.slo)
 
 
 def print_metrics(
@@ -95,7 +64,7 @@ def print_metrics(
     print(f"{decode_idle_time=}")
 
 
-def print_latency_stats(prefill_latency: List[float], decode_latency: List[float]):
+def print_latency_stats(prefill_latency: list[float], decode_latency: list[float]):
     for phase, values in (("prefill", prefill_latency), ("decode", decode_latency)):
         if values:
             print(f"Average {phase} latency: {sum(values) / len(values)}")
@@ -103,15 +72,14 @@ def print_latency_stats(prefill_latency: List[float], decode_latency: List[float
             print(f"Min {phase} latency: {min(values)}")
 
 
-def print_throughput_stats(dur: float, request_count: int, output_tokens: List[int]):
-    print(f"total time: {dur}")
+def print_throughput_stats(result: LLMResult):
+    print(f"total time: {result.duration}")
     print(
-        f"Throughput: {request_count / dur} r/s, {sum(output_tokens) / dur} output token/s"
+        f"Throughput: {result.output_qps} r/s, {result.output_token_ps} output token/s"
     )
 
 
-def print_prefix_reuse_stats(requests: list[Request]):
-    stats = get_prefix_reuse_stats(requests)
+def print_prefix_reuse_stats(stats):
     print(
         "Prefix cache: "
         + f"hit_blocks={stats['reuse_hit_blocks']}, "
@@ -122,8 +90,7 @@ def print_prefix_reuse_stats(requests: list[Request]):
     )
 
 
-def print_connector_stats(engine: LLMEngine):
-    stats = get_connector_stats(engine)
+def print_connector_stats(stats):
     if not stats:
         return
     print(
@@ -137,8 +104,7 @@ def print_connector_stats(engine: LLMEngine):
     )
 
 
-def print_mooncake_stats(engine: LLMEngine):
-    stats = get_mooncake_stats(engine)
+def print_mooncake_stats(stats):
     if not (
         stats.get("mooncake_get_count")
         or stats.get("mooncake_put_count")
@@ -160,8 +126,7 @@ def print_mooncake_stats(engine: LLMEngine):
     )
 
 
-def print_parallel_stats(engine: LLMEngine):
-    stats = get_parallel_stats(engine)
+def print_parallel_stats(stats):
     config = stats.get("parallel_config", {})
     groups = stats.get("parallel_groups", {})
     print(
@@ -177,13 +142,12 @@ def print_parallel_stats(engine: LLMEngine):
     )
 
 
-def print_moe_stats(engine: LLMEngine):
-    stats = get_moe_stats(engine)
+def print_moe_stats(stats):
     config = stats.get("effective_moe_config", {})
     if not config.get("is_moe_model", False):
         print("MoE: disabled")
         return
-    all2all = get_parallel_stats(engine).get("parallel_ep_all2all_latency", 0.0)
+    all2all = stats.get("parallel_ep_all2all_latency", 0.0)
     print(
         "MoE: "
         + f"experts={config.get('num_experts')}, "
@@ -196,9 +160,7 @@ def print_moe_stats(engine: LLMEngine):
     )
 
 
-def print_operator_latency_stats(engine: LLMEngine):
-    stats = get_latency_stats(engine)
-    stats.update(get_parallel_stats(engine))
+def print_operator_latency_stats(stats):
     backends = stats.get("latency_backends", {})
     print(
         "Latency: "

@@ -18,7 +18,7 @@ from TokenSim.workload.agentx_replay import AgentXReplay
 from TokenSim.workload.agentx_support.parser import iter_trace_graphs
 from TokenSim.workload.agentx_support.logs import ReplayLogs
 from TokenSim.workload.source import get_requests, LLMSource
-from TokenSim.reporting import RunReport, export_result, print_all_stats
+from TokenSim.reporting import RunReport, export_result
 from TokenSim.progress import TqdmManager
 from .configuration import (
     simulation_config,
@@ -281,10 +281,8 @@ def main(
             partial=run.termination_reason != "completed",
         )
         duration = replay.metric_observation_duration or replay.profile_elapsed
-        successful = [r for r in requests if r.is_done and not r.cancel_requested]
     else:
         duration = request_observation_duration(requests, env.now)
-        successful = [r for r in requests if r.is_done and not r.cancel_requested]
     unfinished = (
         replay.unfinished_request_ids
         if replay
@@ -296,29 +294,20 @@ def main(
     run.failure = str(error) if error else None
     if error or run.termination_reason != "completed":
         write_failure(run, env, engine, unfinished, error)
-    result = export_result(
+    engine.result = export_result(
         run=run,
         g_time=engine.timing_recorder.timing,
         engine=engine,
         cluster=cluster,
         duration=duration,
         request_count=len(requests),
-        requests=successful if replay else requests,
+        requests=requests,
         prefill_lens=[r.prefill_len for r in requests],
         decode_lens=[r.decode_len for r in requests],
         notdone=unfinished,
         simulator_wall_time=wall_time,
+        print_summary=True,
     )
-    if successful and duration > 0:
-        print_all_stats(
-            engine.timing_recorder.timing,
-            successful,
-            engine,
-            duration,
-            len(successful),
-            [r.prefill_len for r in successful],
-            slo=result.get("slo"),
-        )
     if error:
         raise error
     if engine.cache_controller is not None:

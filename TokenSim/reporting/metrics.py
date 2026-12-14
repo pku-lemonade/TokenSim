@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from TokenSim.results import MetricData
 from TokenSim.llm.llm_request import Request
-from .request_metrics import request_tpot
+from .request_metrics import RequestLatencies, request_tpot
 
 
 def _is_root_stream(stream_id: str | None) -> bool:
@@ -45,23 +45,25 @@ def get_agentx_metrics(
     duration: float,
     num_gpus: int = 1,
 ) -> dict[str, Any] | None:
+    return agentx_metrics(run, RequestLatencies.finished(requests), duration, num_gpus)
+
+
+def agentx_metrics(
+    run: RunReport,
+    samples: RequestLatencies,
+    duration: float,
+    num_gpus: int,
+) -> dict[str, Any] | None:
     if run.agentx_concurrency is None:
         return None
 
-    requests = [r for r in requests if r.is_done and not r.cancel_requested]
-    root_requests = [
-        r for r in requests if _is_root_stream(getattr(r.source, "stream_id", None))
-    ]
-    subagent_requests = [
-        r for r in requests if not _is_root_stream(getattr(r.source, "stream_id", None))
-    ]
+    requests = samples.completed
+    root_requests, subagent_requests = [], []
+    for request in requests:
+        root = _is_root_stream(getattr(request.source, "stream_id", None))
+        (root_requests if root else subagent_requests).append(request)
 
-    ttft = [request.prefill_latency for request in requests]
-    e2e = [request.total_time for request in requests]
-    # TPOT/ITL: mean inter-token latency excluding first token (matches vLLM).
-    tpot = [
-        value for request in requests if (value := request_tpot(request)) is not None
-    ]
+    tpot = [value for value in samples.tpot if value is not None]
     normalized_latency = [
         request.total_time / request.generation_idx
         for request in requests
@@ -99,9 +101,11 @@ def get_agentx_metrics(
             }
         return _percentile_summary(values)
 
-    def interactivity_summary(latencies):
+    def interactivity_summary(latencies, latency_summary=None):
         values = [value for value in latencies if math.isfinite(value) and value > 0]
-        result = summary(values)
+        result = (
+            dict(latency_summary) if latency_summary is not None else summary(values)
+        )
         for name, value in result.items():
             if name not in ("count", "max") and value:
                 result[name] = 1.0 / value
@@ -112,6 +116,7 @@ def get_agentx_metrics(
     # In-flight request count at profile end (set by benchmark if available).
     in_flight_at_cutoff = metadata.get("in_flight_at_cutoff", 0)
 
+    tpot_summary = summary(tpot)
     result: dict[str, Any] = {
         "methodology": "agentx-closed-loop-simulation",
         "official_submission_compatible": False,
@@ -171,10 +176,10 @@ def get_agentx_metrics(
             output_tokens / duration / max(1, num_gpus) if duration else 0.0
         ),
         # --- Latency distributions (all requests) ---
-        "ttft_s": summary(ttft),
-        "tpot_s": summary(tpot),
-        "e2e_s": summary(e2e),
-        "interactivity_tps": interactivity_summary(tpot),
+        "ttft_s": summary(samples.first_token),
+        "tpot_s": tpot_summary,
+        "e2e_s": summary(samples.end_to_end),
+        "interactivity_tps": interactivity_summary(tpot, tpot_summary),
         "e2e_normalized_interactivity_tps": interactivity_summary(normalized_latency),
         "interactivity_percentile_semantics": "inverse_of_matching_latency_percentile",
     }
@@ -264,14 +269,12 @@ def _percentile_summary(values: list[float]) -> dict[str, float | int]:
             "p99": 0.0,
             "max": 0.0,
         }
+    percentiles = (50, 75, 90, 95, 99)
+    estimates = np.percentile(values, percentiles)
     return {
         "count": len(values),
         "mean": float(np.mean(values)),
-        "p50": float(np.percentile(values, 50)),
-        "p75": float(np.percentile(values, 75)),
-        "p90": float(np.percentile(values, 90)),
-        "p95": float(np.percentile(values, 95)),
-        "p99": float(np.percentile(values, 99)),
+        **{f"p{p}": float(value) for p, value in zip(percentiles, estimates)},
         "max": float(max(values)),
     }
 
