@@ -4,7 +4,7 @@ TokenSim is a discrete-event simulator for large language model (LLM) serving cl
 It estimates latency, throughput and resource utilization from measured operator costs, analytical models, network topology and key/value (KV) cache behavior.
 It runs on a CPU using model configurations and hardware catalogs.
 
-The project paper is [TokenSim: Enabling Hardware and Software Exploration for Large Language Model Inference Systems](https://arxiv.org/abs/2503.08415).
+The project paper is [TokenSimV3: Full-Stack Simulation for Agentic LLM Serving and Hardware-Software Co-Design](https://arxiv.org/abs/2611.35704).
 
 ## Install and run
 
@@ -84,9 +84,19 @@ Results are written to `--results_path`, which defaults to `results/<model>/<clu
 
 ## Citation
 
-If you use TokenSim in your research, cite the following paper.
+If you use TokenSim in your research, please cite both papers.
 
 ```bibtex
+@misc{bian2026tokensimv3fullstacksimulationagentic,
+  title={TokenSimV3: Full-Stack Simulation for Agentic LLM Serving and Hardware-Software Co-Design},
+  author={Zhuohang Bian and Songhan Huang and Zhuoran Li and Feiyang Wu and Chengkai Sheng and Teng Ma and Yun Liang and Youwei Zhuo},
+  year={2026},
+  eprint={2611.35704},
+  archivePrefix={arXiv},
+  primaryClass={cs.DC},
+  url={https://arxiv.org/abs/2611.35704}
+}
+
 @misc{wu2025tokensimenablinghardwaresoftware,
   title={TokenSim: Enabling Hardware and Software Exploration for Large Language Model Inference Systems},
   author={Feiyang Wu and Zhuohang Bian and Guoyang Duan and Tianle Xu and Junchi Wu and Teng Ma and Yongqiang Yao and Ruihao Gong and Youwei Zhuo},
