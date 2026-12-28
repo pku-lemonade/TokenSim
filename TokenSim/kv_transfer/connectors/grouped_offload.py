@@ -116,6 +116,7 @@ class AsyncOffloadConnector(BaseKVConnector):
                 if control:
                     req.control_prefetch_callback(self.scheduler, req)
                 else:
+                    self.loaded(req)
                     self.scheduler.loaded_waiting.append(req)
                     ready = True
         finally:
@@ -133,6 +134,9 @@ class AsyncOffloadConnector(BaseKVConnector):
                     kind="load",
                 )
             self.notify()
+
+    def loaded(self, req):
+        """Observe a completed demand import before the request resumes."""
 
     def transfer_load(self, targets):
         yield from self._copy("read", tuple(row[2] for row in targets))

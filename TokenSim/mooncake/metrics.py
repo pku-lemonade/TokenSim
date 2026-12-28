@@ -57,6 +57,12 @@ class MooncakeStats:
                 setattr(result, field_name, left + right)
         return result
 
+    def record_query(self, tokens, local, hits):
+        self.cache_query_tokens += tokens
+        self.local_gpu_hit_tokens += min(local, tokens)
+        if tokens > local and not hits:
+            self.store_miss_count += 1
+
     def record_transfer(
         self,
         *,

@@ -7,8 +7,6 @@ class UniformSaveMixin:
     def on_new_request(self, req):
         keys = self._keys_for_request(req)
         self.state.observe(keys)
-        if self.config.kv_role != "kv_producer" and self.options.enable_lookup:
-            self.mooncake_stats.cache_query_tokens += len(keys) * self.block_size
 
     def on_tokens_computed(self, req):
         if self.config.kv_role == "kv_consumer" or req.cancel_requested:

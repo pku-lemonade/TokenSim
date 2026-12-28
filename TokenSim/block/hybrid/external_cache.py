@@ -10,23 +10,22 @@ from .kv_layout import cdiv
 class ExternalCacheMixin:
     """External storage operations on the manager's shared slot pool."""
 
-    def plan_external_reuse(self, req, store, *, local_tokens=0):
+    def plan_external_reuse(self, req, store, *, local_tokens=0, require_prefix=False):
         """Atomic all-group CPU suffix lookup after the local GPU prefix.
 
-        Window pages use their absolute prefix identity. Full pages before
-        local_tokens need not exist in external storage. Stored writes are
-        invisible until ready; the connector must pin this plan before import.
-        Store lookups refresh LRU order, so their sequence is part of the model.
+        With require_prefix the service must provide a continuous prefix of
+        its own. Transfer only the missing suffix. Admission pins and touches
+        the selected pages, so speculative probes leave replacement order intact.
         """
         keys, key_for = self._slot_key_function(req)
         start = local_tokens // self.block_size
         maximum = min(len(keys), max(0, (req.context_len - 1) // self.block_size))
         full = self.full_spec
         lookup = store.lookup
-        contiguous = start
+        contiguous = 0 if require_prefix else start
         while (
             contiguous < maximum
-            and lookup((full.group_id, keys[contiguous], 0)) is not None
+            and lookup((full.group_id, keys[contiguous], 0), touch=False) is not None
         ):
             contiguous += 1
         for blocks in range(contiguous, start, -1):
@@ -38,7 +37,10 @@ class ExternalCacheMixin:
                     indices = range(max(0, end - spec.need), end)
                 else:
                     indices = range(start, blocks)
-                pairs = [(index, lookup(key_for(spec, index))) for index in indices]
+                pairs = [
+                    (index, lookup(key_for(spec, index), touch=False))
+                    for index in indices
+                ]
                 if any(page is None for _, page in pairs):
                     break
                 group_hits.append(

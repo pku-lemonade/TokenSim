@@ -46,11 +46,12 @@ class NativePageStore:
     def allocation_bytes(self, payload_bytes):
         return self.allocation_unit or payload_bytes
 
-    def lookup(self, key):
+    def lookup(self, key, *, touch=True):
         page = self.pages.get(key)
         if page is None or not page.ready:
             return None
-        self._touch(page)
+        if touch:
+            self._touch(page)
         return page
 
     def _offer_eviction(self, page):

@@ -52,21 +52,19 @@ class PageStore(AsyncOffloadConnector):
     def probe(self, req, local_plan):
         if self.config.kv_role == "kv_producer" or not self.store_config.enable_lookup:
             return local_plan.hit_tokens, ()
-        boundary, hits = super().probe(req, local_plan)
-        self.mooncake_stats.get_count += 1
-        self.mooncake_stats.cache_query_tokens += max(
-            0, req.context_len - local_plan.hit_tokens
+        return self.manager.plan_external_reuse(
+            req, self.store, local_tokens=local_plan.hit_tokens, require_prefix=True
         )
-        self.mooncake_stats.local_gpu_hit_tokens += local_plan.hit_tokens
-        if hits:
-            self.mooncake_stats.store_hit_count += 1
-            self.mooncake_stats.memory_tier_hit_count += 1
-            self.mooncake_stats.mooncake_memory_hit_tokens += max(
-                0, boundary - local_plan.hit_tokens
-            )
-        else:
-            self.mooncake_stats.store_miss_count += 1
-        return boundary, hits
+
+    def observe_lookup(self, req, local, hits):
+        if self.config.kv_role != "kv_producer" and self.store_config.enable_lookup:
+            self.mooncake_stats.record_query(req.context_len, local, hits)
+
+    def loaded(self, req):
+        stats = self.mooncake_stats
+        stats.store_hit_count += 1
+        stats.memory_tier_hit_count += 1
+        stats.mooncake_memory_hit_tokens += req.external_cached_context_tokens
 
     def _queue_write(self, group, index, block, req):
         if self.store_config.admission_policy == "always":
@@ -99,6 +97,8 @@ class PageStore(AsyncOffloadConnector):
         kind = values["kind"]
         if kind == "save":
             self.mooncake_stats.put_count += 1
+        else:
+            self.mooncake_stats.get_count += 1
         self.mooncake_stats.record_transfer(
             bytes_=values["bytes_"],
             latency=values["latency"],

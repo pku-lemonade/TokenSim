@@ -40,11 +40,11 @@ class TieredStore(L3View):
     def capacity_bytes(self):
         return self.local.capacity_bytes
 
-    def lookup(self, key):
-        local = self.local.lookup(key)
+    def lookup(self, key, *, touch=True):
+        local = self.local.lookup(key, touch=touch)
         if local is not None:
             return TierPage(key, local, self.local, 2)
-        return super().lookup(key)
+        return super().lookup(key, touch=touch)
 
     def reserve_remote(self, key, size):
         page = super().reserve_write(key, size)

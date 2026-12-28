@@ -21,6 +21,7 @@ def admit_async(scheduler, req, local_plan, external):
     req.gpu_cached_prefill_tokens = min(req.prefill_len, local)
     req.external_cached_prefill_tokens = 0
     req.external_cached_context_tokens = 0
+    scheduler.connector.observe_lookup(req, local, external[1] if external else ())
     if external and external[1]:
         scheduler.connector.begin_load(req, *external)
         req.record_context_admission(local, req.external_cached_context_tokens)

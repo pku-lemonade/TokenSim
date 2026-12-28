@@ -31,7 +31,7 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
         super().__init__(config, cache_config)
         self.transfer_engine = TransferEngineSimulator(self.options)
         self.host_link = self.network_link = None
-        self._pending_loads: dict[int, dict[str, Any]] = {}
+        self._pending_loads: dict[int, tuple[PoolKey, ...]] = {}
         self._request_keys: dict[int, list[PoolKey]] = {}
         self._saved_request_ids: set[int] = set()
         self._pending_async_loads: set[int] = set()
@@ -68,53 +68,12 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
     ) -> int:
         if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
             return 0
-        keys = self._keys_for_request(req)
-        self._request_keys[req.id] = keys
-        if not keys:
-            return 0
-        self.mooncake_stats.cache_query_tokens += len(keys) * self.block_size
-        local_gpu_tokens = max(0, int(num_computed_tokens))
-        if local_gpu_tokens:
-            self.mooncake_stats.local_gpu_hit_tokens += local_gpu_tokens
-        local_gpu_blocks = min(len(keys), local_gpu_tokens // self.block_size)
-        hit = self.service.store.lookup(
-            keys[local_gpu_blocks:],
-            now=self.simulation_time,
-            stats=self.mooncake_stats,
-        )
-        if hit.hit_blocks <= 0:
-            return 0
-        hit_keys = list(hit.keys)
-        hit_tokens = hit.hit_blocks * self.block_size
-        if self._aligned and local_gpu_tokens + hit_tokens >= req.prefill_len:
-            # Reference behavior: on a full-prompt hit, leave the trailing
-            # block uncomputed-from-cache so prefill still computes tokens.
-            capped_total_blocks = max(0, (req.prefill_len - 1) // self.block_size)
-            capped_external_blocks = max(
-                0,
-                capped_total_blocks - local_gpu_blocks,
-            )
-            hit_keys = hit_keys[:capped_external_blocks]
-            hit_tokens = capped_external_blocks * self.block_size
-        external_tokens = min(
-            hit_tokens,
-            max(0, req.prefill_len - local_gpu_tokens),
-        )
-        if external_tokens <= 0:
-            return 0
-        external_blocks = external_tokens // self.block_size
-        hit_keys = hit_keys[:external_blocks]
-        if hit.tier != "memory":
-            self.mooncake_stats.mooncake_disk_hit_tokens += external_tokens
-        else:
-            self.mooncake_stats.mooncake_memory_hit_tokens += external_tokens
-        self._pending_loads[req.id] = {
-            "keys": hit_keys,
-            "tier": hit.tier,
-            "tokens": external_tokens,
-            "blocks": external_blocks,
-        }
-        return external_tokens
+        keys = self._match(req, num_computed_tokens, self.simulation_time)
+        self.observe_lookup(req, num_computed_tokens, keys)
+        self.discard_load(req)
+        if keys:
+            self._pending_loads[req.id] = keys
+        return len(keys) * self.block_size
 
     def set_block_releaser(self, releaser) -> None:
         self._block_releaser = releaser
@@ -206,6 +165,7 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
                 initial_delay=latency + plan.latency,
                 stats=self.mooncake_stats,
             )
+            self._record_restore(keys, len(keys) * self.block_size)
             latency += plan.latency + disk_latency
             self.stats.record_transfer(
                 blocks=plan.blocks,

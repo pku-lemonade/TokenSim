@@ -36,6 +36,10 @@ class BaseKVConnector:
     def on_new_request(self, req: Request) -> None:
         return
 
+    def observe_lookup(self, req, local, hits):
+        """Observe the lookup selected for admission after scheduling gates."""
+        return
+
     def get_num_new_matched_tokens(
         self,
         req: Request,

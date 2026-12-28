@@ -9,17 +9,10 @@ class UniformLoadMixin:
     def probe(self, req, local_plan):
         if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
             return local_plan.hit_tokens, ()
-        keys = self._keys_for_request(req)
-        start = min(len(keys), local_plan.hit_tokens // self.block_size)
-        hit = self.service.store.probe(keys[start:], now=self.env.now)
-        selected = list(hit.keys)
-        if self._aligned:
-            limit = max(0, (req.prefill_len - 1) // self.block_size - start)
-            selected = selected[:limit]
-        boundary = min(
-            (start + len(selected)) * self.block_size, max(0, req.context_len - 1)
-        )
-        return boundary, tuple(selected)
+        local = local_plan.hit_tokens
+        keys = self._match(req, local, self.env.now)
+        boundary = min(local + len(keys) * self.block_size, max(0, req.context_len - 1))
+        return boundary, keys
 
     def begin_load(self, req, boundary, keys):
         check_load(self, req)
@@ -55,7 +48,6 @@ class UniformLoadMixin:
         ready = False
         try:
             wire = self.wire_latency(nbytes)
-            tiers = tuple(store.object_tier(key) for key in keys)
 
             def read():
                 return wire + store.get(
@@ -92,27 +84,7 @@ class UniformLoadMixin:
                 else:
                     self.scheduler.loaded_waiting.append(req)
                     ready = True
-                if not control:
-                    from_disk = sum(
-                        min(
-                            self.block_size,
-                            max(
-                                0,
-                                req.external_cached_context_tokens
-                                - i * self.block_size,
-                            ),
-                        )
-                        for i, tier in enumerate(tiers)
-                        if tier != "memory"
-                    )
-                    store.record_lookup(
-                        store.offload.tier if from_disk else "memory",
-                        stats=self.mooncake_stats,
-                    )
-                    self.mooncake_stats.mooncake_disk_hit_tokens += from_disk
-                    self.mooncake_stats.mooncake_memory_hit_tokens += (
-                        req.external_cached_context_tokens - from_disk
-                    )
+                    self._record_restore(keys, req.external_cached_context_tokens)
             self.record_transfer(
                 "load", len(keys), nbytes, self.env.now - issued, blocking=not control
             )

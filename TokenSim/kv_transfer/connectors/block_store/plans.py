@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from TokenSim.kv_transfer.connectors.metadata import ConnectorTransferPlan
 from TokenSim.mooncake import PoolKey, Segment
 from TokenSim.workload.request import Request
@@ -15,11 +13,16 @@ class BlockTransferPlans:
     def _build_load_plan(
         self,
         req: Request,
-        load_info: dict[str, Any],
+        selected: tuple[PoolKey, ...],
     ) -> ConnectorTransferPlan:
-        blocks = int(load_info["blocks"])
+        pool_keys = list(selected)
+        blocks = len(pool_keys)
         bytes_ = blocks * self.block_bytes
-        tier = load_info.get("tier") or "memory"
+        store = self.service.store
+        tier = next(
+            (name for key in pool_keys if (name := store.object_tier(key)) != "memory"),
+            "memory",
+        )
         transfer = self.transfer_engine.create_transfer(
             source_segment=Segment(
                 name=f"store-{tier}", tier="dram" if tier == "memory" else tier
@@ -31,7 +34,6 @@ class BlockTransferPlans:
             kind="store",
             topology="cross_node",
         )
-        pool_keys = list(load_info["keys"][:blocks])
         self._request_keys[req.id] = pool_keys
         keys = [key.to_string() for key in pool_keys]
         return ConnectorTransferPlan(

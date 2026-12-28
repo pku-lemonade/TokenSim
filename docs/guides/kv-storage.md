@@ -132,6 +132,12 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | `offload` | unset | Pluggable offload tier `{backend, name, config}` |
 | `enable_offload`, `offload_tier`, `ssd_*` | `false`, `ssd` | Built-in SSD capacity, bandwidth and latency fields |
 
+Mooncake resolves the longest complete prefix in its own key space before subtracting the GPU hit.
+If the GPU holds A and the store contains only B and C, the missing A stops the external prefix lookup.
+The generic tiered policy can combine a local GPU prefix with the remaining pages from L2 and L3.
+Planning a grouped load leaves the replacement order and transfer counters unchanged until admission.
+A mixed read attributes each restored token to the tier of its selected block after trimming the sampling boundary.
+
 Grouped `MooncakeStoreConnector` runs on single-node PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
 
 ## Queued uniform and tiered stores

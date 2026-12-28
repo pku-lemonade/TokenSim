@@ -33,8 +33,8 @@ class L3View:
         page = self.remote.pages.get(self.remote_key(key))
         return page is not None and page.ready
 
-    def lookup(self, key):
-        page = self.remote.lookup(self.remote_key(key))
+    def lookup(self, key, *, touch=True):
+        page = self.remote.lookup(self.remote_key(key), touch=touch)
         return TierPage(key, page, self.remote, 3) if page is not None else None
 
     def reserve_write(self, key, size):

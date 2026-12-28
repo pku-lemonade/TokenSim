@@ -77,6 +77,35 @@ class UniformStoreClient(BaseKVConnector):
             )
         self.service.uniform_io_mode = mode
 
+    def _match(self, req, local_tokens, now):
+        keys = self._keys_for_request(req)
+        start = local_tokens // self.block_size
+        # The reference resolves a store prefix before subtracting the local hit.
+        limit = (req.prefill_len - 1) // self.block_size if self._aligned else len(keys)
+        if start >= limit:
+            return ()
+        hit = self.service.store.probe(keys[:limit], now=now)
+        return tuple(hit.keys[start:])
+
+    def observe_lookup(self, req, local, hits):
+        if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
+            return
+        tokens = len(self._keys_for_request(req)) * self.block_size
+        self.mooncake_stats.record_query(tokens, local, hits)
+
+    def _record_restore(self, keys, tokens):
+        store = self.service.store
+        disk = sum(
+            min(self.block_size, max(0, tokens - i * self.block_size))
+            for i, key in enumerate(keys)
+            if store.object_tier(key) != "memory"
+        )
+        stats = self.mooncake_stats
+        store.record_lookup(store.offload.tier if disk else "memory", stats=stats)
+        stats.memory_tier_hit_count += int(0 < disk < tokens)
+        stats.mooncake_disk_hit_tokens += disk
+        stats.mooncake_memory_hit_tokens += tokens - disk
+
     def on_request_released(self, req: Request) -> None:
         self._keys_cache.pop(req.id, None)
 

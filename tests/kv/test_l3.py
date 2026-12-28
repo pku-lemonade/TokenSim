@@ -144,3 +144,77 @@ class L3PagesTest(unittest.TestCase):
         self.assertNotEqual(c.store.namespace, d.store.namespace)
         with self.assertRaisesRegex(ConfigurationError, "under mooncake"):
             client(env, name="TieredKVConnector", backend="mooncake", l3_bytes=1024)
+
+    def test_probe_does_not_change_recency_or_count_a_get(self):
+        env = simpy.Environment()
+        writer = client(env)
+        reader = client(env, rank=1)
+        publish(writer)
+        env.run()
+        order = tuple(writer.service.store.lru)
+        req = Request(2, 64, 1, 16, hash_ids=list(range(4)))
+        plan = reader.manager.plan_reuse(req)
+        for _ in range(3):
+            boundary, hits = reader.probe(req, plan)
+            self.assertEqual(boundary, 48)
+        self.assertEqual(tuple(writer.service.store.lru), order)
+        self.assertEqual(reader.mooncake_stats.get_count, 0)
+        self.assertEqual(reader.mooncake_stats.store_hit_count, 0)
+        reader.manager.allocate(req)
+        reader.begin_load(req, boundary, hits)
+        env.run()
+        self.assertEqual(reader.mooncake_stats.get_count, 1)
+        self.assertEqual(reader.mooncake_stats.mooncake_memory_hit_tokens, 48)
+
+    def test_grouped_mooncake_requires_its_own_contiguous_prefix(self):
+        env = simpy.Environment()
+        writer = client(env)
+        reader = client(env, rank=1)
+        publish(writer)
+        env.run()
+        pages = writer.service.store
+        pages.discard(
+            next(page for page in pages.pages.values() if page.key[1][0] == 0)
+        )
+        req = Request(2, 64, 1, 16, hash_ids=list(range(4)))
+        self.assertEqual(reader.probe(req, NS(hit_tokens=16)), (16, ()))
+        self.assertEqual(
+            reader.manager.plan_external_reuse(req, reader.store, local_tokens=16)[0],
+            48,
+        )
+
+
+class UniformLookupTest(unittest.TestCase):
+    def store(self):
+        return KVConnectorFactory.create_connector(
+            KVTransferConfig(
+                kv_connector="MooncakeStoreConnector",
+                kv_role="kv_both",
+                kv_connector_extra_config=dict(
+                    memory_capacity_blocks=1, enable_offload=True, ssd_capacity_blocks=8
+                ),
+            ),
+            NS(block_size=16, size_per_token=1, model="test"),
+        )
+
+    def test_trim_before_charging_the_read_tier(self):
+        for length, disk in ((32, 0), (33, 16)):
+            with self.subTest(length=length):
+                c = self.store()
+                r = Request(0, length, 1, 16, hash_ids=[1, 2])
+                c.service.store.put(c._keys_for_request(r))
+                c.set_simulation_time(1)
+                self.assertEqual(c.get_num_new_matched_tokens(r, 0), 16 + disk)
+                meta = c.build_connector_meta(NS(running=[r]))
+                c.bind_connector_metadata(meta)
+                c.start_load_kv()
+                self.assertEqual(c.mooncake_stats.mooncake_memory_hit_tokens, 16)
+                self.assertEqual(c.mooncake_stats.mooncake_disk_hit_tokens, disk)
+                self.assertEqual(c.mooncake_stats.ssd_read_blocks, disk // 16)
+
+    def test_local_prefix_cannot_fill_a_hole_in_the_store(self):
+        c = self.store()
+        r = Request(0, 49, 1, 16, hash_ids=[1, 2, 3])
+        c.service.store.put(c._keys_for_request(r)[1:])
+        c.set_simulation_time(1)
+        self.assertEqual(c.get_num_new_matched_tokens(r, 16), 0)
