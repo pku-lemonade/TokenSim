@@ -77,16 +77,6 @@ class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
             self.manager.release_request_blocks(req)
             raise
         req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
-        req.gpu_cached_prefill_tokens = min(
-            req.prefill_len, req.gpu_cached_context_tokens
-        )
-        req.external_cached_prefill_tokens = min(
-            req.external_cached_context_tokens,
-            max(0, req.prefill_len - req.gpu_cached_prefill_tokens),
-        )
-        req.cached_prefill_tokens = min(req.prefill_len, boundary)
-        req.cached_prefill_blocks = req.cached_prefill_tokens // req.block_size
-        req.effective_prefill_tokens = max(0, req.prefill_len - boundary)
         return start_load(self, req, self._load(req, targets, boundary))
 
     def _load(self, req, targets, boundary):
