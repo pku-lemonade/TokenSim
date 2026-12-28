@@ -228,15 +228,16 @@ class QueuedKVLink:
         self.bytes = self.jobs = 0
         self.queue_wait_seconds = self.service_seconds = 0.0
 
-    def transfer(self, bytes_):
+    def transfer(self, bytes_, *, bandwidth_limit=None):
         integer(bytes_, "transfer bytes")
+        bandwidth = self.bandwidth_bytes_per_s
+        if bandwidth_limit is not None:
+            bandwidth = min(bandwidth, bandwidth_limit)
         issued = self.env.now
         with self.queue.request() as slot:
             yield slot
             self.queue_wait_seconds += self.env.now - issued
-            duration = self.latency_seconds + bytes_ / (
-                self.bandwidth_bytes_per_s * self.utilization
-            )
+            duration = self.latency_seconds + bytes_ / (bandwidth * self.utilization)
             self.jobs += 1
             self.bytes += bytes_
             self.service_seconds += duration

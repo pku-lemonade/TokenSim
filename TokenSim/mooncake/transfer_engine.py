@@ -39,6 +39,15 @@ class TransferEngineSimulator:
     def __init__(self, config: MooncakeConfig):
         self.config = config
 
+    def network(self):
+        c = self.config
+        return dict(
+            bandwidth_bytes_per_s=self._bandwidth(c.protocol)
+            * max(c.num_nics, c.parallel_paths),
+            latency_us=self._fixed_latency(c.protocol, "cross_node") * 1e6,
+            utilization=c.transfer_utilization,
+        )
+
     def create_transfer(
         self,
         *,

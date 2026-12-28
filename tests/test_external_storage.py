@@ -17,7 +17,6 @@ from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
 from TokenSim.kv_transfer.connectors.mooncake_store import MooncakeStoreConnector
-from TokenSim.kv_transfer.connectors.store_pages import _SharedService
 from TokenSim.kv_transfer.storage.native import (
     NativePageStore,
     QueuedKVLink,
@@ -26,7 +25,11 @@ from TokenSim.kv_transfer.storage.native import (
 from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
 from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
-from TokenSim.mooncake.service import get_mooncake_service, shared_store
+from TokenSim.mooncake.service import (
+    MooncakeService,
+    get_mooncake_service,
+    shared_store,
+)
 from TokenSim.mooncake.ssd import OffloadTier
 from TokenSim.mooncake.store import MooncakeStore
 from TokenSim.mooncake.transfer_engine import Segment, TransferEngineSimulator
@@ -248,7 +251,7 @@ class ExternalStorageTest(unittest.TestCase):
         )
         with self.assertRaises(ConfigurationError):
             get_mooncake_service(bad, block_bytes=1, owner=env)
-        self.assertFalse(env.mooncake_stores)
+        self.assertFalse(env.l3_services)
         worker = SimpleNamespace(
             engine=SimpleNamespace(workers=[None, None]),
             parallel_config=SimpleNamespace(world_size=2),
@@ -263,7 +266,7 @@ class ExternalStorageTest(unittest.TestCase):
                 local_buffer_size=20,
                 host_available_bytes=capacity + 30,
             )
-            service = _SharedService(worker, config)
+            service = MooncakeService(worker.env, config, worker)
             self.assertEqual(service.store.capacity_bytes, 1000)
             self.assertEqual(service.staging_bytes, 20)
             other = SimpleNamespace(**vars(worker))
@@ -280,7 +283,7 @@ class ExternalStorageTest(unittest.TestCase):
             self.assertEqual(service.staging_bytes, 30)
             config.host_available_bytes = 1019
             with self.assertRaisesRegex(ConfigurationError, "available host"):
-                _SharedService(worker, config)
+                MooncakeService(worker.env, config, worker)
 
     def test_incomplete_write_is_invisible_and_pinned_read_survives_eviction(self):
         store = NativePageStore(200)

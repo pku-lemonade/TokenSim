@@ -141,6 +141,32 @@ Set `aggregate_tensor_parallel: true` when one scheduler represents an entire TP
 Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl` and `cache_control_summary.json`.
 
 `TieredKVConnector` coordinates L1 GPU slots, per-rank L2 host DRAM (`l2_bytes_per_rank`, `staging_bytes_per_rank`) and a shared L3 service (`l3_bytes`, `backend`, `backend_bytes_per_second`, `backend_latency_us`, `network_bytes_per_second`, `network_latency_us`).
+Set `l3_name` to separate independent pools with the same capacity and timing assumptions.
+Clients of a single pool share its aggregate network and media budgets.
+The simulator caps a transaction at the submitting node's bandwidth.
+
+Set `backend` to `mooncake` to place L2 in front of a Mooncake master.
+Use the nested `mooncake` object for the service capacity and protocol, including `master_server_address` to share a pool with a direct grouped client.
+The defaults select asynchronous grouped access to a standalone store.
+A tiered client keeps its own write policy, staging and host link.
+This example combines a private 8 GiB host cache with a shared 256 GiB DRAM store.
+
+```json
+{
+  "kv_connector": "TieredKVConnector",
+  "kv_connector_extra_config": {
+    "l2_bytes_per_rank": 8589934592,
+    "write_policy": "write_back",
+    "backend": "mooncake",
+    "mooncake": {
+      "master_server_address": "pool-a",
+      "global_segment_size_gb": 256,
+      "protocol": "rdma"
+    }
+  }
+}
+```
+
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
 Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.

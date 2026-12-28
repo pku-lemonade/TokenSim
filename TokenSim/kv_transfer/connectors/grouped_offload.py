@@ -1,6 +1,7 @@
 """DMA ownership and asynchronous import/export for grouped KV slots."""
 
 from TokenSim.errors import ConfigurationError
+from TokenSim.kv_transfer.storage.native import QueuedKVLink
 from TokenSim.scheduler.status import Task, WorkerStatus
 from TokenSim.workload.request import RequestStatus
 
@@ -20,6 +21,21 @@ class AsyncOffloadConnector(BaseKVConnector):
         self.pending_writes = []
         self.write_jobs = 0
         self.profile_baseline = None
+
+    def bind_host(self, worker, utilization):
+        self.worker, self.env = worker, worker.env
+        self.scheduler = worker.scheduler
+        self.manager = self.scheduler.block_manager
+        link = worker.hardware_context.link(worker.device.host_link)
+        args = dict(utilization=utilization, latency_us=link.latency_us)
+        self.read_link = QueuedKVLink(
+            self.env, link.bandwidth_per_direction_bytes_per_s, **args
+        )
+        self.write_link = QueuedKVLink(
+            self.env, link.bandwidth_per_direction_bytes_per_s, **args
+        )
+        self.manager.publish_callbacks.append(self._queue_write)
+        self.changed = self.env.event()
 
     def notify(self):
         if not self.changed.triggered:
@@ -119,8 +135,11 @@ class AsyncOffloadConnector(BaseKVConnector):
             self.notify()
 
     def transfer_load(self, targets):
-        size = self._transfer_bytes(page for _, _, page, _ in targets)
-        yield self.env.process(self.read_link.transfer(size))
+        yield from self._copy("read", tuple(row[2] for row in targets))
+
+    def _copy(self, kind, pages):
+        link = self.read_link if kind == "read" else self.write_link
+        yield self.env.process(link.transfer(self._transfer_bytes(pages)))
 
     def _queue_write(self, group, index, block, req):
         if self.config.kv_role == "kv_consumer":
@@ -156,8 +175,8 @@ class AsyncOffloadConnector(BaseKVConnector):
         issued = self.env.now
         published = 0
         try:
-            bytes_ = self._transfer_bytes(page for page, _ in batch)
-            yield self.env.process(self.write_link.transfer(bytes_))
+            pages = tuple(page for page, _ in batch)
+            yield from self._copy("write", pages)
             for page, _ in batch:
                 self.store.finish_write(page)
                 published += 1
@@ -170,7 +189,7 @@ class AsyncOffloadConnector(BaseKVConnector):
             if published == len(batch):
                 self._record_transfer(
                     blocks=len(batch),
-                    bytes_=bytes_,
+                    bytes_=self._transfer_bytes(pages),
                     latency=self.env.now - issued,
                     kind="save",
                     blocking_latency=0.0,

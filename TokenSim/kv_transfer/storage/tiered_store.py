@@ -8,11 +8,14 @@ from .pages import L3View, TierPage
 
 class TieredStore(L3View):
     def __init__(self, connector, namespace):
-        super().__init__(connector.service.store, namespace)
-        self.validation_owner = self
         self.connector = connector
         options = connector.options
         stride = connector.manager.layout.physical_slot_bytes
+        slot = options.mooncake is not None and options.mooncake.page_format == "slot"
+        super().__init__(
+            connector.service.store, namespace, allocation_unit=stride if slot else None
+        )
+        self.validation_owner = self
         self.local = NativePageStore(
             options.l2_bytes_per_rank - options.staging_bytes_per_rank,
             allocation_unit=stride,
@@ -42,6 +45,12 @@ class TieredStore(L3View):
         if local is not None:
             return TierPage(key, local, self.local, 2)
         return super().lookup(key)
+
+    def reserve_remote(self, key, size):
+        page = super().reserve_write(key, size)
+        if page is None and self.remote_key(key) not in self.remote.pages:
+            self.connector.refused_l3_writes += 1
+        return page
 
     def reserve_write(self, key, size):
         integer(size, "payload_bytes", minimum=1)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
+from TokenSim.mooncake.config import MooncakeConfig, grouped_config
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,8 @@ class TieredConfig:
     network_bytes_per_second: float = 100e9
     network_latency_us: float = 10
     backend: str = "dram"
+    l3_name: str = "shared-l3"
+    mooncake: MooncakeConfig | None = None
     backend_bytes_per_second: float = 100e9
     backend_latency_us: float = 1
     transfer_utilization: float = 0.85
@@ -55,12 +58,43 @@ class TieredConfig:
             "selective_write_back",
         ):
             raise ConfigurationError("Unsupported tiered write policy")
-        if self.backend not in ("dram", "ssd"):
-            raise ConfigurationError("L3 backend must be dram or ssd")
+        if not isinstance(self.l3_name, str) or not self.l3_name.strip():
+            raise ConfigurationError("l3_name must be a nonempty string")
+        if self.backend not in ("dram", "ssd", "mooncake"):
+            raise ConfigurationError("L3 backend must be dram, ssd or mooncake")
+        if (self.backend == "mooncake") != isinstance(self.mooncake, MooncakeConfig):
+            raise ConfigurationError("mooncake settings require backend=mooncake")
 
     @classmethod
     def from_mapping(cls, raw):
+        raw = dict(raw)
+        if raw.get("backend") == "mooncake":
+            conflicts = {
+                "l3_name",
+                "l3_bytes",
+                "network_bytes_per_second",
+                "network_latency_us",
+                "backend_bytes_per_second",
+                "backend_latency_us",
+                "read_priority",
+            }.intersection(raw)
+            if conflicts:
+                raise ConfigurationError(
+                    f"Configure shared resources under mooncake, remove {sorted(conflicts)}"
+                )
+            settings = raw.get("mooncake", {})
+            if not isinstance(settings, dict):
+                raise ConfigurationError("mooncake must be an object")
+            defaults = dict(
+                cache_layout="grouped",
+                load_async=True,
+                transfer_overlap=True,
+                mode="standalone-store",
+            )
+            raw["mooncake"] = grouped_config(defaults | settings)
+        elif "mooncake" in raw:
+            raise ConfigurationError("mooncake settings require backend=mooncake")
         try:
-            return cls(**dict(raw))
+            return cls(**raw)
         except TypeError as error:
             raise ConfigurationError(f"Invalid tiered connector: {error}") from error

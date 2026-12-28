@@ -277,3 +277,26 @@ def _finite_number(value, name, *, positive=False):
         raise ConfigurationError(
             f"{name} must be finite and {'positive' if positive else 'nonnegative'}"
         )
+
+
+def grouped_config(raw):
+    c = parse_mooncake_config(raw)
+    if c.cache_layout != "grouped" or c.save_policy != "mooncake":
+        raise ConfigurationError(
+            "grouped Mooncake storage requires cache_layout=grouped and save_policy=mooncake"
+        )
+    if c.enable_offload or c.replica_num != 1 or c.memory_capacity_blocks is not None:
+        raise ConfigurationError(
+            "native Mooncake supports single-replica DRAM byte budgets"
+        )
+    if not (c.load_async and c.transfer_overlap) or c.eviction_policy != "lru":
+        raise ConfigurationError(
+            "native Mooncake requires asynchronous transfers and LRU"
+        )
+    if c.protocol not in ("rdma", "tcp"):
+        raise ConfigurationError("grouped Mooncake storage supports RDMA/TCP")
+    if c.preferred_segment is not None:
+        raise ConfigurationError(
+            "grouped storage does not model separate owner segments"
+        )
+    return c

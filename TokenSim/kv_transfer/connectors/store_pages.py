@@ -6,220 +6,44 @@ it does not run the Mooncake C++ service or a model server.
 """
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
 from TokenSim.kv_transfer.storage.pages import L3View
-from TokenSim.mooncake.config import parse_mooncake_config
+from TokenSim.mooncake.config import grouped_config
 from TokenSim.mooncake.metrics import MooncakeStats
-from TokenSim.mooncake.service import CapacityLedger, shared_store
-from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
+from TokenSim.mooncake.service import get_mooncake_service
 
 from .grouped_offload import AsyncOffloadConnector
 
 
-class _TransferPath:
-    """Conservative serial PCIe + shared network path in one direction.
-
-    Each worker has one PCIe queue; all workers contend on the same node
-    network queue. The two directions use independent queues. Streaming
-    overlap within a single DMA is not modeled.
-    """
-
-    def __init__(self, env, host, network, *, read):
-        self.env, self.host, self.network, self.read = env, host, network, read
-
-    def transfer(self, size):
-        links = (self.network, self.host) if self.read else (self.host, self.network)
-        for link in links:
-            yield self.env.process(link.transfer(size))
-
-    def describe(self):
-        return {
-            "path": (
-                "shared-network then PCIe" if self.read else "PCIe then shared-network"
-            ),
-            "host": self.host.describe(),
-            "shared_network": self.network.describe(),
-        }
-
-
-class _SharedService:
-    def __init__(self, worker, config):
-        self.config = config
-        self.connectors = []
-        self.namespace_tokens = {}
-        self.capacity = CapacityLedger(config)
-        self.capacity.register(worker, config)
-        if self.capacity.capacity_bytes <= 0:
-            raise ConfigurationError("Mooncake store capacity must be positive")
-        self.store = NativePageStore(
-            self.capacity.capacity_bytes, scope="mooncake:shared-dram"
-        )
-        if config.mode == "embedded":
-            return
-        # Cap the aggregate by the configured node network injection
-        # link; parallel paths must not replicate node bandwidth per worker.
-        transfer = TransferEngineSimulator(config)
-        node_link = worker.hardware_context.link(worker.nettype)
-        bandwidth = min(
-            transfer._bandwidth(config.protocol)
-            * max(config.parallel_paths, config.num_nics),
-            node_link.bandwidth_per_direction_bytes_per_s,
-        )
-        args = {
-            "utilization": config.transfer_utilization,
-            "latency_us": transfer._fixed_latency(config.protocol, "cross_node") * 1e6,
-        }
-        self.read = QueuedKVLink(worker.env, bandwidth, **args)
-        self.write = QueuedKVLink(worker.env, bandwidth, **args)
-
-    def namespace_token(self, namespace):
-        # Preserve exact scope equality while hashing the full model/layout
-        # descriptor once at bind time instead of for every page operation.
-        return self.namespace_tokens.setdefault(namespace, object())
-
-    def register(self, worker, config=None):
-        self.capacity.register(worker, config or self.config)
-        self.store.capacity_bytes = self.capacity.capacity_bytes
-
-    @property
-    def capacity_bytes(self):
-        return self.capacity.capacity_bytes
-
-    @property
-    def staging_bytes(self):
-        return self.capacity.staging_bytes
-
-    @property
-    def budget_bytes(self):
-        return self.capacity_bytes + self.staging_bytes
-
-
 class PageStore(AsyncOffloadConnector):
-    """Grouped-page storage behind the ordinary Mooncake connector interface.
-
-    Reuses the tested request-local async import and DMA release lifecycle.
-    Storage, key namespaces, budgets and transfer paths are shared-store
-    semantics, rather than SimpleCPU's packed rank-local pool semantics.
-    """
+    """Direct asynchronous access to a shared Mooncake L3 service."""
 
     name = "MooncakeStoreConnector"
 
     def __init__(self, config, cache_config):
         super().__init__(config, cache_config)
-        self.store_config = parse_mooncake_config(config.kv_connector_extra_config)
-        c = self.store_config
-        if c.save_policy != "mooncake":
-            raise ConfigurationError(
-                "grouped Mooncake storage supports save_policy=mooncake"
-            )
-        if (
-            c.enable_offload
-            or c.replica_num != 1
-            or c.memory_capacity_blocks is not None
-        ):
-            raise ConfigurationError(
-                "native Mooncake supports single-replica DRAM byte budgets"
-            )
-        if not (c.load_async and c.transfer_overlap) or c.eviction_policy != "lru":
-            raise ConfigurationError(
-                "native Mooncake requires asynchronous transfers and LRU"
-            )
-        if c.protocol not in ("rdma", "tcp"):
-            raise ConfigurationError("grouped Mooncake storage supports RDMA/TCP")
-        if c.preferred_segment is not None:
-            raise ConfigurationError(
-                "grouped storage does not model separate owner segments"
-            )
+        self.store_config = grouped_config(config.kv_connector_extra_config)
         self.mooncake_stats = MooncakeStats()
 
     def bind_runtime(self, worker):
+        c = self.store_config
         if worker.parallel_config.pipeline_parallel_size != 1:
             raise ConfigurationError("native Mooncake currently supports PP1")
-        self.worker, self.env = worker, worker.env
-        self.manager = worker.scheduler.block_manager
-        self.scheduler = worker.scheduler
-        service = shared_store(
-            worker.env,
-            self.store_config,
-            ("grouped",),
-            lambda: _SharedService(worker, self.store_config),
-        )
-        if (
-            service.connectors
-            and service.connectors[0].worker.network != worker.network
-        ):
-            raise ConfigurationError(
-                "native Mooncake currently requires one compute node"
-            )
-        service.register(worker, self.store_config)
-        self.service = service
-        service.connectors.append(self)
-        groups = tuple(
-            (
-                g.group_id,
-                g.eagle,
-                tuple(
-                    (
-                        p.name,
-                        p.kind,
-                        p.block_tokens,
-                        p.state_bytes,
-                        p.tokens_per_state,
-                        p.window_tokens,
-                        p.alignment,
-                        p.draft,
-                    )
-                    for p in g.layers
-                ),
-            )
-            for g in self.manager.layout.groups
-        )
-        # DP identity is deliberately absent: compatible replicas share KV.
-        # Cache salt and the complete prefix chain are already in each key.
-        namespace = (
-            self.store_config.tenant_id,
-            self.store_config.cache_prefix,
-            worker.model_spec.cache_signature(),
-            worker.parallel_config.tensor_parallel_size,
-            worker.parallel_config.pipeline_parallel_size,
-            worker.tp_rank,
-            worker.pp_rank,
-            groups,
-            self.store_config.group_id,
-            self.store_config.pcp_rank,
-            self.store_config.dcp_rank,
-        )
+        self.bind_host(worker, c.transfer_utilization)
+        self.service = get_mooncake_service(c, owner=worker.env, contributor=worker)
+        self.service.clients.append(self)
         self.store = L3View(
-            service.store,
-            service.namespace_token(namespace),
+            self.service.store,
+            self.service.namespace(worker, c),
             allocation_unit=(
                 self.manager.layout.physical_slot_bytes
-                if self.store_config.page_format == "slot"
+                if c.page_format == "slot"
                 else None
             ),
         )
-        host_link = worker.hardware_context.link(worker.device.host_link)
-        host_args = {
-            "utilization": self.store_config.transfer_utilization,
-            "latency_us": host_link.latency_us,
-        }
-        self.host_read = QueuedKVLink(
-            self.env, host_link.bandwidth_per_direction_bytes_per_s, **host_args
-        )
-        self.host_write = QueuedKVLink(
-            self.env, host_link.bandwidth_per_direction_bytes_per_s, **host_args
-        )
-        self.read_link = self.host_read
-        self.write_link = self.host_write
-        if self.store_config.mode == "standalone-store":
-            self.read_link = _TransferPath(
-                self.env, self.host_read, service.read, read=True
-            )
-            self.write_link = _TransferPath(
-                self.env, self.host_write, service.write, read=False
-            )
-        self.manager.publish_callbacks.append(self._queue_write)
-        self.changed = self.env.event()
+
+    def _copy(self, kind, pages):
+        host = self.read_link if kind == "read" else self.write_link
+        yield from self.service.transfer(self.worker, kind, pages, host=host)
 
     @property
     def budget_bytes(self):
@@ -291,6 +115,7 @@ class PageStore(AsyncOffloadConnector):
         return {
             "backend": self.name,
             "async_offload": True,
+            "shared_l3": self.service.describe(),
             "service_scope": "environment master-shared DRAM; compatible engines and DP replicas",
             "key_scope": "model/layout/TP/PP + group/complete salted prefix/subslot; DP excluded",
             "runtime_budget_shared_bytes": self.service.budget_bytes,
@@ -302,5 +127,5 @@ class PageStore(AsyncOffloadConnector):
             "write_jobs": self.write_jobs,
             "save_scope": "newly computed complete retained group pages; duplicate writes suppressed",
             "deployment_mode": self.store_config.mode,
-            "source_scope_limit": "DRAM only; one compute node; embedded PCIe or standalone serial PCIe/network approximation",
+            "page_format": self.store_config.page_format,
         }

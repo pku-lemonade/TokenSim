@@ -6,8 +6,11 @@ from typing import Any
 
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
+from TokenSim.kv_transfer.storage.l3 import L3Service, shared_l3
+from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
 from TokenSim.mooncake.store import MooncakeStore
+from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from TokenSim.storage import StorageBackendFactory
 
 
@@ -64,44 +67,77 @@ class CapacityLedger:
         self.capacity_bytes, self.staging_bytes = capacity, staging
 
 
-class MooncakeService:
-    def __init__(self, config: MooncakeConfig, block_bytes: int):
-        self.store = MooncakeStore(config, block_bytes)
-        fixed_capacity = (
-            config.memory_capacity_blocks * block_bytes
-            if config.memory_capacity_blocks is not None
-            else None
-        )
-        self.capacity = CapacityLedger(config, fixed_capacity=fixed_capacity)
+class MooncakeService(L3Service):
+    """A Mooncake master combines contributed segments or a fixed store pool."""
 
-    def register(self, contributor, ranks, config):
-        self.capacity.register(contributor, config, ranks=ranks)
-        self.store.memory_capacity_bytes = self.capacity.capacity_bytes
+    def __init__(self, env, config, contributor, *, block_bytes=None, ranks=1):
+        self.config = config
+        fixed = None
+        if config.memory_capacity_blocks is not None and block_bytes is None:
+            raise ConfigurationError(
+                "A Mooncake block budget requires a uniform block size"
+            )
+        if config.memory_capacity_blocks is not None:
+            fixed = config.memory_capacity_blocks * block_bytes
+        self.capacity = CapacityLedger(config, fixed_capacity=fixed)
+        self.capacity.register(
+            contributor if contributor is not None else self, config, ranks=ranks
+        )
+        network = None
+        if block_bytes is None:
+            if self.capacity_bytes <= 0:
+                raise ConfigurationError("Mooncake store capacity must be positive")
+            store = NativePageStore(self.capacity_bytes, scope="mooncake:shared-dram")
+            if config.mode == "standalone-store":
+                network = TransferEngineSimulator(config).network()
+        else:
+            store = MooncakeStore(config, block_bytes)
+            store.memory_capacity_bytes = self.capacity_bytes
+        super().__init__(env, store, network=network)
+
+    def register(self, worker, config, *, ranks=1):
+        self.capacity.register(worker, config, ranks=ranks)
+        if isinstance(self.store, MooncakeStore):
+            self.store.memory_capacity_bytes = self.capacity_bytes
+        else:
+            self.store.capacity_bytes = self.capacity_bytes
+
+    @property
+    def capacity_bytes(self):
+        return self.capacity.capacity_bytes
+
+    @property
+    def staging_bytes(self):
+        return self.capacity.staging_bytes
+
+    @property
+    def budget_bytes(self):
+        return self.capacity_bytes + self.staging_bytes
+
+    def namespace(self, worker, config):
+        scope = (
+            config.tenant_id,
+            config.cache_prefix,
+            config.group_id,
+            config.pcp_rank,
+            config.dcp_rank,
+        )
+        return super().namespace(worker, scope)
 
 
 def shared_store(owner, config, payload_format, create):
-    """One simulated master per environment, independent of engine identity."""
-    if owner is None:
-        return create()
-    stores = getattr(owner, "mooncake_stores", None)
-    if stores is None:
-        stores = owner.mooncake_stores = {}
-    identity = config.master_server_address
-    signature = _config_fingerprint(config)
-    if identity not in stores:
-        stores[identity] = (signature, payload_format, create())
-    expected, payload, service = stores[identity]
-    if signature != expected or payload != payload_format:
-        raise ConfigurationError(
-            "engines sharing a Mooncake master need compatible store settings and payload formats"
-        )
-    return service
+    return shared_l3(
+        owner,
+        ("mooncake", config.master_server_address),
+        (_config_fingerprint(config), payload_format),
+        create,
+    )
 
 
 def get_mooncake_service(
     kv_config: KVTransferConfig | MooncakeConfig,
     *,
-    block_bytes: int,
+    block_bytes: int | None = None,
     extra_config: dict[str, Any] | None = None,
     owner=None,
     contributor=None,
@@ -117,22 +153,16 @@ def get_mooncake_service(
         )
     )
 
-    def create():
-        service = MooncakeService(mooncake_config, block_bytes)
-        service.register(
-            contributor if contributor is not None else service, ranks, mooncake_config
-        )
-        return service
-
     service = shared_store(
         owner,
         mooncake_config,
-        ("uniform", block_bytes),
-        create,
+        ("uniform", block_bytes) if block_bytes is not None else ("grouped",),
+        lambda: MooncakeService(
+            owner, mooncake_config, contributor, block_bytes=block_bytes, ranks=ranks
+        ),
     )
-    service.register(
-        contributor if contributor is not None else service, ranks, mooncake_config
-    )
+    if contributor is not None:
+        service.register(contributor, mooncake_config, ranks=ranks)
     return service
 
 

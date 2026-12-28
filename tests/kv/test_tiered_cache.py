@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 
 import simpy
 
+from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.tiered import TieredKVConnector
@@ -35,7 +36,16 @@ def connector(policy="write_through", env=None, **options):
     manager = NS(
         layout=NS(
             physical_slot_bytes=16,
-            groups=[NS(group_id=0, group_bytes=8, block_tokens=16)],
+            groups=[
+                CacheGroup(
+                    0,
+                    (
+                        CacheLayerPage(
+                            "test", "full", 16, 1, tokens_per_state=2, alignment=1
+                        ),
+                    ),
+                )
+            ],
         ),
         publish_callbacks=[],
         pin_transfer=lambda b: pins.append(b),
@@ -321,3 +331,21 @@ class PageStoreEvictionTest(unittest.TestCase):
         store.finish_write(store.reserve_write("d", 8))
         self.assertNotIn("a", store.pages)
         store.validate()
+
+
+class NetworkBudgetTest(unittest.TestCase):
+    def test_client_link_limits_do_not_depend_on_binding_order(self):
+        for speeds in ((10, 100), (100, 10)):
+            env = simpy.Environment()
+            clients = []
+            for speed in speeds:
+                c = connector("write_around", env)
+                c.worker.hardware_context.link = lambda name, s=speed: NS(
+                    bandwidth_per_direction_bytes_per_s=s
+                )
+                clients.append(c)
+            for speed, c in zip(speeds, clients):
+                began = env.now
+                publish(c, str(speed))
+                env.run()
+                self.assertAlmostEqual(env.now - began, 0.16 + 8 / speed + 0.08)

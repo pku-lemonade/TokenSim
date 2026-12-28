@@ -7,7 +7,7 @@ request references; cancelled loads never publish their destination pages.
 
 from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
-from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
+from TokenSim.kv_transfer.storage.native import NativePageStore
 
 from .grouped_offload import AsyncOffloadConnector
 
@@ -50,9 +50,7 @@ class SimpleCPUOffloadConnector(AsyncOffloadConnector):
         self.extra = extra
 
     def bind_runtime(self, worker):
-        self.worker, self.env = worker, worker.env
-        self.manager = worker.scheduler.block_manager
-        self.scheduler = worker.scheduler
+        self.bind_host(worker, self.extra.get("transfer_utilization", 1.0))
         world_size = len(worker.engine.workers)
         capacity = self.extra.get("cpu_bytes_to_use_per_rank")
         if capacity is None:
@@ -69,14 +67,3 @@ class SimpleCPUOffloadConnector(AsyncOffloadConnector):
         self.store = NativePageStore(
             (slots - 1) * stride, allocation_unit=stride, scope=f"worker:{worker.id}"
         )
-        link = worker.hardware_context.link(worker.device.host_link)
-        utilization = self.extra.get("transfer_utilization", 1.0)
-        args = dict(utilization=utilization, latency_us=link.latency_us)
-        self.read_link = QueuedKVLink(
-            self.env, link.bandwidth_per_direction_bytes_per_s, **args
-        )
-        self.write_link = QueuedKVLink(
-            self.env, link.bandwidth_per_direction_bytes_per_s, **args
-        )
-        self.manager.publish_callbacks.append(self._queue_write)
-        self.changed = self.env.event()

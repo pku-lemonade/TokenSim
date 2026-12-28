@@ -17,6 +17,10 @@ class TransferObserver:
         connector = worker.connector
         for child in flatten_connectors(connector):
             for direction in ("read", "write"):
+                service = getattr(child, "service", None)
+                network = getattr(service, "links", {}).get(direction)
+                if network is not None:
+                    self._attach_link(network, None, direction)
                 link = getattr(child, direction + "_link", None)
                 if link is not None:
                     self._attach_link(link, worker.id, direction)
@@ -46,9 +50,9 @@ class TransferObserver:
             self.links[id(link)] = binding
             original = link.transfer
 
-            def transfer(size):
+            def transfer(size, **limits):
                 if self.closed:
-                    yield from original(size)
+                    yield from original(size, **limits)
                     return
                 index = self.session.iteration
                 self.session.iteration += 1
@@ -72,7 +76,7 @@ class TransferObserver:
                 self.pending[index] = job
                 try:
                     yield from observe_service(
-                        original(size), lambda: job.update(start=link.env.now)
+                        original(size, **limits), lambda: job.update(start=link.env.now)
                     )
                 except BaseException:
                     job["stopped_at"] = link.env.now
