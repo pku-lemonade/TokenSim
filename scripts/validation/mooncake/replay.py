@@ -107,6 +107,12 @@ def check(path):
         )
     ):
         raise ValueError(f"Invalid placement or undrained transfers in {path}")
+    tails = [
+        w["external_cache"]["tail"] for w in workers if "tail" in w["external_cache"]
+    ]
+    if any(t["completed_l3_write_bytes"] != traffic["write"] for t in tails):
+        raise ValueError(f"Workers disagree on the final shared byte count in {path}")
+    drain = max((t["completed_at"] - t["started_at"] for t in tails), default=0.0)
     network = service["embedded"]["network_bytes"]
     return dict(
         case=path.name,
@@ -115,6 +121,7 @@ def check(path):
         l3_read_bytes=traffic["read"],
         l3_write_bytes=traffic["write"],
         network_bytes=sum(network.values()) if network is not None else None,
+        drain_ms=round(drain * 1000, 6),
         l2_rejections=sum(
             w["external_cache"]["storage"].get("refused_l2_writes", 0) for w in workers
         ),

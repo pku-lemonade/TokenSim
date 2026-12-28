@@ -109,6 +109,8 @@ The driver checks the token sources on each request, client count, placement and
 `cpu_hit_tokens` includes restoration from either L2 or L3.
 `network_bytes` counts traffic between nodes in both directions.
 The profiled run leaves this field empty because a measured call already accounts for transport.
+`drain_ms` measures the interval from the shared workload boundary to the last client's completed tail write.
+In the writeback case the eight clients finish in 1.414 ms, with 1,215,283,200 bytes committed to L3 over the entire simulation.
 
 The direct analytical and mean-profile runs restore 340,480 tokens and transfer the same 1,726 read slots and 976 write slots.
 The single lane selects the lowest available GB200 cost curve at 32 lanes.
