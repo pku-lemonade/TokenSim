@@ -286,12 +286,22 @@ class UniformLookupTest(unittest.TestCase):
 
     def test_replica_bytes_consider_unique_heads_and_parallel_host_dma(self):
         for name in ("MooncakeStoreConnector", "UniformAsyncStore"):
-            for heads, tp in ((8, 1), (8, 4), (2, 4)):
-                with self.subTest(name=name, heads=heads, tp=tp):
+            for heads, tp, aggregate in (
+                (8, 1, None),
+                (8, 4, None),
+                (2, 4, None),
+                (2, 4, True),
+            ):
+                with self.subTest(name=name, heads=heads, tp=tp, aggregate=aggregate):
                     cluster = serving_cluster(
                         group(tp), parallel={"tensor_parallel_size": tp}, kv_tokens=1024
                     )
-                    cluster.kv_transfer = KVTransferConfig(kv_connector=name)
+                    cluster.kv_transfer = KVTransferConfig(
+                        kv_connector=name,
+                        kv_connector_extra_config=dict(
+                            aggregate_tensor_parallel=aggregate
+                        ),
+                    )
                     engine = start(
                         cluster,
                         model=make_model(num_key_value_heads=heads),
@@ -302,7 +312,9 @@ class UniformLookupTest(unittest.TestCase):
                     engine.env.run()
                     engine.raise_if_failed()
                     # 32 tokens, four layers, K and V, 16 fp16 elements per head.
-                    expected = 32 * 4 * 2 * 16 * 2 * heads
+                    # Explicit aggregation also charges the replicated heads.
+                    stored_heads = max(tp, heads) if aggregate else heads
+                    expected = 32 * 4 * 2 * 16 * 2 * stored_heads
                     c = engine.workers[0].connector
                     (snapshot,) = get_l3_services(engine)
                     self.assertEqual(snapshot["storage"]["memory_used_bytes"], expected)
@@ -311,7 +323,7 @@ class UniformLookupTest(unittest.TestCase):
                         sum(w.connector.stats.bytes for w in engine.workers), expected
                     )
                     link = c.host_link
-                    shard = expected / min(tp, heads)
+                    shard = expected / min(tp, stored_heads)
                     self.assertAlmostEqual(
                         c.stats.latency,
                         link.latency_us / 1e6
