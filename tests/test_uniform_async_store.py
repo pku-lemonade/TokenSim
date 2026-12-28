@@ -104,6 +104,34 @@ class UniformAsyncStoreTest(unittest.TestCase):
                 self.assertEqual(stats.mooncake_memory_hit_tokens, expected)
                 self.assertEqual(stats.mooncake_disk_hit_tokens, 0)
 
+    def test_remote_dram_queue_includes_transport_once(self):
+        env, engine, _ = setup(
+            memory_capacity_blocks=64,
+            enable_offload=False,
+            bandwidth_bytes_per_s=1024,
+            fixed_latency_us=10,
+        )
+        env.run()
+        req = Request(1, 32, 2, 16, hash_ids=[1, 2])
+        req.arrive(env)
+        engine.add_requests([req])
+        env.run()
+        engine.raise_if_failed()
+        c = engine.workers[1].connector
+        events = c.state.queue.events
+        self.assertEqual([r["bytes"] for r in events], [128, 64])
+        for row in events:
+            expected = (
+                15e-6
+                + row["bytes"] / 1024
+                + c.host_link.latency_us / 1e6
+                + row["bytes"] / c.host_link.bandwidth_per_direction_bytes_per_s
+            )
+            self.assertAlmostEqual(row["service_seconds"], expected)
+        self.assertAlmostEqual(
+            c.mooncake_stats.store_latency, events[-1]["service_seconds"]
+        )
+
     def test_publication_occurs_after_io_and_other_replica_restores_prefix(self):
         env, engine, first = setup()
         env.run(until=0.01)

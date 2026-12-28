@@ -33,7 +33,7 @@ class MooncakeConfig:
     page_format: str = "slot"
     operation_profile: str | None = None
     profile_concurrency: int | None = None
-    aggregate_tensor_parallel: bool = False
+    aggregate_tensor_parallel: bool | None = None
     mode: str = "embedded"
     protocol: str = "rdma"
     global_segment_size: int = 8 * _GB
@@ -114,6 +114,10 @@ class MooncakeConfig:
             raise ConfigurationError("page_format must be slot or compact")
         if self.cache_layout == "uniform" and self.page_format != "slot":
             raise ConfigurationError("compact pages require grouped KV")
+        if self.aggregate_tensor_parallel is not None and not isinstance(
+            self.aggregate_tensor_parallel, bool
+        ):
+            raise ConfigurationError("aggregate_tensor_parallel must be a boolean")
         if self.cache_layout == "grouped" and self.aggregate_tensor_parallel:
             raise ConfigurationError("aggregate_tensor_parallel requires uniform cache")
         if self.mode not in SUPPORTED_MODES:
@@ -184,7 +188,6 @@ class MooncakeConfig:
             "enable_lookup",
             "load_async",
             "transfer_overlap",
-            "aggregate_tensor_parallel",
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ConfigurationError(f"{name} must be a boolean")

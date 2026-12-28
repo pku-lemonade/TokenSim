@@ -101,9 +101,17 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             else:
                 self.manager.transfer_references.pop(key)
 
-    def wire_latency(self, size):
+    def wire_latency(self, size, *, read_keys=None):
         if self.policy.backend_includes_transport:
-            return 0.0
+            store = self.service.store
+            if store.offload is not None:
+                # Only offloaded objects have a backend estimate.
+                if read_keys is None:
+                    return 0.0
+                size = self.block_bytes * sum(
+                    store.object_tier(k) == "memory" for k in read_keys
+                )
+            return self.transport_seconds(size)
         return (
             self.options.fixed_latency_us / 1e6
             + size / self.options.bandwidth_bytes_per_s
@@ -119,7 +127,7 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             blocking_latency=wait,
         )
         self.mooncake_stats.record_transfer(
-            bytes_=size, latency=seconds, kind=kind, blocking_latency=wait
+            bytes_=size, latency=seconds, kind=f"store_{kind}", blocking_latency=wait
         )
 
     def notify(self):

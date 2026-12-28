@@ -12,6 +12,7 @@ from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.pool_key import PoolKey, pool_keys_for_request
 from TokenSim.mooncake.service import get_mooncake_service
+from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from TokenSim.workload.request import Request
 
 
@@ -34,8 +35,15 @@ class UniformStoreClient(BaseKVConnector):
             self.model_name = cache_config.model
             self.rank_info = getattr(cache_config, "rank_info", None)
         self.options = parse_mooncake_config(config.kv_connector_extra_config)
-        if self.options.aggregate_tensor_parallel:
-            parallel = getattr(cache_config, "parallel_config", None)
+        self.shard_bytes = self.block_bytes
+        parallel = getattr(cache_config, "parallel_config", None)
+        aggregate = self.options.aggregate_tensor_parallel
+        if aggregate is None:
+            # The scheduler submits one object per replica. Respect replicated KV heads.
+            per_token = getattr(cache_config, "size_per_token_unsharded", None)
+            if per_token and getattr(parallel, "pipeline_parallel_size", 1) == 1:
+                self.block_bytes = self.block_size * per_token
+        elif aggregate:
             if parallel is None or parallel.pipeline_parallel_size != 1:
                 raise ConfigurationError(
                     "Aggregate TP store objects require explicit PP1 replica geometry"
@@ -49,13 +57,14 @@ class UniformStoreClient(BaseKVConnector):
             raise ConfigurationError(
                 "uniform metadata timing does not support transfer_overlap; it waits for I/O completion"
             )
+        self.network = TransferEngineSimulator(self.options).network()
+        self.host_link = self.network_link = None
         self._bind_service()
         # "mooncake" mirrors the reference vLLM MooncakeStoreConnector
         # (ref/vllm .../kv_connector/v1/mooncake/store/); "every_step" keeps
         # the historical TokenSim behavior.
         self._aligned = self.options.save_policy == "mooncake"
-        # Per-request key chain and its string form, both computed exactly once.
-        self._keys_cache: dict[int, tuple[list[PoolKey], list[str]]] = {}
+        self._keys_cache: dict[int, list[PoolKey]] = {}
 
     def _bind_service(self, owner=None, contributor=None):
         self.service = get_mooncake_service(
@@ -69,6 +78,8 @@ class UniformStoreClient(BaseKVConnector):
 
     def bind_runtime(self, worker):
         self._bind_service(worker.env, worker)
+        self.host_link = worker.hardware_context.link(worker.device.host_link)
+        self.network_link = worker.hardware_context.link(worker.nettype)
         mode = "queued" if self.async_offload else "metadata"
         existing = getattr(self.service, "uniform_io_mode", mode)
         if existing != mode:
@@ -76,6 +87,30 @@ class UniformStoreClient(BaseKVConnector):
                 "A shared store cannot mix queued and metadata-only uniform clients"
             )
         self.service.uniform_io_mode = mode
+
+    def transport_seconds(self, size):
+        if not size:
+            return 0.0
+        host = 0.0
+        bandwidth = self.network["bandwidth_bytes_per_s"]
+        if self.host_link is not None:
+            # Shards perform host DMA in parallel and share node injection.
+            local = size * self.shard_bytes / self.block_bytes
+            host = self.host_link.latency_us / 1e6 + local / (
+                self.host_link.bandwidth_per_direction_bytes_per_s
+                * self.options.transfer_utilization
+            )
+            if self.options.mode == "embedded":
+                return host
+            bandwidth = min(
+                bandwidth,
+                self.network_link.bandwidth_per_direction_bytes_per_s,
+            )
+        return (
+            host
+            + self.network["latency_us"] / 1e6
+            + size / (bandwidth * self.network["utilization"])
+        )
 
     def _match(self, req, local_tokens, now):
         keys = self._keys_for_request(req)
@@ -109,12 +144,6 @@ class UniformStoreClient(BaseKVConnector):
     def on_request_released(self, req: Request) -> None:
         self._keys_cache.pop(req.id, None)
 
-    def _keys_for_request(self, req: Request) -> list[PoolKey]:
-        return self._request_key_bundle(req)[0]
-
-    def _key_strings_for_request(self, req: Request) -> list[str]:
-        return self._request_key_bundle(req)[1]
-
     @cached_property
     def store_namespace(self):
         cache = self.cache_config
@@ -131,9 +160,9 @@ class UniformStoreClient(BaseKVConnector):
         ]
         return "@layout:" + json.dumps(shape, separators=(",", ":"))
 
-    def _request_key_bundle(self, req: Request) -> tuple[list[PoolKey], list[str]]:
-        bundle = self._keys_cache.get(req.id)
-        if bundle is None:
+    def _keys_for_request(self, req: Request) -> list[PoolKey]:
+        keys = self._keys_cache.get(req.id)
+        if keys is None:
             keys = pool_keys_for_request(
                 req,
                 model_name=self.model_name,
@@ -145,6 +174,5 @@ class UniformStoreClient(BaseKVConnector):
                 pcp_rank=int(self.options.pcp_rank),
                 dcp_rank=int(self.options.dcp_rank),
             )
-            bundle = (keys, [key.to_string() for key in keys])
-            self._keys_cache[req.id] = bundle
-        return bundle
+            self._keys_cache[req.id] = keys
+        return keys

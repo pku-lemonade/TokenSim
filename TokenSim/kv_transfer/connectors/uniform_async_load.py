@@ -47,7 +47,7 @@ class UniformLoadMixin:
         store = self.service.store
         ready = False
         try:
-            wire = self.wire_latency(nbytes)
+            wire = self.wire_latency(nbytes, read_keys=keys)
 
             def read():
                 return wire + store.get(

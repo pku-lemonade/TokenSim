@@ -157,7 +157,9 @@ The worker submits saves after completing the forward, so the simulator adds no 
 ## Queued uniform and tiered stores
 
 `UniformAsyncStore` adds a transaction queue with optional `online_policy` (`reuse_threshold`, `read_priority`, `write_bytes_per_second`, `save_batch_bytes`, `max_backlog_bytes` and `prefetch`) for uniform PP1 serving.
-Set `aggregate_tensor_parallel: true` when one scheduler represents an entire TP replica's shard bytes.
+Uniform stores count the unsharded KV bytes of a replica by default, including each distinct KV head once.
+Host links move each tensor-parallel shard concurrently and the external network charges aggregate traffic.
+Set `aggregate_tensor_parallel: true` to sum all physical shards including replicas or `false` for one rank's bytes.
 Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl` and `cache_control_summary.json`.
 
 `TieredKVConnector` coordinates L1 GPU slots, per-rank L2 host DRAM (`l2_bytes_per_rank`, `staging_bytes_per_rank`) and a shared L3 service (`l3_bytes`, `backend`, `backend_bytes_per_second`, `backend_latency_us`, `network_bytes_per_second`, `network_latency_us`).
@@ -207,7 +209,8 @@ Previously completed batches stay visible.
 A cutoff at the final page's completion time leaves that page pending until SimPy processes the completion event.
 
 A queued connector owns the service duration and returns zero blocking save latency to the worker.
-The default `online_policy.backend_includes_transport: true` uses the backend estimate directly.
+The default `online_policy.backend_includes_transport: true` uses the backend estimate directly for offloaded objects.
+DRAM objects have no offload estimate and use the same host and network timing as synchronous uniform storage.
 Set it to `false` to add one fixed transport latency and one transfer time per transaction.
 Synchronous connectors return the blocking duration to the worker, which waits once before advancing.
 

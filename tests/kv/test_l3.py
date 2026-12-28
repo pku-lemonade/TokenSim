@@ -7,6 +7,7 @@ import simpy
 
 from tests.support.hardware import make_device, make_hardware, make_model
 from tests.support.kv import layout
+from tests.test_serving_core import group, serving_cluster, start, submit
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
@@ -219,3 +220,36 @@ class UniformLookupTest(unittest.TestCase):
         c.service.store.put(c._keys_for_request(r)[1:])
         c.set_simulation_time(1)
         self.assertEqual(c.get_num_new_matched_tokens(r, 16), 0)
+
+    def test_replica_bytes_consider_unique_heads_and_parallel_host_dma(self):
+        for name in ("MooncakeStoreConnector", "UniformAsyncStore"):
+            for heads, tp in ((8, 1), (8, 2), (8, 4), (2, 4), (1, 4)):
+                with self.subTest(name=name, heads=heads, tp=tp):
+                    cluster = serving_cluster(
+                        group(tp), parallel={"tensor_parallel_size": tp}, kv_tokens=1024
+                    )
+                    cluster.kv_transfer = KVTransferConfig(kv_connector=name)
+                    engine = start(
+                        cluster,
+                        model=make_model(num_key_value_heads=heads),
+                        block_size=16,
+                    )
+                    req = Request(1, 32, 2, 16, hash_ids=[1, 2])
+                    submit(engine, [req])
+                    engine.env.run()
+                    engine.raise_if_failed()
+                    self.assertTrue(req.is_done)
+                    # 32 tokens, four layers, K and V, 16 fp16 elements per head.
+                    expected = 32 * 4 * 2 * 16 * 2 * heads
+                    c = engine.workers[0].connector
+                    self.assertEqual(c.service.store.memory_used_bytes, expected)
+                    self.assertEqual(
+                        sum(w.connector.stats.bytes for w in engine.workers), expected
+                    )
+                    link = c.host_link
+                    shard = expected / min(tp, heads)
+                    self.assertAlmostEqual(
+                        c.stats.latency,
+                        link.latency_us / 1e6
+                        + shard / link.bandwidth_per_direction_bytes_per_s,
+                    )
