@@ -11,7 +11,7 @@ from TokenSim.kv_transfer.storage.uniform_state import (
 )
 
 from .block_store.client import UniformStoreClient
-from .transfer import QueuedTransfers, submit
+from .transfer import QueuedTransfers
 
 
 class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
@@ -235,8 +235,7 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
                 self.state.queue.release_write(size)
                 raise
             self.state.pending_keys.update(k.to_string() for k in keys)
-            self.write_jobs += 1
-            transfers.append(submit(self, self._save(keys, blocks, request_id)))
+            transfers.append(self._submit(self._save(keys, blocks, request_id)))
         return tuple(transfers)
 
     def _save(self, keys, blocks, request_id):
@@ -273,8 +272,6 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
                 if not self.state.pending_keys[name]:
                     del self.state.pending_keys[name]
             self.unpin_gpu(blocks)
-            self.write_jobs -= 1
-            self.notify()
 
     def wait_for_save(self):
         return 0.0

@@ -52,9 +52,7 @@ class QueuedTransfers:
         req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
         req.status = RequestStatus.WAITING_FOR_KV
         self.scheduler.loading[req.id] = req
-        transfer = submit(self, self._load(req, boundary, pins), req)
-        self.loads[req.id] = transfer.completion
-        return transfer
+        return self._submit(self._load(req, boundary, pins), req)
 
     def _load(self, req, boundary, pins):
         ready = False
@@ -71,8 +69,6 @@ class QueuedTransfers:
             if not ready:
                 self._release_load(req)
             self._unpin_load(pins)
-            self.loads.pop(req.id)
-            self.notify()
 
     def _resume(self, req, boundary, *prefetch_args):
         if req.needs_recompute:
@@ -94,6 +90,32 @@ class QueuedTransfers:
             self.on_request_released(req)
         if req.control_prefetch:
             req.release_logical_blocks()
+
+    def _submit(self, operation, req=None):
+        """A load belongs to a reader. Accepted writes outlive the producer."""
+        engine = getattr(self.worker, "engine", None)
+
+        def run():
+            try:
+                yield from operation
+            except Exception as error:
+                # Record the failure before the last job leaves the drain set.
+                if hasattr(engine, "record_worker_failure"):
+                    engine.record_worker_failure(self.worker.id, error)
+                raise
+            finally:
+                if req is None:
+                    self.write_jobs -= 1
+                else:
+                    del self.loads[req.id]
+                self.notify()
+
+        completion = self.env.process(run())
+        if req is None:
+            self.write_jobs += 1
+        else:
+            self.loads[req.id] = completion
+        return Transfer(completion, req, engine)
 
     def notify(self):
         if not self.changed.triggered:
@@ -130,19 +152,3 @@ class Transfer:
         else:
             self._engine.cancel_requests([req])
         return True
-
-
-def submit(connector, operation, req=None):
-    engine = getattr(connector.worker, "engine", None)
-
-    def checked():
-        try:
-            yield from operation
-        except Exception as error:
-            # The final job can leave the drain set before SimPy processes
-            # its failure event. Record the error at release time as well.
-            if hasattr(engine, "record_worker_failure"):
-                engine.record_worker_failure(connector.worker.id, error)
-            raise
-
-    return Transfer(connector.env.process(checked()), req, engine)

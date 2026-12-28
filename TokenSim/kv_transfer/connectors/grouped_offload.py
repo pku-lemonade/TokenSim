@@ -8,7 +8,7 @@ from TokenSim.kv_transfer.storage.native import QueuedKVLink
 from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
-from .transfer import QueuedTransfers, Transfer, submit
+from .transfer import QueuedTransfers, Transfer
 
 
 @dataclass(eq=False)
@@ -16,6 +16,13 @@ class SaveBatch:
     request: Request | None = None
     sources: list = field(default_factory=list)
     candidates: int = 0
+    released: int = 0
+    published: int = 0
+
+    def publish(self, store, chunk):
+        for page, _ in chunk:
+            store.finish_write(page)
+            self.published += 1
 
 
 class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
@@ -131,11 +138,11 @@ class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
 
     def submit_save(self):
         batches, self.pending_writes = self.pending_writes, defaultdict(SaveBatch)
-        handles = []
-        for batch in batches.values():
-            if batch.sources or self.per_request_saves:
-                self.write_jobs += 1
-                handles.append(submit(self, self._save(batch)))
+        handles = [
+            self._submit(self._save(batch))
+            for batch in batches.values()
+            if batch.sources or self.per_request_saves
+        ]
         if not handles:
             return None
         if len(handles) == 1:
@@ -147,30 +154,29 @@ class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
         return 0.0
 
     def _save(self, job):
-        batch = job.sources
         issued = self.env.now
-        published = 0
         try:
-            pages = tuple(page for page, _ in batch)
-            yield from self._copy("write", pages, job.candidates)
-            for page, _ in batch:
-                self.store.finish_write(page)
-                published += 1
+            yield from self._write(job)
         finally:
-            for index, (page, block) in enumerate(batch):
-                if index >= published:
+            # A staged chunk may have released its GPU pages before publication.
+            for index, (page, block) in enumerate(job.sources):
+                if index >= job.published:
                     self.store.abort_write(page)
-                self.manager.unpin_transfer(block)
-            self.write_jobs -= 1
-            if batch and published == len(batch):
-                self._record_transfer(
-                    blocks=len(batch),
-                    bytes_=self._transfer_bytes(pages),
-                    latency=self.env.now - issued,
-                    kind="save",
-                    blocking_latency=0.0,
-                )
-            self.notify()
+                if index >= job.released:
+                    self.manager.unpin_transfer(block)
+        if job.sources:
+            self._record_transfer(
+                blocks=len(job.sources),
+                bytes_=self._transfer_bytes(page for page, _ in job.sources),
+                latency=self.env.now - issued,
+                kind="save",
+                blocking_latency=0.0,
+            )
+
+    def _write(self, job):
+        pages = tuple(page for page, _ in job.sources)
+        yield from self._copy("write", pages, job.candidates)
+        job.publish(self.store, job.sources)
 
     def _transfer_bytes(self, pages):
         return sum(self.manager.layout.physical_slot_bytes for _ in pages)

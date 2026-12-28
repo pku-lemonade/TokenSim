@@ -8,7 +8,6 @@ from TokenSim.kv_transfer.storage.tiered_service import shared_service
 from TokenSim.kv_transfer.storage.tiered_store import TieredStore
 
 from .grouped_offload import AsyncOffloadConnector
-from .transfer import submit
 
 
 class TieredKVConnector(AsyncOffloadConnector):
@@ -54,51 +53,28 @@ class TieredKVConnector(AsyncOffloadConnector):
             self.store.one_shot.add(block.block_hash)
         return page
 
-    def _save(self, job):
-        batch = job.sources
+    def _write(self, job):
         if self.options.write_policy != "write_around":
-            yield from super()._save(job)
+            yield from super()._write(job)
             if self.options.write_policy == "write_through":
-                for page, _ in batch:
+                for page, _ in job.sources:
                     self.enqueue_flush(page.page)
             else:
                 self.store.pressure_flush()
             return
-        issued = self.env.now
-        unpinned = published = 0
-        try:
-            for chunk in self.chunks(batch):
-                with self.staging_lock.request() as lock:
-                    yield lock
-                    yield self.env.process(
-                        self.write_link.transfer(
-                            self._transfer_bytes(p for p, _ in chunk)
-                        )
-                    )
-                    for _, block in chunk:
-                        self.manager.unpin_transfer(block)
-                        unpinned += 1
-                    self.notify()
-                    yield self.env.process(
-                        self.service.transfer(self, "write", (p for p, _ in chunk))
-                    )
-                    for page, _ in chunk:
-                        self.store.finish_write(page)
-                        published += 1
-            self._record_transfer(
-                kind="save",
-                blocks=len(batch),
-                bytes_=self._transfer_bytes(p for p, _ in batch),
-                latency=self.env.now - issued,
-                blocking_latency=0,
-            )
-        finally:
-            for page, _ in batch[published:]:
-                self.store.abort_write(page)
-            for _, block in batch[unpinned:]:
-                self.manager.unpin_transfer(block)
-            self.write_jobs -= 1
-            self.notify()
+        for chunk in self.chunks(job.sources):
+            with self.staging_lock.request() as lock:
+                yield lock
+                pages = tuple(page for page, _ in chunk)
+                yield self.env.process(
+                    self.write_link.transfer(self._transfer_bytes(pages))
+                )
+                for _, block in chunk:
+                    self.manager.unpin_transfer(block)
+                    job.released += 1
+                self.notify()
+                yield self.env.process(self.service.transfer(self, "write", pages))
+                job.publish(self.store, chunk)
 
     def enqueue_flush(self, page, *, evict=False):
         if not page.ready:
@@ -117,8 +93,7 @@ class TieredKVConnector(AsyncOffloadConnector):
         self.flush_batch.append((page, remote, evict, page.last_touch))
         if not self.flush_scheduled:
             self.flush_scheduled = True
-            self.write_jobs += 1
-            submit(self, self._flush())
+            self._submit(self._flush())
         return True
 
     def _flush(self):
@@ -147,8 +122,6 @@ class TieredKVConnector(AsyncOffloadConnector):
                 self.store.local.release(local)
                 if evict:
                     self.pending_eviction_bytes -= local.bytes
-            self.write_jobs -= 1
-            self.notify()
 
     def transfer_load(self, targets):
         local = [row for row in targets if row[2].tier == 2]
