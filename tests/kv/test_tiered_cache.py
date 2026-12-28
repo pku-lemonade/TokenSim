@@ -45,7 +45,7 @@ class TieredCacheTest(unittest.TestCase):
             view = c.store.reserve_write((0, str(i), 0), 8)
             c.store.finish_write(view)
 
-    def test_visibility_waits_for_dma_and_remote_backend(self):
+    def test_write_through_counts_only_visible_copies(self):
         c = connector()
         block = publish(c, "a")
         self.assertIsNone(c.store.lookup(block.block_hash))
@@ -58,8 +58,21 @@ class TieredCacheTest(unittest.TestCase):
         c.env.run()
         self.assertTrue(c.store.has_remote(block.block_hash))
         self.assertEqual(c.store.local.pages[block.block_hash].references, 0)
-        self.assertEqual(c.service.completed["write"], 8)
         c.store.validate()
+
+        c.capture_profile_baseline()
+        publish(c, "b")
+        c.env.run()
+        self.assertEqual(c.profile_baseline["shared_l3"]["completed_bytes"]["write"], 8)
+        self.assertEqual(c.service.completed["write"], 16)
+        remote_order = tuple(c.service.store.lru)
+        c.store.describe()
+        coverage = c.service.coverage()
+        self.assertEqual(tuple(c.service.store.lru), remote_order)
+        self.assertEqual(coverage["l2_l3_overlap_payload_bytes"], 16)
+        self.assertEqual(coverage["all_tier_unique_payload_bytes"], 16)
+        self.assertEqual(coverage["all_tier_unique_objects"], 2)
+        self.assertTrue(c.store.has_remote(block.block_hash))
 
     def test_write_back_preserves_source_until_flush_completion(self):
         c = connector("write_back")
@@ -74,45 +87,27 @@ class TieredCacheTest(unittest.TestCase):
         self.assertTrue(c.store.before_evict(page))
         c.store.validate()
 
-    def test_write_around_releases_gpu_after_staging_and_delays_visibility(self):
-        c = connector("write_around")
-        block = publish(c, "a")
-        c.env.run(until=0.17)
-        self.assertEqual(c.store.local.used_bytes, 0)
-        self.assertFalse(c.manager.transfer_references)
-        self.assertEqual(c.staging_lock.count, 1)
-        self.assertIsNone(c.store.lookup(block.block_hash))
-        c.env.run()
-        self.assertEqual(c.store.lookup(block.block_hash).tier, 3)
-        self.assertFalse(c.manager.transfer_references)
-        self.assertEqual(c.write_link.bytes, 16)
-
-    def test_shared_l3_deduplicates_equal_shards_and_pins_reads(self):
-        env = simpy.Environment()
-        left, right = connector("write_around", env), connector("write_around", env)
-        a = publish(left, "a")
-        env.run()
-        self.assertIs(left.service, right.service)
-        view = right.store.lookup(a.block_hash)
+    def test_write_around_releases_gpu_before_a_peer_can_promote_the_page(self):
+        writer = connector("write_around")
+        reader = connector("write_around", writer.env)
+        key = publish(writer, "a").block_hash
+        writer.env.run(until=0.17)
+        self.assertEqual(writer.store.local.used_bytes, 0)
+        self.assertEqual(writer.write_link.bytes, 16)
+        self.assertFalse(writer.manager.transfer_references)
+        self.assertEqual(writer.staging_lock.count, 1)
+        self.assertIsNone(reader.store.lookup(key))
+        writer.env.run()
+        self.assertIs(writer.service, reader.service)
+        view = reader.store.lookup(key)
         self.assertEqual(view.tier, 3)
-        right.store.acquire(view)
+        reader.store.acquire(view)
         self.assertEqual(view.page.references, 1)
-        right.store.release(view)
-        self.assertEqual(right.service.store.used_bytes, 8)
-        right.store.promote(view)
-        self.assertEqual(right.store.lookup(a.block_hash).tier, 2)
-        right.store.validate()
-
-    def test_tail_flush_exposes_deferred_bytes_and_selective_exclusion(self):
-        for policy, expected in [("write_back", 8), ("selective_write_back", 0)]:
-            c = connector(policy)
-            publish(c, "a", one_shot=True)
-            c.env.run()
-            c.capture_end_of_workload()
-            self.assertEqual(c.tail["before"]["storage"]["l3_missing_payload_bytes"], 8)
-            c.env.run(until=c.env.process(c.post_workload_drain()))
-            self.assertEqual(c.service.completed["write"], expected)
-            c.store.validate()
+        reader.store.release(view)
+        self.assertEqual(reader.service.store.used_bytes, 8)
+        reader.store.promote(view)
+        self.assertEqual(reader.store.lookup(key).tier, 2)
+        reader.store.validate_drained()
 
     def test_end_of_workload_drains_overlap_only_on_independent_resources(self):
         for pool, duration, shared_bytes in (("other", 0.16, 8), ("same", 0.24, 16)):
@@ -123,7 +118,7 @@ class TieredCacheTest(unittest.TestCase):
                     for name in ("same", pool)
                 ]
                 for c, key in ((a, "x"), (b, "y")):
-                    publish(c, key)
+                    publish(c, key, one_shot=True)
                 env.run()
                 start = env.now
                 engine = NS(
@@ -139,29 +134,14 @@ class TieredCacheTest(unittest.TestCase):
                 for c in (a, b):
                     tail = c.describe()["tail"]
                     self.assertEqual(tail["started_at"], start)
+                    self.assertEqual(
+                        tail["before"]["storage"]["l3_missing_payload_bytes"], 8
+                    )
                     self.assertEqual(tail["remaining_l3_missing_bytes"], 0)
                     self.assertEqual(tail["completed_l3_write_bytes"], shared_bytes)
                     self.assertEqual(
                         tail["before"]["shared_l3"]["completed_bytes"]["write"], 0
                     )
-
-    def test_profile_counter_baseline_and_unique_copy_coverage(self):
-        c = connector()
-        a = publish(c, "a")
-        c.env.run()
-        c.capture_profile_baseline()
-        publish(c, "b")
-        c.env.run()
-        self.assertEqual(c.profile_baseline["shared_l3"]["completed_bytes"]["write"], 8)
-        self.assertEqual(c.service.completed["write"], 16)
-        remote_order = tuple(c.service.store.lru)
-        c.store.describe()
-        coverage = c.service.coverage()
-        self.assertEqual(tuple(c.service.store.lru), remote_order)
-        self.assertEqual(coverage["l2_l3_overlap_payload_bytes"], 16)
-        self.assertEqual(coverage["all_tier_unique_payload_bytes"], 16)
-        self.assertEqual(coverage["all_tier_unique_objects"], 2)
-        self.assertTrue(c.store.has_remote(a.block_hash))
 
     def test_failed_admission_retries_when_a_pinned_remote_copy_finishes(self):
         c = connector("write_back", l3_bytes=16)
@@ -188,6 +168,8 @@ class TieredCacheTest(unittest.TestCase):
             c.env.run()
         self.assertEqual(c.store.local.evictions, 2)
         self.assertEqual(c.store.stats["selective_discard_pages"], 2)
+        c.env.run(until=c.env.process(c.post_workload_drain()))
+        self.assertEqual(c.tail["before"]["storage"]["l3_missing_payload_bytes"], 32)
         self.assertEqual(c.service.completed["write"], 0)
 
         victim = next(iter(c.store.local.pages.values()))
@@ -236,15 +218,20 @@ class TieredCacheTest(unittest.TestCase):
         self.assertGreater(c.service.completed["write"], 0)
         c.store.validate()
 
-    def test_invalid_capacity_and_policy_are_rejected(self):
+    def test_invalid_budgets_policies_and_media_options_are_rejected(self):
         for raw in [
             dict(l2_bytes_per_rank=1),
             dict(write_policy="unknown"),
             dict(low_watermark=0.9, high_watermark=0.8),
             dict(backend="magic"),
+            dict(backend="ssd", backend_config={}, backend_latency_us=1),
+            dict(backend="ssd", backend_config=dict(capacity_bytes=100)),
+            dict(backend="mooncake", l3_bytes=1024),
+            dict(backend="mooncake", mooncake=dict(enable_lookup=False)),
+            dict(backend="mooncake", mooncake=dict(admission_policy="never")),
         ]:
-            with self.assertRaises(ConfigurationError):
-                TieredConfig(**raw)
+            with self.subTest(options=raw), self.assertRaises(ConfigurationError):
+                TieredConfig.from_mapping(raw)
 
 
 class PageStoreEvictionTest(unittest.TestCase):

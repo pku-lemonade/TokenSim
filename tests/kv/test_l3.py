@@ -125,17 +125,6 @@ class L3PagesTest(unittest.TestCase):
                 self.assertAlmostEqual(put["service_seconds"], write)
                 self.assertAlmostEqual(get["service_seconds"], read)
 
-    def test_conflicting_media_controls_are_rejected(self):
-        for options in (
-            dict(backend="ssd", backend_config={}, backend_latency_us=1),
-            dict(backend="ssd", backend_config=dict(capacity_bytes=100)),
-            dict(backend="mooncake", l3_bytes=1024),
-            dict(backend="mooncake", mooncake=dict(enable_lookup=False)),
-            dict(backend="mooncake", mooncake=dict(admission_policy="never")),
-        ):
-            with self.subTest(options=options), self.assertRaises(ConfigurationError):
-                client(**options)
-
 
 def local(env, node, capacity=2048, *, rank=0, tiered=False):
     options = dict(
