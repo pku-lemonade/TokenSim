@@ -33,6 +33,7 @@ class MooncakeConfig:
     page_format: str = "slot"
     operation_profile: str | None = None
     profile_concurrency: int | None = None
+    profile_mode: str = "mean"
     aggregate_tensor_parallel: bool | None = None
     mode: str = "embedded"
     allocation_strategy: str = "random"
@@ -107,8 +108,12 @@ class MooncakeConfig:
                     "Mooncake operation profiles include transport timing"
                 )
             integer(self.profile_concurrency, "profile_concurrency", minimum=1)
-        elif self.profile_concurrency is not None:
-            raise ConfigurationError("profile_concurrency requires operation_profile")
+            if self.profile_mode not in ("mean", "sample"):
+                raise ConfigurationError("profile_mode must be mean or sample")
+        elif self.profile_concurrency is not None or self.profile_mode != "mean":
+            raise ConfigurationError(
+                "profile_concurrency and profile_mode require operation_profile"
+            )
         if self.cache_layout not in {"uniform", "grouped"}:
             raise ConfigurationError("cache_layout must be uniform or grouped")
         if self.page_format not in ("slot", "compact"):

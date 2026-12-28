@@ -11,7 +11,7 @@ from TokenSim.hardware import HardwareContext
 from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
 
 from .extract import SOURCES
-from .fit import samples
+from .fit import read_run, singles
 
 
 def evaluate(source, inputs, profiles, hardware):
@@ -22,9 +22,49 @@ def evaluate(source, inputs, profiles, hardware):
     )
     if source["id"] in profile.sources:
         raise ValueError("A fitting run cannot be used for holdout validation")
-    data = samples(inputs, source)
+    data, totals = read_run(inputs, source)
     for op in OPERATIONS:
-        calls = data[op]
+        calls = singles(data[op])
+        groups = [
+            row for row in totals if row["operation"] == op and row["status"] == "ok"
+        ]
+        n = int(sum(row["calls"] for row in groups))
+        keys = sum(row["keys"] for row in groups)
+        size = sum(row["bytes"] for row in groups)
+        duration = sum(row["seconds"] for row in groups)
+        if not n or any(row["failed"] for row in groups):
+            raise ValueError("Expected successful aggregate counters")
+        if size and size != keys * profile.bytes_per_key:
+            raise ValueError("Unexpected aggregate slot size")
+        labels = dict(
+            id=source["id"],
+            device=device,
+            concurrency=source["concurrency"],
+            operation=op,
+        )
+
+        def host_seconds(nbytes):
+            return (
+                host.latency_us / 1e6
+                + nbytes / host.bandwidth_per_direction_bytes_per_s
+                if nbytes
+                else 0
+            )
+
+        yield dict(
+            **labels,
+            calls=n,
+            matched_calls=sum(row["matched_calls"] for row in groups),
+            single_calls=len(calls),
+            mean_keys=round(keys / n, 3),
+            single_mean_keys=round(np.mean([k for k, *_ in calls]), 3),
+            single_mean_ms=round(np.mean([t for _, _, t in calls]) * 1000, 6),
+            **comparison(
+                duration / n,
+                profile.seconds(op, keys / n),
+                host_seconds(size / n),
+            ),
+        )
         if op != "save_exists" and any(
             size != n * profile.bytes_per_key for n, size, _ in calls
         ):
@@ -36,32 +76,34 @@ def evaluate(source, inputs, profiles, hardware):
             for i in range(100)
         ]
         observed = [seconds for _, _, seconds in calls]
-        prior = [
-            (
-                host.latency_us * 1e-6 + size / host.bandwidth_per_direction_bytes_per_s
-                if size
-                else 0
-            )
-            for _, size, _ in calls
-        ]
+        prior = [host_seconds(size) for _, size, _ in calls]
         for pct in (50, 90):
             real, sim, baseline = (
-                np.percentile(values, pct) * 1000
-                for values in (observed, estimates, prior)
+                np.percentile(values, pct) for values in (observed, estimates, prior)
             )
             yield dict(
-                id=source["id"],
-                device=device,
-                concurrency=source["concurrency"],
-                operation=op,
+                **labels,
                 windows=len(calls),
                 percentile=pct,
-                measured_ms=round(real, 6),
-                host_only_ms=round(baseline, 6),
-                predicted_ms=round(sim, 6),
-                error_pct=round(100 * (sim / real - 1), 3),
-                host_only_error_pct=round(100 * (baseline / real - 1), 3),
+                **comparison(real, sim, baseline),
             )
+
+
+def comparison(real, sim, baseline):
+    return dict(
+        measured_ms=round(1000 * real, 6),
+        host_only_ms=round(1000 * baseline, 6),
+        predicted_ms=round(1000 * sim, 6),
+        error_pct=round(100 * (sim / real - 1), 3),
+        host_only_error_pct=round(100 * (baseline / real - 1), 3),
+    )
+
+
+def write(path, rows):
+    with path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def main():
@@ -78,10 +120,10 @@ def main():
         if source["split"] == "holdout"
         for row in evaluate(source, args.inputs, args.profiles, hw)
     ]
-    with args.output.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
+    write(args.output, [r for r in rows if "percentile" in r])
+    write(
+        args.output.with_name("means.csv"), [r for r in rows if "percentile" not in r]
+    )
 
 
 if __name__ == "__main__":

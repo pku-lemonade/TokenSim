@@ -8,8 +8,9 @@ from dataclasses import replace
 
 import simpy
 
+from scripts.validation.mooncake.evaluate import comparison
 from scripts.validation.mooncake.extract import extract
-from scripts.validation.mooncake.fit import curve
+from scripts.validation.mooncake.fit import curve, mean_cost, singles
 from tests.kv.test_l3 import client, publish
 from tests.support.kv import layout
 from TokenSim.errors import ConfigurationError
@@ -60,9 +61,10 @@ def parse(data):
 
 
 class ExtractionTest(unittest.TestCase):
-    def test_only_consistent_single_operations_survive(self):
+    def test_consistent_windows_keep_their_operation_counts(self):
         (record,) = parse(telemetry())
-        self.assertEqual(record["samples"], [(2, 128, 0.002)])
+        self.assertEqual(record["windows"], [(1, 2, 128, 0.002), (2, 1, 64, 0.004)])
+        self.assertEqual(singles(record["windows"]), [(2, 128, 0.002)])
         self.assertEqual(record["mismatched"], 2)
         self.assertEqual(record["single"], 3)
         self.assertEqual(record["calls"], 5)
@@ -85,7 +87,10 @@ class ProfileTest(unittest.TestCase):
         def point(lanes):
             rows = [[1, lanes, lanes * 2], [3, lanes * 3, lanes * 6]]
             return dict(
-                concurrency=lanes, run=lanes, curves_us={k: rows for k in OPERATIONS}
+                concurrency=lanes,
+                run=lanes,
+                mean_us={k: [lanes, 1] for k in OPERATIONS},
+                curves_us={k: rows for k in OPERATIONS},
             )
 
         data = dict(
@@ -96,6 +101,7 @@ class ProfileTest(unittest.TestCase):
             points=[point(10), point(20)],
         )
         profile = OperationProfile.from_dict(data, 15)
+        self.assertAlmostEqual(profile.seconds("load_get", 2), 17e-6)
         self.assertAlmostEqual(profile.seconds("load_get", 2, 0.5), 45e-6)
         self.assertAlmostEqual(profile.seconds("save_put", 6, 0.99), 180e-6)
         self.assertEqual(profile.seconds("save_put", 0, 0.1), 0)
@@ -104,6 +110,34 @@ class ProfileTest(unittest.TestCase):
         data["points"][1]["curves_us"]["save_exists"][1][1] = float("nan")
         with self.assertRaisesRegex(ValueError, "invalid"):
             OperationProfile.from_dict(data, 15)
+
+    def test_measurements_and_predictions_share_one_time_unit(self):
+        self.assertEqual(
+            comparison(0.002, 0.003, 0.001),
+            dict(
+                measured_ms=2,
+                host_only_ms=1,
+                predicted_ms=3,
+                error_pct=50,
+                host_only_error_pct=-50,
+            ),
+        )
+
+    def test_mean_fit_conserves_duration_for_multi_call_windows(self):
+        # 2 ms per call + 1 ms per key.
+        observations = [(1, 1, 8, 0.003), (2, 10, 80, 0.014), (4, 8, 64, 0.016)]
+        self.assertEqual(mean_cost(observations), [2000, 1000])
+        for rows in (
+            [(2, 4, 32, 0.008)],
+            [(2, 2, 16, 0.010), (4, 12, 96, 0.002)],
+            [(1, 1, 8, 1e-4), (1, 2, 16, 0.01)],
+        ):
+            fixed, rate = mean_cost(rows)
+            self.assertGreaterEqual(min(fixed, rate), 0)
+            self.assertAlmostEqual(
+                sum(fixed * n + rate * k for n, k, *_ in rows),
+                sum(t * 1e6 for *_, t in rows),
+            )
 
     def test_minimum_bin_population_and_sparse_tail(self):
         observations = [(4, 64, 1e-3)] * 32
@@ -131,6 +165,7 @@ class ProfiledTransfersTest(unittest.TestCase):
             device="gb200",
             operation_profile="inferencex-gb200",
             profile_concurrency=128,
+            profile_mode="sample",
         )
         writer = client(env, **options)
         reader = client(env, rank=1, **options)
@@ -160,6 +195,27 @@ class ProfiledTransfersTest(unittest.TestCase):
         self.assertEqual(calls["save_put"]["calls"], 1)
         self.assertEqual(reader.read_link.bytes, 0)
         writer.service.store.validate_drained()
+
+    def test_mean_timing_uses_the_actual_batch_key_count(self):
+        env = simpy.Environment()
+        c = client(
+            env,
+            geometry=replace(layout(), physical_slot_bytes=1228800),
+            device="gb200",
+            operation_profile="inferencex-gb200",
+            profile_concurrency=128,
+        )
+        publish(c)
+        env.run()
+        self.assertAlmostEqual(
+            env.now,
+            sum(
+                c.service.profile.seconds(op, 10) for op in ("save_exists", "save_put")
+            ),
+        )
+        self.assertFalse(c.streams)
+        self.assertIsNone(c.service.embedded.fabric)
+        self.assertEqual(c.write_link.bytes, 0)
 
     def test_profile_rejects_duplicate_transport_costs_and_different_slots(self):
         opts = dict(operation_profile="inferencex-gb200", profile_concurrency=128)

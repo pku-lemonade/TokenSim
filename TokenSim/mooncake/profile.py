@@ -31,6 +31,7 @@ class OperationProfile:
     bytes_per_key: int
     concurrency: int
     probabilities: tuple
+    means: dict
     curves: dict
     sources: tuple
 
@@ -67,8 +68,17 @@ class OperationProfile:
         if not lanes or lanes != sorted(set(lanes)):
             raise ValueError("expected increasing concurrency values")
         lo, hi, w = _bracket(lanes, concurrency)
-        curves = {}
+        means, curves = {}, {}
         for op in OPERATIONS:
+            costs = np.array([point["mean_us"][op] for point in points], dtype=float)
+            if (
+                costs.shape != (len(points), 2)
+                or not np.isfinite(costs).all()
+                or np.any(costs < 0)
+                or np.any(costs.sum(axis=1) <= 0)
+            ):
+                raise ValueError(f"invalid {op} mean cost")
+            means[op] = (((1 - w) * costs[lo] + w * costs[hi]) / 1e6).tolist()
             anchors = set()
             traces = []
             for point in points:
@@ -103,14 +113,18 @@ class OperationProfile:
             stride,
             concurrency,
             tuple(probabilities.tolist()),
+            means,
             curves,
             tuple(points[i]["run"] for i in sorted({lo, hi})),
         )
 
-    def seconds(self, operation, keys, quantile):
-        """One inverse-CDF draw, with proportional scaling beyond the last anchor."""
+    def seconds(self, operation, keys, quantile=None):
+        """Predict the mean or draw from the single-call latency distribution."""
         if not keys:
             return 0.0
+        if quantile is None:
+            fixed, per_key = self.means[operation]
+            return fixed + per_key * keys
         sizes, rows = self.curves[operation]
         a, b, w = _bracket(sizes, keys)
         i, j, p = _bracket(self.probabilities, quantile)

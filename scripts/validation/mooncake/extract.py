@@ -63,7 +63,7 @@ def extract(stream):
         stats = latency["stats"]
         if totals["calls"] != stats["count"]:
             raise ValueError("Histogram and counter disagree on total calls")
-        samples = []
+        windows = []
         single = mismatched = 0
         times = [v["timeslices"] for v in values.values()]
         for hist, *counters in zip(latency["timeslices"], *times, strict=True):
@@ -81,13 +81,15 @@ def extract(stream):
                 mismatched += 1
                 continue
             if (
-                hist["count"] == 1
+                hist["count"] > 0
                 and hist["sum"] > 0
                 and labels["status"] == "ok"
                 and not row["failed"]
                 and row["keys"] > 0
             ):
-                samples.append((int(row["keys"]), int(row["bytes"]), hist["sum"]))
+                windows.append(
+                    (hist["count"], int(row["keys"]), int(row["bytes"]), hist["sum"])
+                )
         yield dict(
             engine=labels["engine"],
             operation=operation,
@@ -96,7 +98,7 @@ def extract(stream):
             **totals,
             single=single,
             mismatched=mismatched,
-            samples=samples,
+            windows=windows,
         )
 
 
@@ -116,12 +118,13 @@ def process(source, root, output):
     output.mkdir(parents=True, exist_ok=True)
     with (output / f"{identifier}.csv").open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(("operation", "engine", "keys", "bytes", "seconds"))
+        writer.writerow(("operation", "engine", "calls", "keys", "bytes", "seconds"))
         for result in records:
-            samples = result.pop("samples")
-            result["selected"] = len(samples)
-            for sample in samples:
-                writer.writerow((result["operation"], result["engine"], *sample))
+            windows = result.pop("windows")
+            result["selected"] = sum(n == 1 for n, *_ in windows)
+            result["matched_calls"] = sum(n for n, *_ in windows)
+            for window in windows:
+                writer.writerow((result["operation"], result["engine"], *window))
     report = dict(source=source, operations=records)
     (output / f"{identifier}.json").write_text(json.dumps(report, indent=2) + "\n")
     print(identifier, "selected", sum(r["selected"] for r in records), flush=True)

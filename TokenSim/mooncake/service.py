@@ -140,9 +140,8 @@ class MooncakeService(L3Service):
             yield from self.call(client, operation, len(pages), size)
 
     def call(self, client, operation, keys, size=0):
-        delay = self.profile.seconds(
-            operation, keys, client.streams[operation].random()
-        )
+        quantile = client.streams[operation].random() if client.streams else None
+        delay = self.profile.seconds(operation, keys, quantile)
         yield self.env.timeout(delay)
         client.mooncake_stats.record_operation(operation, keys, size, delay)
 

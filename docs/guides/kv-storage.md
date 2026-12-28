@@ -158,7 +158,10 @@ Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile f
 The profiles describe direct grouped embedded RDMA calls in the InferenceX DeepSeek-V4-Pro-0813 workload.
 They require the matching device and physical slot size.
 The separate [calibration guide](../../scripts/validation/mooncake/README.md) gives the measurement scope, reproduction commands and holdout errors.
-The simulator samples a latency from each measured operation distribution using the simulation seed, worker ID and operation.
+The default profiled mode (`profile_mode: "mean"`) charges a fixed cost per call plus a per-key cost fitted on aligned measurement intervals.
+Set `profile_mode` to `sample` to draw from the smaller single-call dataset using the simulation seed, worker ID and operation.
+The sample mode can substantially overestimate write tails at high concurrency.
+The mean model also underestimates GB300 read and write time by about 24% at 512 lanes.
 The measured call already includes transport, so physical link queues do not charge it again.
 A host-staged tiered client needs its own network and media estimates.
 The `mooncake_operations` result gives completed calls, keys, bytes and elapsed seconds by operation.
