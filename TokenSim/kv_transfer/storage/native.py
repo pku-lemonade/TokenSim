@@ -16,6 +16,7 @@ from TokenSim.errors import SimulationStateError
 class StoredPage:
     key: tuple
     bytes: int
+    payload_bytes: int
     references: int = 0
     ready: bool = False
     last_touch: int = 0
@@ -23,11 +24,7 @@ class StoredPage:
 
 
 class NativePageStore:
-    """Bounded LRU whose writes/reads pin pages until DMA completion.
-
-    SimpleCPU supplies its packed backing stride as allocation_unit. Mooncake
-    supplies actual per-group object bytes and uses one shared node budget.
-    """
+    """Bounded LRU with separate content sizes and physical allocations."""
 
     def __init__(
         self, capacity_bytes, *, allocation_unit=None, scope="shared", before_evict=None
@@ -96,11 +93,13 @@ class NativePageStore:
                 return page
         return None
 
-    def reserve_write(self, key, payload_bytes):
+    def reserve_write(self, key, payload_bytes, *, allocation_bytes=None):
         integer(payload_bytes, "payload_bytes", minimum=1)
         if key in self.pages:
             return None
         size = self.allocation_bytes(payload_bytes)
+        if allocation_bytes is not None:
+            size = integer(allocation_bytes, "allocation_bytes", minimum=size)
         if size > self.capacity_bytes:
             return None
         vetoed, deferred = set(), []
@@ -117,7 +116,7 @@ class NativePageStore:
                     continue
                 if not self.discard(old):
                     raise SimulationStateError("an eviction approval pinned its victim")
-            page = StoredPage(key, size, references=1)
+            page = StoredPage(key, size, payload_bytes, references=1)
             self.pages[key] = page
             self.mutation_version += 1
             self.lru[key] = None

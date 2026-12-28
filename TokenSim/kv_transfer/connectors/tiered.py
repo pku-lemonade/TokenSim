@@ -4,8 +4,9 @@ import simpy
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
+from TokenSim.kv_transfer.storage.pages import TierPage
 from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
-from TokenSim.kv_transfer.storage.tiered_service import TierPage, shared_service
+from TokenSim.kv_transfer.storage.tiered_service import shared_service
 from TokenSim.kv_transfer.storage.tiered_store import TieredStore
 
 from .grouped_offload import AsyncOffloadConnector
@@ -145,9 +146,7 @@ class TieredKVConnector(AsyncOffloadConnector):
         key = self.store.remote_key(page.key)
         if key in self.service.store.pages:
             return False
-        remote = self.service.store.reserve_write(
-            key, self.store.payload_bytes[page.key]
-        )
+        remote = self.service.store.reserve_write(key, page.payload_bytes)
         if remote is None:
             self.refused_l3_writes += 1
             return False

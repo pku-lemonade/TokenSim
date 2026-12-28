@@ -116,6 +116,7 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | Option in `kv_connector_extra_config` | Default | Behavior |
 | --- | --- | --- |
 | `cache_layout` | `uniform` | `uniform` or `grouped`, matched to the worker's KV layout |
+| `page_format` | `slot` | Grouped Mooncake charges the physical GPU slot per key by default and the unpadded group size with `compact`. |
 | `mode` | `embedded` | `embedded` (host link) or `standalone-store` (host link plus network hop) |
 | `protocol` | `rdma` | `tcp` (40 us, 12.5 GiB/s), `rdma` (8 us, 50 GiB/s), `nvlink` (2 us, 300 GiB/s) or `nvmeof` (80 us, 7 GiB/s) |
 | `global_segment_size` / `_gb` | 8 GiB | Per-rank contribution in `embedded` mode; total pool size in `standalone-store` mode |

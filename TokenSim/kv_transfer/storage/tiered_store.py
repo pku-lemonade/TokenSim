@@ -2,12 +2,15 @@
 
 from TokenSim.config.validation import integer
 from TokenSim.kv_transfer.storage.native import NativePageStore
-from TokenSim.kv_transfer.storage.tiered_service import TierPage
+
+from .pages import L3View, TierPage
 
 
-class TieredStore:
+class TieredStore(L3View):
     def __init__(self, connector, namespace):
-        self.connector, self.namespace = connector, namespace
+        super().__init__(connector.service.store, namespace)
+        self.validation_owner = self
+        self.connector = connector
         options = connector.options
         stride = connector.manager.layout.physical_slot_bytes
         self.local = NativePageStore(
@@ -16,8 +19,6 @@ class TieredStore:
             scope=f"tiered:l2:{connector.worker.id}",
             before_evict=self.before_evict,
         )
-        self.remote = connector.service.store
-        self.payload_bytes = {}
         self.one_shot = set()
         self.failed_admission_state = None
         self.stats = dict(
@@ -36,61 +37,42 @@ class TieredStore:
     def capacity_bytes(self):
         return self.local.capacity_bytes
 
-    def remote_key(self, key):
-        return self.namespace, key
-
     def lookup(self, key):
         local = self.local.lookup(key)
         if local is not None:
             return TierPage(key, local, self.local, 2)
-        remote = self.remote.lookup(self.remote_key(key))
-        return TierPage(key, remote, self.remote, 3) if remote is not None else None
+        return super().lookup(key)
 
     def reserve_write(self, key, size):
         integer(size, "payload_bytes", minimum=1)
         if key in self.local.pages:
             return None
-        state = (
+        if self.failed_admission_state == self._admission_state():
+            self.stats["refused_l2_writes"] += 1
+            return None
+        local = self.local.reserve_write(key, size)
+        if local is None:
+            self.failed_admission_state = self._admission_state()
+            self.stats["refused_l2_writes"] += 1
+            return None
+        return TierPage(key, local, self.local, 2)
+
+    def _admission_state(self):
+        return (
             self.local.mutation_version,
             self.remote.mutation_version,
             self.local.capacity_bytes,
             self.remote.capacity_bytes,
         )
-        if self.failed_admission_state == state:
-            self.stats["refused_l2_writes"] += 1
-            return None
-        local = self.local.reserve_write(key, size)
-        if local is None:
-            self.failed_admission_state = (
-                self.local.mutation_version,
-                self.remote.mutation_version,
-                self.local.capacity_bytes,
-                self.remote.capacity_bytes,
-            )
-            self.stats["refused_l2_writes"] += int(key not in self.local.pages)
-            return None
-        self.payload_bytes[key] = size
-        return TierPage(key, local, self.local, 2)
-
-    def finish_write(self, view):
-        view.backing.finish_write(view.page)
 
     def abort_write(self, view):
-        view.backing.abort_write(view.page)
+        super().abort_write(view)
         if view.tier == 2:
-            self.payload_bytes.pop(view.key, None)
             self.one_shot.discard(view.key)
 
     def acquire(self, view):
-        view.backing.acquire(view.page)
+        super().acquire(view)
         self.stats[f"l{view.tier}_read_pages"] += 1
-
-    def release(self, view):
-        view.backing.release(view.page)
-
-    def has_remote(self, key):
-        page = self.remote.pages.get(self.remote_key(key))
-        return page is not None and page.ready
 
     def excluded(self, key):
         return (
@@ -101,7 +83,6 @@ class TieredStore:
     def _forget_local(self, key):
         if self.excluded(key) and not self.has_remote(key):
             self.stats["selective_discard_pages"] += 1
-        self.payload_bytes.pop(key, None)
         self.one_shot.discard(key)
 
     def before_evict(self, page):
@@ -157,17 +138,14 @@ class TieredStore:
     def promote(self, view):
         if not self.connector.options.promote_reads:
             return
-        local = self.local.reserve_write(
-            view.key, self.payload_bytes.get(view.key, view.bytes)
-        )
+        local = self.local.reserve_write(view.key, view.page.payload_bytes)
         if local is not None:
-            self.payload_bytes[view.key] = view.bytes
             self.local.finish_write(local)
             self.stats["promotion_pages"] += 1
 
     def missing_bytes(self):
         return sum(
-            self.payload_bytes.get(k, p.bytes)
+            p.payload_bytes
             for k, p in self.local.pages.items()
             if p.ready and not self.has_remote(k)
         )

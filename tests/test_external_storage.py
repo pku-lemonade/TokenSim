@@ -17,12 +17,13 @@ from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
 from TokenSim.kv_transfer.connectors.mooncake_store import MooncakeStoreConnector
-from TokenSim.kv_transfer.connectors.store_pages import _SharedService, _StoreView
+from TokenSim.kv_transfer.connectors.store_pages import _SharedService
 from TokenSim.kv_transfer.storage.native import (
     NativePageStore,
     QueuedKVLink,
     validate_external_stores,
 )
+from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
 from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
 from TokenSim.mooncake.service import get_mooncake_service, shared_store
@@ -398,7 +399,7 @@ class ExternalStorageTest(unittest.TestCase):
         self.assertEqual(connector.service.store.memory_used_bytes, 8192)
 
         shared = NativePageStore(1024)
-        views = [SimpleNamespace(store=_StoreView(shared, (r,))) for r in range(4)]
+        views = [SimpleNamespace(store=L3View(shared, (r,))) for r in range(4)]
         self.assertEqual(validate_external_stores(views), 1)
         shared.used_bytes = 1
         with self.assertRaises(SimulationStateError):

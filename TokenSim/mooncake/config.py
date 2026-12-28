@@ -29,6 +29,7 @@ class MooncakeConfig:
     tenant_id: str = "default"
     cache_prefix: str = ""
     cache_layout: str = "uniform"
+    page_format: str = "slot"
     aggregate_tensor_parallel: bool = False
     mode: str = "embedded"
     protocol: str = "rdma"
@@ -76,6 +77,10 @@ class MooncakeConfig:
                 )
         if self.cache_layout not in {"uniform", "grouped"}:
             raise ConfigurationError("cache_layout must be uniform or grouped")
+        if self.page_format not in ("slot", "compact"):
+            raise ConfigurationError("page_format must be slot or compact")
+        if self.cache_layout == "uniform" and self.page_format != "slot":
+            raise ConfigurationError("compact pages require grouped KV")
         if self.cache_layout == "grouped" and self.aggregate_tensor_parallel:
             raise ConfigurationError("aggregate_tensor_parallel requires uniform cache")
         if self.mode not in SUPPORTED_MODES:

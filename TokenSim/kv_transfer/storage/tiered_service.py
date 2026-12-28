@@ -1,22 +1,8 @@
 """Environment-shared L3 capacity, aggregate network and backend arbitration."""
 
-from dataclasses import dataclass
-
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
 from TokenSim.kv_transfer.storage.queue import QueueLimits, StorageQueue
-
-
-@dataclass(frozen=True)
-class TierPage:
-    key: tuple
-    page: object
-    backing: object
-    tier: int
-
-    @property
-    def bytes(self):
-        return self.page.bytes
 
 
 class TieredService:
@@ -76,10 +62,14 @@ class TieredService:
                     l1[client.store.remote_key(key)] = sizes[key[0]]
             for key, page in client.store.local.pages.items():
                 if page.ready:
-                    size = client.store.payload_bytes.get(key, page.bytes)
+                    size = page.payload_bytes
                     l2[client.store.remote_key(key)] = size
                     replicated_l2 += size
-        l3 = {key: page.bytes for key, page in self.store.pages.items() if page.ready}
+        l3 = {
+            key: page.payload_bytes
+            for key, page in self.store.pages.items()
+            if page.ready
+        }
         union = dict(l1)
         union.update(l2)
         union.update(l3)

@@ -5,71 +5,15 @@ This models complete retained group pages, readiness and DMA ownership;
 it does not run the Mooncake C++ service or a model server.
 """
 
-from dataclasses import dataclass
-
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
+from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.service import CapacityLedger, shared_store
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 
 from .grouped_offload import AsyncOffloadConnector
-
-
-@dataclass(frozen=True)
-class _PageView:
-    # GPU import must see the original group/prefix/subslot identity. Only
-    # the external service wraps that key in a model/layout/shard namespace.
-    key: tuple
-    page: object
-
-    @property
-    def bytes(self):
-        return self.page.bytes
-
-
-class _StoreView:
-    def __init__(self, backing, namespace):
-        self.backing, self.namespace = backing, namespace
-
-    def lookup(self, key):
-        page = self.backing.lookup((self.namespace, key))
-        return _PageView(key, page) if page is not None else None
-
-    def reserve_write(self, key, size):
-        page = self.backing.reserve_write((self.namespace, key), size)
-        return _PageView(key, page) if page is not None else None
-
-    def finish_write(self, view):
-        self.backing.finish_write(view.page)
-
-    def abort_write(self, view):
-        self.backing.abort_write(view.page)
-
-    def acquire(self, view):
-        self.backing.acquire(view.page)
-
-    def release(self, view):
-        self.backing.release(view.page)
-
-    @property
-    def used_bytes(self):
-        return self.backing.used_bytes
-
-    @property
-    def capacity_bytes(self):
-        return self.backing.capacity_bytes
-
-    @property
-    def validation_owner(self):
-        return self.backing
-
-    def validate(self):
-        return self.backing.validate()
-
-    def describe(self):
-        return self.backing.describe()
 
 
 class _TransferPath:
@@ -245,7 +189,15 @@ class PageStore(AsyncOffloadConnector):
             self.store_config.pcp_rank,
             self.store_config.dcp_rank,
         )
-        self.store = _StoreView(service.store, service.namespace_token(namespace))
+        self.store = L3View(
+            service.store,
+            service.namespace_token(namespace),
+            allocation_unit=(
+                self.manager.layout.physical_slot_bytes
+                if self.store_config.page_format == "slot"
+                else None
+            ),
+        )
         host_link = worker.hardware_context.link(worker.device.host_link)
         host_args = {
             "utilization": self.store_config.transfer_utilization,
