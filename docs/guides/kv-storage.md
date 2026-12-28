@@ -161,6 +161,8 @@ The analytical timing paths use configured rates and omit competition with colle
 
 ### Measured operation profiles
 
+The [GB200 prefill example](../../data/kv_transfer/mooncake_store_inferencex_gb200.json) selects a 128-lane profile and a 140 GiB embedded segment per rank.
+Use `--kv_transfer_config data/kv_transfer/mooncake_store_inferencex_gb200.json` with the matching grouped workload.
 Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile file path and set `profile_concurrency` to the workload's number of concurrent lanes.
 The profiles describe direct grouped embedded RDMA calls in the InferenceX DeepSeek-V4-Pro-0813 workload.
 They require the matching device and physical slot size.

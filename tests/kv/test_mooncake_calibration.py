@@ -13,8 +13,10 @@ from scripts.validation.mooncake.extract import extract
 from scripts.validation.mooncake.fit import curve, mean_cost, singles
 from tests.kv.test_l3 import client, publish
 from tests.support.kv import layout
+from TokenSim.config.kv_transfer_config import KVTransferConfig
+from TokenSim.config.paths import default_data_root
 from TokenSim.errors import ConfigurationError
-from TokenSim.mooncake.config import parse_mooncake_config
+from TokenSim.mooncake.config import grouped_config, parse_mooncake_config
 from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
 from TokenSim.workload.request import Request
 
@@ -144,6 +146,18 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "32 samples"):
             curve(observations[:31])
         self.assertEqual(len(curve(observations + [(1024, 16384, 0.1)])), 1)
+
+    def test_bundled_prefill_configuration(self):
+        kv = KVTransferConfig.from_file(
+            default_data_root() / "kv_transfer/mooncake_store_inferencex_gb200.json"
+        )
+        c = grouped_config(kv.kv_connector_extra_config)
+        profile = OperationProfile.load(c.operation_profile, c.profile_concurrency)
+        self.assertEqual(
+            (kv.kv_role, c.profile_mode, profile.device, profile.concurrency),
+            ("kv_both", "mean", "gb200", 128),
+        )
+        self.assertEqual(c.global_segment_size, 140 << 30)
 
     def test_bundled_profiles(self):
         for device, expected in (("gb200", (444907, 444909)), ("gb300", (444888,))):
