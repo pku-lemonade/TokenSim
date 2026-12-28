@@ -5,18 +5,22 @@ from types import SimpleNamespace as NS
 
 import simpy
 
-from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage
-from TokenSim.config.kv_transfer_config import KVTransferConfig
+from tests.support.kv import client, full_layout, publish as publish_pages
+from TokenSim.block.hybrid.kv_layout import CacheLayerPage
 from TokenSim.errors import ConfigurationError
 from TokenSim.execution.lifecycle import run_simulation
-from TokenSim.kv_transfer.connectors.tiered import TieredKVConnector
 from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
 
 
 def connector(policy="write_through", env=None, **options):
-    env = env or simpy.Environment()
-    extra = dict(
+    link = NS(bandwidth_per_direction_bytes_per_s=100, latency_us=0)
+    page = CacheLayerPage("test", "full", 16, 1, tokens_per_state=2, alignment=1)
+    return client(
+        env,
+        backend="dram",
+        geometry=full_layout(page, 16),
+        hardware=NS(link=lambda name: link),
         l2_bytes_per_rank=128,
         l3_bytes=options.pop("l3_bytes", 256),
         staging_bytes_per_rank=16,
@@ -28,61 +32,11 @@ def connector(policy="write_through", env=None, **options):
         transfer_utilization=1,
         **options,
     )
-    cfg = KVTransferConfig(
-        kv_connector="TieredKVConnector",
-        kv_role="kv_both",
-        kv_connector_extra_config=extra,
-    )
-    pins = []
-    manager = NS(
-        layout=NS(
-            physical_slot_bytes=16,
-            groups=[
-                CacheGroup(
-                    0,
-                    (
-                        CacheLayerPage(
-                            "test", "full", 16, 1, tokens_per_state=2, alignment=1
-                        ),
-                    ),
-                )
-            ],
-        ),
-        publish_callbacks=[],
-        pin_transfer=lambda b: pins.append(b),
-        unpin_transfer=lambda b: pins.remove(b),
-    )
-    link = NS(bandwidth_per_direction_bytes_per_s=100, latency_us=0)
-    worker = NS(
-        id=0,
-        env=env,
-        scheduler=NS(block_manager=manager),
-        hardware_context=NS(link=lambda name: link),
-        device=NS(host_link="pcie"),
-        nettype="net",
-        model_spec=NS(cache_signature=lambda: ("model",)),
-        parallel_config=NS(tensor_parallel_size=1, pipeline_parallel_size=1),
-        tp_rank=0,
-        pp_rank=0,
-    )
-    result = TieredKVConnector(cfg, NS(hybrid_layout=manager.layout))
-    result.bind_runtime(worker)
-
-    def notify():
-        if not result.changed.triggered:
-            result.changed.succeed()
-        result.changed = env.event()
-
-    result.notify = notify
-    result.pins = pins
-    return result
 
 
 def publish(c, key, one_shot=False):
-    block = NS(block_hash=(0, key, 0))
-    c._queue_write(NS(group_bytes=8), 0, block, NS(cache_one_shot=one_shot))
-    c.wait_for_save()
-    return block
+    req = publish_pages(c, 1, hash_ids=[key], cache_one_shot=one_shot)
+    return c.manager.cache[(0, req.input_cache_keys[0], 0)]
 
 
 class TieredCacheTest(unittest.TestCase):
@@ -95,11 +49,11 @@ class TieredCacheTest(unittest.TestCase):
         c = connector()
         block = publish(c, "a")
         self.assertIsNone(c.store.lookup(block.block_hash))
-        self.assertEqual(c.pins, [block])
+        self.assertEqual(c.manager.transfer_references, {block.block_number: 1})
         c.env.run(until=0.17)
         self.assertEqual(c.store.lookup(block.block_hash).tier, 2)
         self.assertFalse(c.store.has_remote(block.block_hash))
-        self.assertEqual(c.pins, [])
+        self.assertFalse(c.manager.transfer_references)
         self.assertEqual(c.store.local.pages[block.block_hash].references, 1)
         c.env.run()
         self.assertTrue(c.store.has_remote(block.block_hash))
@@ -125,12 +79,12 @@ class TieredCacheTest(unittest.TestCase):
         block = publish(c, "a")
         c.env.run(until=0.17)
         self.assertEqual(c.store.local.used_bytes, 0)
-        self.assertEqual(c.pins, [])
+        self.assertFalse(c.manager.transfer_references)
         self.assertEqual(c.staging_lock.count, 1)
         self.assertIsNone(c.store.lookup(block.block_hash))
         c.env.run()
         self.assertEqual(c.store.lookup(block.block_hash).tier, 3)
-        self.assertEqual(c.pins, [])
+        self.assertFalse(c.manager.transfer_references)
         self.assertEqual(c.write_link.bytes, 16)
 
     def test_shared_l3_deduplicates_equal_shards_and_pins_reads(self):
@@ -170,7 +124,6 @@ class TieredCacheTest(unittest.TestCase):
                 ]
                 for c, key in ((a, "x"), (b, "y")):
                     publish(c, key)
-                    c.worker.connector = c
                 env.run()
                 start = env.now
                 engine = NS(
@@ -237,10 +190,10 @@ class TieredCacheTest(unittest.TestCase):
         self.assertEqual(c.store.stats["selective_discard_pages"], 2)
         self.assertEqual(c.service.completed["write"], 0)
 
-        key = (0, "2", 0)
-        c.enqueue_flush(c.store.local.pages[key])
+        victim = next(iter(c.store.local.pages.values()))
+        c.enqueue_flush(victim)
         c.env.run()
-        c.store.drop_local(c.store.local.pages[key])
+        c.store.drop_local(victim)
         self.assertEqual(c.store.stats["selective_discard_pages"], 2)
         c.store.validate_drained()
 

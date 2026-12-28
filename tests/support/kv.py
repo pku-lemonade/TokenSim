@@ -36,26 +36,29 @@ def layout(eagle=False):
     )
 
 
+def full_layout(page, stride):
+    return HybridKVLayout((CacheGroup(0, (page,)),), 16, stride, 32, 0, 32, 128)
+
+
 def client(
     env=None,
     *,
-    backend=None,
+    name="MooncakeStoreConnector",
     node="node0",
     rank=0,
     device="TestGPU",
     geometry=None,
+    hardware=None,
     **options,
 ):
     """Bind a grouped store with a real scheduler. An L3 backend adds private L2."""
-    if backend is None:
-        name = "MooncakeStoreConnector"
+    if "backend" in options:
+        name = "TieredKVConnector"
+    elif name == "MooncakeStoreConnector":
         options = (
             dict(cache_layout="grouped", load_async=True, transfer_overlap=True)
             | options
         )
-    else:
-        name = "TieredKVConnector"
-        options["backend"] = backend
     config = KVTransferConfig(
         kv_connector=name, kv_role="kv_both", kv_connector_extra_config=options
     )
@@ -70,7 +73,7 @@ def client(
         engine=NS(dp_coordinator=None, config=NS(random_seed=42)),
         scheduler=LLMPagedAttnScheduler(rank, cache, connector=c),
         connector=c,
-        hardware_context=make_hardware(),
+        hardware_context=hardware or make_hardware(),
         device=make_device(device),
         model_spec=make_model(),
         parallel_config=NS(tensor_parallel_size=1, pipeline_parallel_size=1),
@@ -79,6 +82,7 @@ def client(
         network=node,
         nettype="ethernet-test",
     )
+    worker.engine.workers = [worker]
     c.bind_runtime(worker)
     return c
 
@@ -87,13 +91,11 @@ def publish(connector, blocks=4, *, request_id=0, **metadata):
     """Issue a save without advancing the clock or waiting for visibility."""
     m = connector.manager
     size = m.block_size
-    r = Request(
-        request_id, blocks * size, 1, size, hash_ids=list(range(blocks)), **metadata
-    )
+    metadata.setdefault("hash_ids", list(range(blocks)))
+    r = Request(request_id, blocks * size, 1, size, **metadata)
     m.allocate(r)
     m.ensure_slots(r, r.prefill_len)
     r.num_computed_tokens = r.prefill_len
-    m.cache_computed(r)
     m.free(r)
     connector.submit_save()
     return r
