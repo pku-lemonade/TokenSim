@@ -187,6 +187,10 @@ Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl
 `TieredKVConnector` coordinates L1 GPU slots, per-rank L2 host DRAM (`l2_bytes_per_rank`, `staging_bytes_per_rank`) and a shared L3 service (`l3_bytes`, `backend`, `backend_bytes_per_second`, `backend_latency_us`, `network_bytes_per_second`, `network_latency_us`).
 Set `l3_name` to separate independent pools with the same capacity and timing assumptions.
 Clients of a single pool share its aggregate network and media budgets.
+The result field `l3_services` reports a single lifetime snapshot for each pool used by the engine.
+It includes warmup and completed tail writes.
+Each worker's `shared_l3` entry in a replay window references the same pool totals.
+Use the per-pool result to avoid adding these bytes once per worker.
 The simulator caps a transaction at the submitting node's bandwidth.
 
 The default `dram` medium uses 100 GB/s and 1 µs in each direction.

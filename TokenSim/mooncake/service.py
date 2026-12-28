@@ -121,9 +121,24 @@ class MooncakeService(L3Service):
         return options
 
     def describe(self):
-        result = super().describe()
+        if isinstance(self.store, MooncakeStore):
+            result = dict(storage=self.store.describe())
+            state = getattr(self, "uniform_queue_state", None)
+            if state is not None:
+                result["backend_queue"] = state.describe()
+        else:
+            result = super().describe()
+        result.update(mode=self.config.mode, staging_bytes=self.staging_bytes)
         if self.embedded:
             result["embedded"] = self.embedded.describe()
+        if self.profile:
+            result["profile"] = dict(
+                device=self.profile.device,
+                concurrency=self.profile.concurrency,
+                mode=self.config.profile_mode,
+                bytes_per_key=self.profile.bytes_per_key,
+                fitted_runs=self.profile.sources,
+            )
         return result
 
     def _network(self, client, kind, pages, size):

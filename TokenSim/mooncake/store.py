@@ -63,6 +63,16 @@ class MooncakeStore:
         self.register_storage_stats(self.stats)
         self._access_counter = 0
 
+    def describe(self):
+        far = self.offload
+        return dict(
+            scope="shared",
+            memory_used_bytes=self.memory_used_bytes,
+            memory_capacity_bytes=self.memory_capacity_bytes,
+            offload_used_bytes=far.used_blocks * self.block_bytes if far else 0,
+            offload_capacity_bytes=far.backend.capacity_bytes if far else 0,
+        )
+
     def probe(self, keys: list[PoolKey], *, now: float = 0.0) -> StoreHit:
         if not keys:
             return StoreHit(keys=[], hit_blocks=0, tier=None)

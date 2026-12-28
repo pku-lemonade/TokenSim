@@ -12,6 +12,7 @@ from TokenSim.block.hybrid.manager import HybridKVBlockManager
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
+from TokenSim.reporting.stats import get_l3_services
 from TokenSim.scheduler.status import WorkerStatus
 from TokenSim.workload.request import Request
 
@@ -128,6 +129,22 @@ class L3PagesTest(unittest.TestCase):
                     direct.service.coverage()["l3_unique_payload_bytes"], 896
                 )
                 tiered.store.validate_drained()
+
+    def test_l3_results_count_shared_storage_once_and_skip_unrelated_engines(self):
+        env = simpy.Environment()
+        writer = client(env)
+        reader = client(env, rank=1)
+        client(env, name="TieredKVConnector", l3_name="other-engine")
+        engine = NS(env=env, workers=[NS(connector=c) for c in (writer, reader)])
+        publish(writer)
+        env.run()
+        (snapshot,) = get_l3_services(engine)
+        self.assertEqual(snapshot["clients"], 2)
+        self.assertEqual(snapshot["provider"], "mooncake")
+        self.assertEqual(snapshot["completed_bytes"], dict(write=1280, read=0))
+        self.assertEqual(snapshot["storage"]["used_bytes"], 1280)
+        self.assertEqual(snapshot["staging_bytes"], 2 << 30)
+        self.assertEqual(snapshot["embedded"]["segments"], 2)
 
     def test_named_services_and_tenant_isolation(self):
         env = simpy.Environment()
@@ -294,6 +311,9 @@ class UniformLookupTest(unittest.TestCase):
                     expected = 32 * 4 * 2 * 16 * 2 * heads
                     c = engine.workers[0].connector
                     self.assertEqual(c.service.store.memory_used_bytes, expected)
+                    (snapshot,) = get_l3_services(engine)
+                    self.assertEqual(snapshot["storage"]["memory_used_bytes"], expected)
+                    self.assertEqual(snapshot["clients"], tp)
                     self.assertEqual(
                         sum(w.connector.stats.bytes for w in engine.workers), expected
                     )

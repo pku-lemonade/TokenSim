@@ -213,6 +213,9 @@ class ProfiledTransfersTest(unittest.TestCase):
                 c.service.profile.seconds(op, 10) for op in ("save_exists", "save_put")
             ),
         )
+        profile = c.service.describe()["profile"]
+        self.assertEqual(profile["mode"], "mean")
+        self.assertEqual(profile["fitted_runs"], (444907, 444909))
         self.assertFalse(c.streams)
         self.assertIsNone(c.service.embedded.fabric)
         self.assertEqual(c.write_link.bytes, 0)

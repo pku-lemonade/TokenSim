@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -377,6 +378,28 @@ def get_moe_stats(engine: LLMEngine, *, split_domains=True) -> dict[str, Any]:
     if split_domains:
         result.update(moe_domain_stats(engine, get_moe_stats))
     return result
+
+
+def get_l3_services(engine):
+    """Return one lifetime snapshot per physical service used by this engine."""
+    registry = getattr(engine.env, "l3_services", {})
+    if not registry:
+        return []
+    clients = Counter(
+        id(getattr(c, "service", None))
+        for worker in engine.workers
+        for c in flatten_connectors(worker.connector)
+    )
+    return [
+        dict(
+            provider=provider,
+            name=name,
+            clients=clients[id(service)],
+            **service.describe(),
+        )
+        for (provider, name), (_, service) in registry.items()
+        if id(service) in clients
+    ]
 
 
 def get_mooncake_stats(engine: LLMEngine) -> dict[str, Any]:
