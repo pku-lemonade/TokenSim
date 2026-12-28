@@ -304,13 +304,7 @@ class Request:
             self.reloaded_cpu_tokens += cpu_tokens
         self.prefill_admission_count += 1
 
-    def set_cache_sources(self, gpu_tokens, cpu_tokens):
-        """Split a context hit into prompt and generated tokens without counting an admission."""
-        if (
-            min(gpu_tokens, cpu_tokens) < 0
-            or gpu_tokens + cpu_tokens >= self.context_len
-        ):
-            raise SimulationStateError("context-source tokens must leave a real query")
+    def _set_cache_sources(self, gpu_tokens, cpu_tokens):
         self.gpu_cached_context_tokens = gpu_tokens
         self.external_cached_context_tokens = cpu_tokens
         self.gpu_cached_prefill_tokens = min(self.prefill_len, gpu_tokens)
@@ -320,23 +314,37 @@ class Request:
 
     def observe_uniform_sources(self, gpu_tokens, cpu_tokens) -> None:
         # A uniform block can contain the last query token.
-        gpu = min(gpu_tokens, self.context_len - 1)
-        cpu = min(cpu_tokens, self.context_len - 1 - gpu)
-        self.set_cache_sources(gpu, cpu)
+        available = max(0, self.context_len - 1)
+        gpu = min(gpu_tokens, available)
+        self._set_cache_sources(gpu, min(cpu_tokens, available - gpu))
         self.record_prefill_admission(
             self.gpu_cached_prefill_tokens, self.external_cached_prefill_tokens
         )
 
-    def record_context_admission(self, gpu_tokens, cpu_tokens):
-        """Record a whole-context hit without expanding the input denominator."""
-        self.set_cache_sources(gpu_tokens, cpu_tokens)
-        gpu = self.gpu_cached_prefill_tokens
-        cpu = self.external_cached_prefill_tokens
-        self.cached_prefill_tokens = gpu + cpu
+    def apply_context_reuse(self, gpu_tokens, cpu_tokens):
+        """Prepare the prompt and generated prefix for a load or prefetch."""
+        if (
+            min(gpu_tokens, cpu_tokens) < 0
+            or gpu_tokens + cpu_tokens >= self.context_len
+        ):
+            raise SimulationStateError("context-source tokens must leave a real query")
+        self._set_cache_sources(gpu_tokens, cpu_tokens)
+        self.cached_prefill_tokens = (
+            self.gpu_cached_prefill_tokens + self.external_cached_prefill_tokens
+        )
         self.cached_prefill_blocks = self.cached_prefill_tokens // self.block_size
         self.effective_prefill_tokens = self.prefill_len - self.cached_prefill_tokens
-        self.reloaded_generated_gpu_tokens += gpu_tokens - gpu
-        self.reloaded_generated_cpu_tokens += cpu_tokens - cpu
+
+    def record_context_admission(self, gpu_tokens, cpu_tokens):
+        self.apply_context_reuse(gpu_tokens, cpu_tokens)
+        self.record_cache_sources()
+
+    def record_cache_sources(self):
+        """Only demand admissions contribute to the original prompt denominator."""
+        gpu = self.gpu_cached_prefill_tokens
+        cpu = self.external_cached_prefill_tokens
+        self.reloaded_generated_gpu_tokens += self.gpu_cached_context_tokens - gpu
+        self.reloaded_generated_cpu_tokens += self.external_cached_context_tokens - cpu
         self.record_prefill_admission(gpu, cpu)
 
     def admission_state(self) -> tuple:

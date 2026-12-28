@@ -22,13 +22,14 @@ def admit_async(scheduler, req, local_plan, external):
     if hits:
         req.gpu_cached_context_tokens = local
         scheduler.connector.begin_load(req, boundary, hits)
+        req.record_cache_sources()
         scheduler.inflight_prefills[req.id] = req
-    else:
-        if req.needs_recompute:
-            req.recompute_tokens = max(0, req.context_len - local)
-        req.start_context_build(local)
-        req.status = RequestStatus.RUNNING
-    req.record_context_admission(local, boundary - local)
+        return
+    if req.needs_recompute:
+        req.recompute_tokens = max(0, req.context_len - local)
+    req.start_context_build(local)
+    req.record_context_admission(local, 0)
+    req.status = RequestStatus.RUNNING
 
 
 def resume_uniform(scheduler, req, tokens, query_tokens, step):

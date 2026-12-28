@@ -43,13 +43,17 @@ class QueuedTransfers:
         """Acquire both ends before the worker yields to another request."""
         if req.id in self.loads or req.id in self.scheduler.loading:
             raise SimulationStateError(f"Request {req.id} already has a KV load")
+        pins = None
         try:
             pins = self._pin_load(req, hits)
+            local = req.gpu_cached_context_tokens
+            req.apply_context_reuse(local, boundary - local)
         except Exception:
+            if pins is not None:
+                self._unpin_load(pins)
             self.manager.release_request_blocks(req)
             self.on_request_released(req)
             raise
-        req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
         req.status = RequestStatus.WAITING_FOR_KV
         self.scheduler.loading[req.id] = req
         return self._submit(self._load(req, boundary, pins), req)
@@ -64,7 +68,9 @@ class QueuedTransfers:
                 and self.manager.block_table.get_num_blocks(req.id)
             ):
                 self._publish_load(req, boundary, pins)
-                ready = not req.control_prefetch
+                if not req.control_prefetch:
+                    self.scheduler.loaded_waiting.append(req)
+                    ready = True
         finally:
             if not ready:
                 self._release_load(req)
@@ -77,8 +83,6 @@ class QueuedTransfers:
         req.status = RequestStatus.WAITING
         if req.control_prefetch:
             req.control_prefetch_callback(self.scheduler, req, *prefetch_args)
-        else:
-            self.scheduler.loaded_waiting.append(req)
 
     def _release_load(self, req):
         # Foreground cancellation can already have detached this request and

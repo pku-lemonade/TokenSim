@@ -69,6 +69,8 @@ class L3PagesTest(unittest.TestCase):
         self.assertEqual(boundary, 48)
         reader.manager.allocate(req)
         reader.begin_load(req, boundary, hits)
+        self.assertEqual(req.cached_prefill_tokens, boundary)
+        self.assertEqual(req.prefill_admission_count, 0)
         writer.env.run()
         self.assertEqual(reader.service.completed, dict(write=1280, read=640))
         self.assertEqual(reader.service.links["read"].bytes, 640)
