@@ -236,6 +236,8 @@ def _config_fingerprint(config: MooncakeConfig) -> str:
         "save_policy",
         "load_async",
         "enable_lookup",
+        "lookup_async",
+        "lookup_latency_us",
         "transfer_overlap",
         "local_buffer_size",
     ]

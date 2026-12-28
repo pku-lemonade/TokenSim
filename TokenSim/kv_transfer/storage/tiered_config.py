@@ -112,7 +112,8 @@ class TieredConfig:
             )
             raw["mooncake"] = grouped_config(defaults | settings)
             if (
-                not raw["mooncake"].enable_lookup
+                raw["mooncake"].lookup_async
+                or not raw["mooncake"].enable_lookup
                 or raw["mooncake"].admission_policy != "always"
             ):
                 raise ConfigurationError(

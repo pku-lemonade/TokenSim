@@ -24,6 +24,7 @@ class PageStore(AsyncOffloadConnector):
         self.store_config = grouped_config(config.kv_connector_extra_config)
         self.mooncake_stats = MooncakeStats()
         self.saving = {}
+        self.lookups = {}
         self.lookup_enabled = (
             config.kv_role != "kv_producer" and self.store_config.enable_lookup
         )
@@ -65,22 +66,44 @@ class PageStore(AsyncOffloadConnector):
     def budget_bytes(self):
         return self.service.budget_bytes
 
+    @property
+    def active_jobs(self):
+        return super().active_jobs + sum(not e.processed for e in self.lookups.values())
+
     def defer_lookup(self, req, local_plan):
-        """One cumulative key proves the complete prefix up to that block."""
-        if not self.lookup_enabled or not self.saving:
+        delay = self.store_config.lookup_latency_us
+        if not self.lookup_enabled or not (delay or self.saving):
             return False
-        session = conversation_id(req)
         index = local_plan.hit_tokens // self.manager.block_size
-        if session is None or index >= min(
+        if index >= min(
             len(local_plan.input_keys), (req.context_len - 1) // self.manager.block_size
         ):
             return False
-        return any(
+        # The first missing cumulative key proves every preceding block.
+        session = conversation_id(req)
+        if session is not None and any(
             scope == (req.session_key, session)
             and index < count
             and keys[index] == local_plan.input_keys[index]
             for scope, keys, count in self.saving.values()
-        )
+        ):
+            self.lookups.pop(req.id, None)
+            return True
+        if not delay:
+            return False
+        if req.id not in self.lookups:
+            ready = self.env.timeout(delay / 1e6)
+            self.lookups[req.id] = ready
+
+            def completed(event):
+                if self.lookups.get(req.id) is event:
+                    self.notify()
+
+            ready.callbacks.append(completed)
+        return not self.lookups[req.id].processed
+
+    def on_request_released(self, req):
+        self.lookups.pop(req.id, None)
 
     def probe(self, req, local_plan):
         if not self.lookup_enabled:
@@ -90,6 +113,7 @@ class PageStore(AsyncOffloadConnector):
         )
 
     def observe_lookup(self, req, local, hits):
+        self.lookups.pop(req.id, None)
         if self.lookup_enabled:
             self.mooncake_stats.record_query(req.context_len, local, hits)
 
@@ -158,6 +182,8 @@ class PageStore(AsyncOffloadConnector):
             "read": self.read_link.describe(),
             "write": self.write_link.describe(),
             "loading_requests": len(self.loads),
+            "lookup_async": self.store_config.lookup_async,
+            "lookup_latency_us": self.store_config.lookup_latency_us,
             "write_jobs": self.write_jobs,
             "save_scope": "newly computed complete retained group pages; duplicate writes suppressed",
             "deployment_mode": self.store_config.mode,

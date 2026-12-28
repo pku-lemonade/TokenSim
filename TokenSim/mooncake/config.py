@@ -43,6 +43,8 @@ class MooncakeConfig:
     offload: BackendSpec | dict[str, Any] | None = None
     enable_offload: bool = False
     enable_lookup: bool = True
+    lookup_async: bool = False
+    lookup_latency_us: float = 0.0
     offload_tier: str = "ssd"
     ssd_capacity_bytes: int = 0
     ssd_read_bandwidth_bytes_per_s: float = 7 * _GB
@@ -200,11 +202,21 @@ class MooncakeConfig:
         for name in (
             "enable_offload",
             "enable_lookup",
+            "lookup_async",
             "load_async",
             "transfer_overlap",
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ConfigurationError(f"{name} must be a boolean")
+        _finite_number(self.lookup_latency_us, "lookup_latency_us")
+        if self.lookup_latency_us and not self.lookup_async:
+            raise ConfigurationError("lookup_latency_us requires lookup_async")
+        if self.lookup_async and (
+            self.cache_layout != "grouped" or not self.enable_lookup
+        ):
+            raise ConfigurationError(
+                "lookup_async requires enabled grouped Mooncake lookup"
+            )
         if self.transfer_overlap and not self.load_async:
             raise ConfigurationError("transfer_overlap requires load_async")
         for name in (

@@ -5,6 +5,7 @@ import unittest
 import simpy
 
 from tests.kv.test_l3 import client, publish
+from TokenSim.errors import ConfigurationError
 from TokenSim.scheduler.core import LLMPagedAttnScheduler
 from TokenSim.workload.request import Request
 
@@ -93,3 +94,59 @@ class SessionSaveTest(unittest.TestCase):
         self.assertEqual(c.mooncake_stats.get_count, 0)
         c.manager.validate_conservation()
         c.service.store.validate_drained()
+
+
+class AsyncLookupTest(unittest.TestCase):
+    def test_lookup_waits_without_pins_and_rechecks_visibility_at_completion(self):
+        c = setup(lookup_async=True, lookup_latency_us=1000)
+        req = request(2)
+        enqueue(c, req)
+        for _ in range(3):
+            self.assertEqual(c.scheduler.schedule()[0], [])
+            self.assertEqual(c.active_jobs, 1)
+        self.assertFalse(c.manager.tables)
+        self.assertFalse(c.mooncake_stats.cache_query_tokens)
+        writer = client(c.env, rank=1)
+        publish(writer)
+        c.env.run(until=0.001)
+        self.assertTrue(c.pending_io)
+        c.env.run()
+        self.assertFalse(c.pending_io)
+        c.scheduler.schedule()
+        self.assertFalse(c.lookups)
+        self.assertEqual(c.active_jobs, 1)
+        c.env.run()
+        self.assertEqual(req.external_cached_context_tokens, 64)
+        self.assertEqual(c.mooncake_stats.get_count, 1)
+        self.assertFalse(c.pending_io)
+        c.manager.validate_conservation()
+
+    def test_cancel_pending_lookup_detaches_without_a_load(self):
+        c = setup(lookup_async=True, lookup_latency_us=2000)
+        first, second = request(2), request(3)
+        enqueue(c, first, second)
+        c.scheduler.schedule()
+        self.assertEqual(c.active_jobs, 2)
+        first.request_cancel(c.env)
+        c.scheduler.cancel_request(first)
+        self.assertEqual(c.active_jobs, 1)
+        c.env.run()
+        self.assertEqual(c.scheduler.schedule()[0], [second])
+        self.assertFalse(c.lookups)
+        self.assertNotIn(first.id, c.manager.tables)
+        self.assertEqual(c.mooncake_stats.store_miss_count, 1)
+        self.assertEqual(c.mooncake_stats.get_count, 0)
+
+    def test_unmeasured_or_inapplicable_lookup_latency(self):
+        c = setup(lookup_async=True)
+        req = request(1)
+        enqueue(c, req)
+        self.assertEqual(c.scheduler.schedule()[0], [req])
+        self.assertFalse(c.pending_io)
+        for options in (
+            dict(lookup_latency_us=1),
+            dict(lookup_async=True, enable_lookup=False),
+            dict(lookup_async=True, lookup_latency_us=-1),
+        ):
+            with self.assertRaises(ConfigurationError):
+                setup(**options)

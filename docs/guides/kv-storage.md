@@ -130,6 +130,7 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | `num_nics`, `parallel_paths`, `transfer_utilization` | `1`, `1`, `1.0` | Path parallelism `max(num_nics, parallel_paths)` and bandwidth utilization in `(0, 1]` |
 | `fixed_latency_us`, `bandwidth_bytes_per_s` | unset | Global protocol overrides (`protocol_latency_us` / `protocol_bandwidth_bytes_per_s` override per protocol) |
 | `enable_lookup` | `true` | Toggle client lookup while keeping its embedded DRAM contribution |
+| `lookup_async`, `lookup_latency_us` | `false`, 0 | A direct grouped client can defer admission during a configured metadata round trip. |
 | `offload` | unset | Pluggable offload tier `{backend, name, config}` |
 | `enable_offload`, `offload_tier`, `ssd_*` | `false`, `ssd` | Built-in SSD capacity, bandwidth and latency fields |
 
@@ -139,6 +140,9 @@ The generic tiered policy can combine a local GPU prefix with the remaining page
 A grouped Mooncake client defers a session's lookup when its pending save covers a matching prefix beyond the GPU hit.
 The scheduler can admit other requests while preserving the order of deferred requests.
 The check uses the conversation and replay scope, then compares the first missing cumulative block key.
+Set `lookup_async` to true with a positive `lookup_latency_us` to model the separate prefix metadata request.
+The scheduler retries after that delay, checks current object visibility and pins pages only on admission.
+The archived operation counters cover save-side duplicate checks and omit this lookup, so the default adds zero time.
 Planning a grouped load leaves the replacement order and transfer counters unchanged until admission.
 A mixed read attributes each restored token to the tier of its selected block after trimming the sampling boundary.
 
