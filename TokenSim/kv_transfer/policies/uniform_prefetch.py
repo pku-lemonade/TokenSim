@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import simpy
 
-from TokenSim.storage import IORequest
+from TokenSim.storage.interfaces import service_seconds
 from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, is_child
 
@@ -126,9 +126,9 @@ class UniformPrefetch:
             cost = 0.0
             if store.offload is not None:
                 cost = sum(
-                    store.offload.backend.estimate_io(
-                        IORequest("read", connector.block_bytes)
-                    ).service_seconds
+                    service_seconds(
+                        store.offload.backend, "read", connector.block_bytes
+                    )
                     for key in snapshot.keys[:count]
                     if key.to_string() in store.objects
                     and store.objects[key.to_string()].tier != "memory"

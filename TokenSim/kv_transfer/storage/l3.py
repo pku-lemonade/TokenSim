@@ -1,7 +1,7 @@
 """Shared KV service with client-independent capacity and transaction timing."""
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.storage import IORequest
+from TokenSim.storage.interfaces import service_seconds
 
 from .native import QueuedKVLink
 from .queue import QueueLimits, StorageQueue
@@ -101,11 +101,10 @@ class L3Service:
             )
 
     def _media(self, kind, size):
-        request = IORequest(kind, size)
         if kind == "write":
             self.queue.reserve_write(size)
         yield from self.queue.execute(
-            kind, size, lambda: self.medium.estimate_io(request).service_seconds
+            kind, size, lambda: service_seconds(self.medium, kind, size)
         )
 
     def describe(self):

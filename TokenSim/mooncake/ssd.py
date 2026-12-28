@@ -4,9 +4,10 @@ from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from TokenSim.errors import ConfigurationError, SimulationStateError
+from TokenSim.errors import ConfigurationError
 from TokenSim.mooncake.config import MooncakeConfig
-from TokenSim.storage import IOCost, IORequest, StorageBackendFactory
+from TokenSim.storage import StorageBackendFactory
+from TokenSim.storage.interfaces import service_seconds
 from TokenSim.storage.ssd import legacy_ssd_backend, legacy_ssd_profile
 
 
@@ -62,7 +63,7 @@ class OffloadTier:
             tier=self.tier,
             blocks=blocks,
             bytes=bytes_,
-            latency=self._read_latency(bytes_),
+            latency=service_seconds(self.backend, "read", bytes_),
         )
         return self._observe("read", key, operation)
 
@@ -105,7 +106,7 @@ class OffloadTier:
                 evicted_keys=[key],
             )
         bytes_ = blocks * self.block_bytes
-        latency = self._write_latency(bytes_)
+        latency = service_seconds(self.backend, "write", bytes_)
         for candidate in candidates:
             self.discard(candidate)
             evicted.append(candidate)
@@ -130,20 +131,6 @@ class OffloadTier:
         self._used_blocks -= self._blocks.pop(key, 0)
         self._lru.pop(key, None)
         self._protected_until.pop(key, None)
-
-    def _read_latency(self, bytes_: int) -> float:
-        return self._latency("read", bytes_)
-
-    def _write_latency(self, bytes_: int) -> float:
-        return self._latency("write", bytes_)
-
-    def _latency(self, operation, nbytes):
-        if nbytes <= 0:
-            return 0.0
-        cost = self.backend.estimate_io(IORequest(operation, nbytes))
-        if not isinstance(cost, IOCost):
-            raise SimulationStateError("storage backend estimate_io must return IOCost")
-        return float(cost.service_seconds)
 
     def describe(self):
         if self.legacy_ssd:

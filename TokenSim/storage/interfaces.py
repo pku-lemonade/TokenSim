@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from TokenSim.config.validation import integer, number
-from TokenSim.errors import ConfigurationError
+from TokenSim.errors import ConfigurationError, SimulationStateError
 
 
 @dataclass(frozen=True)
@@ -43,3 +43,13 @@ class StorageBackend(Protocol):
     def estimate_io(self, request: IORequest) -> IOCost: ...
 
     def describe(self) -> dict[str, Any]: ...
+
+
+def service_seconds(backend: StorageBackend, operation: str, nbytes: int) -> float:
+    """Apply the byte-based media contract at every I/O submission."""
+    if nbytes == 0:
+        return 0.0
+    cost = backend.estimate_io(IORequest(operation, nbytes))
+    if not isinstance(cost, IOCost):
+        raise SimulationStateError("storage backend estimate_io must return IOCost")
+    return float(cost.service_seconds)

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from tests.test_uniform_async_store import setup
 from TokenSim.errors import SimulationStateError
 from TokenSim.execution.lifecycle import run_simulation
+from TokenSim.storage import IOCost
 from TokenSim.workload.request import Request
 
 
@@ -92,7 +93,9 @@ class TransferLifecycleTest(unittest.TestCase):
         c = engine.workers[0].connector
         media = c.service.store.offload
         with patch.object(
-            media, "_write_latency", side_effect=[1.0, ValueError("bad estimate")]
+            media.backend,
+            "estimate_io",
+            side_effect=[IOCost(1.0), ValueError("bad estimate")],
         ):
             with self.assertRaisesRegex(ValueError, "bad estimate"):
                 env.run()
@@ -149,9 +152,9 @@ class TransferLifecycleTest(unittest.TestCase):
         c = engine.workers[0].connector
         replay = SimpleNamespace(cancellation_timeout=10, issue_window_end_at=None)
         with patch.object(
-            c.service.store.offload,
-            "_write_latency",
-            side_effect=[1.0, ValueError("bad estimate")],
+            c.service.store.offload.backend,
+            "estimate_io",
+            side_effect=[IOCost(1.0), ValueError("bad estimate")],
         ):
             with self.assertRaisesRegex(SimulationStateError, "bad estimate"):
                 run_simulation(engine, env.timeout(0.01), replay=replay)
