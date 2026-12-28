@@ -153,13 +153,11 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
             if request is not None and request.cancel_requested:
                 continue
             keys = self._pool_keys_from_plan(plan)
-            store_timing = self.service.store.put_with_timing(
+            store_timing = self._write_objects(
                 keys,
                 blocks=plan.blocks,
                 now=self.simulation_time,
                 initial_delay=latency + plan.latency,
-                stats=self.mooncake_stats,
-                admission_policy=self.options.admission_policy,
             )
             total_latency = plan.latency + store_timing.accounting_latency
             blocking_latency = plan.latency + store_timing.blocking_latency

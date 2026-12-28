@@ -245,11 +245,8 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
 
             def write():
                 wire = self.wire_latency(size)
-                timing = self.service.store.put_with_timing(
-                    list(keys),
-                    now=self.env.now,
-                    initial_delay=wire,
-                    stats=self.mooncake_stats,
+                timing = self._write_objects(
+                    list(keys), now=self.env.now, initial_delay=wire
                 )
                 return wire + timing.accounting_latency
 

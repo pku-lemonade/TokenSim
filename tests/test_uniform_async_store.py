@@ -16,8 +16,8 @@ from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
 
 
-def setup(policy=None, annotated=False, **options):
-    env = simpy.Environment()
+def setup(policy=None, annotated=False, *, env=None, **options):
+    env = env or simpy.Environment()
     cluster = ClusterConfig(
         num_workers=2,
         networks={"net1": "ethernet-test"},
@@ -122,10 +122,14 @@ class UniformAsyncStoreTest(unittest.TestCase):
                 stats.store_latency, events[-1]["service_seconds"] if enabled else 0
             )
 
-    def test_publication_occurs_after_io_and_other_replica_restores_prefix(self):
-        env, engine, first = setup()
-        env.run(until=0.01)
+    def test_shared_store_publishes_after_io_under_the_writers_policy(self):
+        env, disabled, _ = setup(admission_policy="never")
+        env.run()
+        disabled.raise_if_failed()
+        env, engine, first = setup(env=env)
+        env.run(until=env.now + 0.01)
         connector = engine.workers[0].connector
+        self.assertIs(connector.service, disabled.workers[0].connector.service)
         keys = connector._keys_for_request(first)
         self.assertEqual(
             connector.service.store.lookup(keys, now=env.now).hit_blocks, 0

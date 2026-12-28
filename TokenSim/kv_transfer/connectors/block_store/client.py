@@ -130,6 +130,17 @@ class UniformStoreClient(BaseKVConnector):
         tokens = len(self._keys_for_request(req)) * self.block_size
         self.mooncake_stats.record_query(tokens, local, hits)
 
+    def _write_objects(self, keys, *, now, initial_delay, blocks=None):
+        # A shared store can have writers with different admission policies.
+        return self.service.store.put_with_timing(
+            keys,
+            blocks=blocks,
+            now=now,
+            initial_delay=initial_delay,
+            stats=self.mooncake_stats,
+            admission_policy=self.options.admission_policy,
+        )
+
     def _record_restore(self, keys, tokens):
         store = self.service.store
         disk = sum(
