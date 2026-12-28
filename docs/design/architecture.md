@@ -267,31 +267,6 @@ Device-side HBF configurations remain in the [device catalog](../../data/devices
 The [Mooncake connectors](../guides/kv-storage.md) cover direct peer handoff and distributed cache access through separate configurations.
 A direct peer handoff counts valid KV bytes and deducts a resident prefix once the destination pins its pages.
 
-### Shared L3 storage
-
-An [L3 service](../../TokenSim/kv_transfer/storage/l3.py) owns the remote store, service queues and byte counters for a pool in one simulation.
-The pool identity selects the provider and store name.
-Clients of a pool must agree on the physical resources.
-A separate key namespace isolates models, cache layouts, parallel shards and tenant data inside the pool.
-Compatible data-parallel replicas can reuse one another's published pages.
-
-The [page view](../../TokenSim/kv_transfer/storage/pages.py) maps logical GPU keys to a physical backing store and preserves the location of each acquired copy.
-A page carries both the useful payload size and the bytes reserved on its medium.
-A write claims the allocation at submission and makes it visible after the copy completes.
-An in-flight read pins its source through the last transfer even if the requesting session is cancelled.
-The tiered client controls private L2 admission, writeback and promotion.
-
-The [Mooncake service](../../TokenSim/mooncake/service.py) specializes the shared service with master-scoped capacity, placement and operation timing.
-An embedded pool allocates each grouped object in one rank's segment.
-An analytical copy uses the host queue and the remote node lanes it crosses.
-An optional measured profile prices a complete direct store call, including its transport time.
-A staged L2 transfer needs separate costs because its endpoints differ from those of a direct call.
-
-For example, a writer can admit a page to its private L2 while another replica shares the same L3 namespace.
-Under writeback, the reader can use that page only after it reaches L3.
-A missing full-attention page breaks the prefix even if later pages are present.
-The [CPU replay](../../scripts/validation/mooncake/README.md) compares this effect under different write policies and session routing.
-
 ## Simulation time, cost and memory
 
 SimPy owns the event queue, resource waits, cancellation and clock for the entire run.

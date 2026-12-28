@@ -134,112 +134,36 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | `offload` | unset | Pluggable offload tier `{backend, name, config}` |
 | `enable_offload`, `offload_tier`, `ssd_*` | `false`, `ssd` | Built-in SSD capacity, bandwidth and latency fields |
 
-Mooncake resolves the longest complete prefix in its own key space before subtracting the GPU hit.
-If the GPU holds A and the store contains only B and C, the missing A stops the external prefix lookup.
-The generic tiered policy can combine a local GPU prefix with the remaining pages from L2 and L3.
-A grouped Mooncake client defers a session's lookup when its pending save covers a matching prefix beyond the GPU hit.
-The scheduler can admit other requests while preserving the order of deferred requests.
-The check uses the conversation and replay scope, then compares the first missing cumulative block key.
-Set `lookup_async` to true with a positive `lookup_latency_us` to model the separate prefix metadata request.
-The scheduler retries after that delay, checks current object visibility and pins pages only on admission.
-The archived operation counters cover save-side duplicate checks and omit this lookup, so the default adds zero time.
-Planning a grouped load leaves the replacement order and transfer counters unchanged until admission.
-A mixed read attributes each restored token to the tier of its selected block after trimming the sampling boundary.
+Grouped `MooncakeStoreConnector` requires a single pipeline stage, one replica, DRAM with LRU eviction, `load_async`, `transfer_overlap` and RDMA or TCP.
+Each object must fit in one segment.
+Embedded transfers share bandwidth on the source and destination nodes.
+Mooncake checks for a complete store prefix before subtracting the GPU hit.
+A matching pending save delays that conversation without blocking other requests.
 
-Grouped `MooncakeStoreConnector` runs on PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
-
-Each grouped embedded rank contributes one finite segment.
-An object must fit in one segment, and the store reserves its bytes until release or eviction.
-TokenSim approximates [Mooncake placement](https://kvcache-ai.github.io/Mooncake/design/store/mooncake-store.html) with seeded uniform sampling among segments with space.
-`local_first` restricts that sample to the writer's node when possible.
-Once all segments fill, the shared LRU reclaims unpinned pages on eligible segments.
-Node identity combines the network name with the physical node index from the placement.
-A grouped transfer pays host DMA plus one concurrent network transfer per remote node, with max-min bandwidth sharing across the sending and receiving lanes of the master.
-Standalone stores share one queued link per direction.
-Uniform embedded stores model aggregate local DRAM and host DMA.
-The analytical timing paths use configured rates and omit competition with collectives.
-
-### Measured operation profiles
-
-The [GB200 prefill example](../../data/kv_transfer/mooncake_store_inferencex_gb200.json) selects a 128-lane profile and a 140 GiB embedded segment per rank.
-Use `--kv_transfer_config data/kv_transfer/mooncake_store_inferencex_gb200.json` with the matching grouped workload.
-Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile file path and set `profile_concurrency` to the workload's number of concurrent lanes.
-The profiles describe direct grouped embedded RDMA calls in the InferenceX DeepSeek-V4-Pro-0813 workload.
-They require the matching device and physical slot size.
-The separate [calibration guide](../../scripts/validation/mooncake/README.md) gives the measurement scope, reproduction commands and holdout errors.
-The default profiled mode (`profile_mode: "mean"`) charges a fixed cost per call plus a per-key cost fitted on aligned measurement intervals.
-Set `profile_mode` to `sample` to draw from the smaller single-call dataset using the simulation seed, worker ID and operation.
-The sample mode can substantially overestimate write tails at high concurrency.
-The mean model also underestimates GB300 read and write time by about 24% at 512 lanes.
-The measured call already includes transport, so physical link queues do not charge it again.
-A host-staged tiered client needs its own network and media estimates.
-The `mooncake_operations` result gives completed calls, keys, bytes and elapsed seconds for direct grouped access in both timing modes.
-Analytical timing assigns zero duration to duplicate checks.
-The admission rejection counter covers policy and capacity refusals, excluding duplicate keys.
-The save check covers candidate pages published for that request in the current step.
-A write can transfer fewer pages after deduplication.
-The worker submits saves after completing the forward, so the simulator adds no extra GPU synchronization time.
+The [GB200 preset](../../data/kv_transfer/mooncake_store_inferencex_gb200.json) enables measured prefill costs for grouped embedded RDMA with 1,228,800-byte slots.
+Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile path, and set `profile_concurrency` to the lane count.
+Mean cost equals a fixed time per call plus a time per key, including transport.
+The simulator interpolates coefficients between measured concurrency levels and clamps outside that range.
+`profile_mode: "sample"` uses single-call quantiles.
+The [calibration archive](https://github.com/pku-lemonade/TokenSim/tree/99641e72bf8a3b88837aa65bb734e40b2b343d44/scripts/validation/mooncake) records the source runs, fitting code and held-out errors.
 
 ## Queued uniform and tiered stores
 
 `UniformAsyncStore` adds a transaction queue with optional `online_policy` (`reuse_threshold`, `read_priority`, `write_bytes_per_second`, `save_batch_bytes`, `max_backlog_bytes` and `prefetch`) for uniform PP1 serving.
-Uniform stores count the unsharded KV bytes of a replica by default, including each distinct KV head once.
-Host links move each tensor-parallel shard concurrently and the external network charges aggregate traffic.
-Set `aggregate_tensor_parallel: true` to sum all physical shards including replicas or `false` for one rank's bytes.
+Uniform stores count unique KV heads by default.
+Set `aggregate_tensor_parallel` to `true` to count replicated shards or `false` for a single rank.
 Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl` and `cache_control_summary.json`.
 
 `TieredKVConnector` coordinates L1 GPU slots, per-rank L2 host DRAM (`l2_bytes_per_rank`, `staging_bytes_per_rank`) and a shared L3 service (`l3_bytes`, `backend`, `backend_bytes_per_second`, `backend_latency_us`, `network_bytes_per_second`, `network_latency_us`).
-Set `l3_name` to separate independent pools with the same capacity and timing assumptions.
-Clients of a single pool share its aggregate network and media budgets.
-The result field `l3_services` reports a single lifetime snapshot for each pool used by the engine.
-It includes warmup and completed tail writes.
-Each worker's `shared_l3` entry in a replay window references the same pool totals.
-Use the per-pool result to avoid adding these bytes once per worker.
-The simulator caps a transaction at the submitting node's bandwidth.
-
-The default `dram` medium uses 100 GB/s and 1 µs in each direction.
-The `ssd` medium uses the storage library's read defaults of 7 GiB/s and 100 µs and write defaults of 3 GiB/s and 200 µs.
-Earlier versions applied the DRAM defaults to both media.
-Scalar `backend_bytes_per_second` and `backend_latency_us` override both directions, and `transfer_utilization` scales the scalar or default bandwidth.
-To pass effective directional rates directly, supply `backend_config` and omit the two scalar overrides.
-That object also accepts the options for a registered storage plugin or a `module:class` backend.
-The service takes capacity from `l3_bytes` and supplies it to the plugin.
-Host and network links keep their own utilization adjustment.
-
-Set `backend` to `mooncake` to place L2 in front of a Mooncake master.
-Use the nested `mooncake` object for the service capacity and protocol, including `master_server_address` to share a pool with a direct grouped client.
-The defaults select asynchronous grouped access to a standalone store.
-A tiered client keeps its own write policy, staging and host link.
-This example combines a private 8 GiB host cache with a shared 256 GiB DRAM store.
-
-```json
-{
-  "kv_connector": "TieredKVConnector",
-  "kv_connector_extra_config": {
-    "l2_bytes_per_rank": 8589934592,
-    "write_policy": "write_back",
-    "backend": "mooncake",
-    "mooncake": {
-      "master_server_address": "pool-a",
-      "global_segment_size_gb": 256,
-      "protocol": "rdma"
-    }
-  }
-}
-```
-
-At workload completion, the simulator snapshots every client before submitting the remaining writes together.
-Independent stores can drain in parallel.
-Shared links and media queues arbitrate simultaneous traffic.
-The final snapshot reports the completion time for each client alongside the pool's total committed bytes.
-
+Set `backend` to `mooncake` and use the nested `mooncake.master_server_address` to share a compatible pool with direct clients.
+Tiered clients retain private L2 policy and staging costs.
+For DRAM, SSD and custom storage backends, `l3_name` identifies the pool and `backend_config` supplies media options in place of scalar overrides.
+SSD defaults use 7 GiB/s and 100 µs for reads and 3 GiB/s and 200 µs for writes.
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
-For direct Mooncake handoffs, physical placement determines the local or cross-node protocol delay.
-The `mooncake_transferred_bytes` and `mooncake_p2p_latency` metrics count each physical handoff once at its sender.
-The `connector_*` totals include the sender and receiver separately.
-
-Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.
+Use `l3_services` for per-pool capacity and completed bytes, including concurrent writeback at workload completion.
+`mooncake_operations` reports direct grouped read, write and duplicate-check calls.
+Peer handoffs count physical bytes once in `mooncake_transferred_bytes` and at both endpoints in `connector_*`.
 
 ## Queued transfer lifetime
 
