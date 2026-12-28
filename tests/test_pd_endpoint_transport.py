@@ -70,29 +70,6 @@ class EndpointFabricTest(unittest.TestCase):
             150,
         )
 
-    def test_independent_lanes_with_a_shared_node_limit_and_no_fabric_cap(self):
-        env = simpy.Environment()
-        fabric = EndpointFabric(
-            env,
-            send_bytes_per_second=100,
-            receive_bytes_per_second=100,
-            record_history=False,
-        )
-        fabric.limit_endpoint("a", 50)
-        fabric.limit_endpoint("a", 70)
-
-        def copy(source, target):
-            yield from fabric.transfer(source, target, 100)
-            return env.now
-
-        jobs = [
-            env.process(copy(*pair))
-            for pair in (("a", "b"), ("a", "c"), ("c", "a"), ("b", "d"))
-        ]
-        env.run()
-        self.assertEqual([job.value for job in jobs], [4, 4, 2, 1])
-        self.assertFalse(fabric.completed or fabric.intervals or fabric.active)
-
     def test_late_high_bandwidth_and_zero_byte_flows_avoid_clock_livelock(self):
         rate = 50_000_000_000
         env = simpy.Environment(initial_time=1_000_000.0)

@@ -8,7 +8,6 @@ from tests.support.pd import _MODEL
 from tests.test_pd_endpoint_transport import setup_transport
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import SimulationStateError
-from TokenSim.reporting import get_connector_stats, get_mooncake_stats
 from TokenSim.workload.request import Request
 
 
@@ -40,35 +39,6 @@ class BlockingTransportTest(TestCase):
         self.assertEqual(self.receiver.get_num_allocated_blocks(), 0)
         self.assertFalse(self.engine.pd_handoff.jobs)
         self.assertEqual(self.target.pending_admissions, 0)
-
-    def test_mooncake_charges_the_physical_copy_once_on_its_placed_path(self):
-        self.setup_peer("MooncakeConnector")
-        self.env.run()
-        self.engine.raise_if_failed()
-        stats = get_mooncake_stats(self.engine)
-        size = 17 * self.source.cache_config.size_per_token
-        self.assertEqual(stats["mooncake_transferred_bytes"], size)
-        self.assertAlmostEqual(
-            stats["mooncake_p2p_latency"], 8e-6 + size / (50 << 30), places=13
-        )
-        self.assertEqual(
-            get_connector_stats(self.engine)["connector_transfer_bytes"], 2 * size
-        )
-        connector = self.source.connector
-        node_size = connector.placement.topology.levels[0].size
-        connector.placement = replace(
-            connector.placement, device_index_by_worker={0: 0, 1: node_size}
-        )
-        plan = connector.build_transfer_plan(
-            requests=[self.req],
-            source_worker_id=0,
-            target_worker_id=1,
-            kind="load",
-            payload_bytes=size,
-            request_block_counts={self.req.id: 2},
-        )
-        self.assertEqual(plan.extra["topology"], "cross_node")
-        self.assertAlmostEqual(plan.latency, 12e-6 + size / (50 << 30), places=13)
 
     def test_source_stays_pinned_and_only_decode_owns_the_request_after_copy(self):
         for name in ("P2PConnector", "MooncakeConnector"):

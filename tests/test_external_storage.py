@@ -1,23 +1,35 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import simpy
 
-from tests.support.kv import client
-from tests.test_serving_core import group, serving_cluster, start
+from tests.support.hardware import make_hardware
+from tests.support.pd import _DEVICE, _MODEL, _DeterministicBackend
+from TokenSim.config.config import (
+    ClusterConfig,
+    ParallelConfig,
+    WorkerGroupConfig,
+)
 from TokenSim.config.kv_transfer_config import KVTransferConfig
+from TokenSim.config.simulation import SimulationConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
+from TokenSim.kv_transfer.connectors.mooncake_store import MooncakeStoreConnector
 from TokenSim.kv_transfer.storage.native import (
     NativePageStore,
     QueuedKVLink,
     validate_external_stores,
 )
+from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
 from TokenSim.mooncake.pool_key import KeyMetadata, PoolKey
+from TokenSim.mooncake.service import MooncakeService, get_mooncake_service
 from TokenSim.mooncake.ssd import OffloadTier
 from TokenSim.mooncake.store import MooncakeStore
 from TokenSim.mooncake.transfer_engine import Segment, TransferEngineSimulator
+from TokenSim.scheduler.engine import LLMEngine
 from TokenSim.workload.request import Request
 
 
@@ -225,67 +237,81 @@ class ExternalStorageTest(unittest.TestCase):
 
     def test_mooncake_pool_and_staging_share_one_checked_host_budget(self):
         env = simpy.Environment()
-        with self.assertRaisesRegex(ConfigurationError, "available host"):
-            client(
-                env,
+        bad = KVTransferConfig(
+            kv_connector="MooncakeStoreConnector",
+            kv_connector_extra_config={
+                "global_segment_size": 2,
+                "local_buffer_size": 2,
+                "host_available_bytes": 3,
+            },
+        )
+        with self.assertRaises(ConfigurationError):
+            get_mooncake_service(bad, block_bytes=1, owner=env)
+        self.assertFalse(env.l3_services)
+        worker = SimpleNamespace(
+            engine=SimpleNamespace(workers=[None, None]),
+            parallel_config=SimpleNamespace(world_size=2),
+            env=simpy.Environment(),
+            hardware_context=make_hardware(),
+            nettype="ethernet-test",
+        )
+        for mode, capacity in (("embedded", 1500), ("standalone-store", 1000)):
+            config = MooncakeConfig(
+                mode=mode,
                 global_segment_size=1000,
                 local_buffer_size=20,
-                host_available_bytes=1019,
+                host_available_bytes=capacity + 30,
             )
-        self.assertFalse(env.l3_services)
+            service = MooncakeService(worker.env, config, worker)
+            self.assertEqual(service.store.capacity_bytes, 1000)
+            self.assertEqual(service.staging_bytes, 20)
+            other = SimpleNamespace(**vars(worker))
+            variant = MooncakeConfig(
+                mode=mode,
+                global_segment_size=500 if mode == "embedded" else 1000,
+                local_buffer_size=10,
+                host_available_bytes=10000,
+            )
+            service.register(worker, config)
+            service.register(other, variant)
+            service.register(other, variant)
+            self.assertEqual(service.capacity_bytes, capacity)
+            self.assertEqual(service.staging_bytes, 30)
+            config.host_available_bytes = 1019
+            with self.assertRaisesRegex(ConfigurationError, "available host"):
+                MooncakeService(worker.env, config, worker)
 
-        for mode, capacity in (("embedded", 1500), ("standalone-store", 1000)):
-            with self.subTest(mode=mode):
-                env = simpy.Environment()
-                settings = dict(mode=mode, host_available_bytes=capacity + 30)
-                first = client(
-                    env, global_segment_size=1000, local_buffer_size=20, **settings
-                )
-                segment = 500 if mode == "embedded" else 1000
-                peer = client(
-                    env,
-                    rank=1,
-                    global_segment_size=segment,
-                    local_buffer_size=10,
-                    **settings,
-                )
-                service = first.service
-                self.assertIs(peer.service, service)
-                service.register(peer.worker, peer.store_config)
-                with self.assertRaisesRegex(ConfigurationError, "available host"):
-                    client(
-                        env,
-                        rank=2,
-                        global_segment_size=segment,
-                        local_buffer_size=1,
-                        **settings,
-                    )
-                self.assertEqual(service.store.capacity_bytes, capacity)
-                self.assertEqual(service.staging_bytes, 30)
+    def test_incomplete_write_is_invisible_and_pinned_read_survives_eviction(self):
+        store = NativePageStore(200)
+        a = store.reserve_write(("a",), 100)
+        self.assertIsNone(store.lookup(("a",)))
+        store.finish_write(a)
+        store.acquire(a)
+        b = store.reserve_write(("b",), 100)
+        store.finish_write(b)
+        c = store.reserve_write(("c",), 100)
+        self.assertIsNotNone(c)
+        self.assertIs(store.lookup(("a",)), a)
+        self.assertIsNone(store.lookup(("b",)))
+        # A is pinned by a reader; C is pinned by its pending write.
+        self.assertIsNone(store.reserve_write(("d",), 100))
+        self.assertFalse(c.ready)
+        self.assertEqual(store.used_bytes, 200)
+        store.validate()
+        store.release(a)
+        store.finish_write(c)
+        store.validate()
 
-                self.assertEqual(validate_external_stores([first, peer]), 1)
-                service.store.used_bytes += 1
-                with self.assertRaises(SimulationStateError):
-                    validate_external_stores([first, peer])
-
-    def test_slot_and_compact_pages_respect_pins_and_write_visibility(self):
-        for unit, size in ((128, 128), (None, 32)):
-            with self.subTest(allocation_unit=unit):
-                store = NativePageStore(2 * size, allocation_unit=unit)
-                a = store.reserve_write("a", 32)
-                self.assertEqual(a.bytes, size)
-                self.assertIsNone(store.lookup("a"))
-                store.finish_write(a)
-                store.acquire(a)
-                store.finish_write(store.reserve_write("b", 32))
-                c = store.reserve_write("c", 32)
-                self.assertIs(store.lookup("a"), a)
-                self.assertIsNone(store.lookup("b"))
-                self.assertIsNone(store.reserve_write("d", 32))
-                self.assertEqual(store.used_bytes, 2 * size)
-                store.release(a)
-                store.finish_write(c)
-                store.validate_drained()
+    def test_simple_cpu_counts_packed_stride_while_objects_use_actual_group_bytes(self):
+        cpu = NativePageStore(1000, allocation_unit=128, scope="worker0")
+        self.assertEqual(cpu.capacity_bytes // cpu.allocation_unit, 7)
+        page = cpu.reserve_write(("state",), 32)
+        self.assertEqual(page.bytes, 128)
+        shared = NativePageStore(1000)
+        p = shared.reserve_write(("model", 0, "hash"), 32)
+        self.assertEqual(p.bytes, 32)
+        shared.finish_write(p)
+        self.assertIs(shared.lookup(("model", 0, "hash")), p)
 
     def test_directional_link_serializes_competing_callers_and_counts_wait(self):
         env = simpy.Environment()
@@ -297,23 +323,82 @@ class ExternalStorageTest(unittest.TestCase):
         self.assertEqual(link.queue_wait_seconds, 2)
         self.assertEqual(link.bytes, 200)
 
-    def test_only_attached_workers_contribute_to_shared_capacity(self):
-        def member(name, capacity, lookup):
-            transfer = KVTransferConfig(
-                kv_connector="MooncakeStoreConnector",
-                kv_connector_extra_config=dict(
-                    global_segment_size=capacity,
-                    local_buffer_size=10,
-                    enable_lookup=lookup,
+    def test_mooncake_capacity_only_and_tp_replica_accounting(self):
+        def group(capacity=None):
+            extra = dict(global_segment_size=capacity, local_buffer_size=10)
+            return WorkerGroupConfig(
+                role="hybrid",
+                hardware="TestGPU",
+                num_workers=1,
+                kv_transfer=(
+                    KVTransferConfig(
+                        kv_connector="MooncakeStoreConnector",
+                        kv_connector_extra_config=extra,
+                    )
+                    if capacity is not None
+                    else None
                 ),
             )
-            return group(1, name=name, kv_transfer=transfer)
 
-        cluster = serving_cluster(
-            member("a", 1000, True), group(1), member("b", 500, False)
+        cluster = ClusterConfig(
+            num_workers=3,
+            networks={"net1": "ethernet-test"},
+            worker_groups=[group(1000), group(), group(500)],
         )
-        left, _, right = start(cluster, block_size=16).workers
-        service = left.connector.service
-        self.assertIs(service, right.connector.service)
-        self.assertEqual(service.store.memory_capacity_bytes, 1500)
-        self.assertEqual(service.staging_bytes, 20)
+        with patch(
+            "TokenSim.scheduler.engine.worker.build_latency_backend",
+            return_value=_DeterministicBackend(),
+        ):
+            engine = LLMEngine(
+                simpy.Environment(),
+                KVTransferConfig.default(),
+                _MODEL,
+                cluster,
+                make_hardware(_DEVICE, models=[_MODEL]),
+                config=SimulationConfig(block_size=16, batching="paged-attn"),
+            )
+        left, _, right = engine.workers
+        self.assertIs(left.connector.service, right.connector.service)
+        self.assertEqual(left.connector.service.store.memory_capacity_bytes, 1500)
+        self.assertEqual(left.connector.service.staging_bytes, 20)
+
+        env = simpy.Environment()
+        options = MooncakeConfig(global_segment_size=1000, local_buffer_size=10)
+        first = get_mooncake_service(options, owner=env, block_bytes=64)
+        self.assertIs(
+            get_mooncake_service(
+                replace(options, enable_lookup=False), owner=env, block_bytes=64
+            ),
+            first,
+        )
+
+        tp_cache = SimpleNamespace(
+            block_size=16,
+            size_per_token=64,
+            model="fixture",
+            rank_info=None,
+            parallel_config=ParallelConfig(tensor_parallel_size=4),
+        )
+        connector = MooncakeStoreConnector(
+            KVTransferConfig(
+                kv_connector="MooncakeStoreConnector",
+                kv_connector_extra_config=dict(
+                    mode="standalone-store",
+                    global_segment_size=16384,
+                    aggregate_tensor_parallel=True,
+                    master_server_address="replica-accounting-test",
+                ),
+            ),
+            tp_cache,
+        )
+        self.assertEqual(connector.block_bytes, 4096)
+        keys = [PoolKey(KeyMetadata("fixture"), str(i)) for i in range(2)]
+        connector.service.store.put(keys)
+        self.assertEqual(connector.service.store.memory_used_bytes, 8192)
+
+        shared = NativePageStore(1024)
+        views = [SimpleNamespace(store=L3View(shared, (r,))) for r in range(4)]
+        self.assertEqual(validate_external_stores(views), 1)
+        shared.used_bytes = 1
+        with self.assertRaises(SimulationStateError):
+            validate_external_stores(views)

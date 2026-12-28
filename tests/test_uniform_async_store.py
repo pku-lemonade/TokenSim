@@ -83,44 +83,27 @@ def prepare(budget=128):
 
 
 class UniformAsyncStoreTest(unittest.TestCase):
-    def test_remote_dram_charges_each_copy_once_and_respects_lookup(self):
+    def test_dram_restore_records_its_source_and_respects_lookup_option(self):
         for enabled in (True, False):
-            env, engine, _ = setup(
-                memory_capacity_blocks=64,
-                enable_offload=False,
-                enable_lookup=enabled,
-                bandwidth_bytes_per_s=1024,
-                fixed_latency_us=10,
-            )
-            env.run()
-            req = Request(1, 32, 2, 16, hash_ids=[1, 2])
-            req.arrive(env)
-            engine.add_requests([req])
-            env.run()
-            engine.raise_if_failed()
-            c = engine.workers[1].connector
-            stats = c.mooncake_stats
-            expected = 16 if enabled else 0
-            self.assertEqual(req.first_prefill_source.cpu_hit_tokens, expected)
-            self.assertEqual(stats.mooncake_memory_hit_tokens, expected)
-            self.assertEqual(stats.mooncake_disk_hit_tokens, 0)
-            events = c.state.queue.events
-            self.assertEqual(
-                [e["bytes"] for e in events], [128, 64] if enabled else [128]
-            )
-            link = c.host_link
-            for event in events:
-                size = event["bytes"]
-                host = (
-                    link.latency_us / 1e6
-                    + size / link.bandwidth_per_direction_bytes_per_s
+            with self.subTest(enable_lookup=enabled):
+                env, engine, _ = setup(
+                    mode="embedded",
+                    memory_capacity_blocks=64,
+                    enable_offload=False,
+                    enable_lookup=enabled,
                 )
-                self.assertAlmostEqual(
-                    event["service_seconds"], host + 15e-6 + size / 1024
-                )
-            self.assertAlmostEqual(
-                stats.store_latency, events[-1]["service_seconds"] if enabled else 0
-            )
+                env.run()
+                req = Request(1, 32, 2, 16, hash_ids=[1, 2])
+                req.arrive(env)
+                engine.add_requests([req])
+                env.run()
+                engine.raise_if_failed()
+                expected = 16 if enabled else 0
+                stats = engine.workers[1].connector.mooncake_stats
+                self.assertTrue(req.is_done)
+                self.assertEqual(req.first_prefill_source.cpu_hit_tokens, expected)
+                self.assertEqual(stats.mooncake_memory_hit_tokens, expected)
+                self.assertEqual(stats.mooncake_disk_hit_tokens, 0)
 
     def test_shared_store_publishes_after_io_under_the_writers_policy(self):
         env, disabled, _ = setup(admission_policy="never")

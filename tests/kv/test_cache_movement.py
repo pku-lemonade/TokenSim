@@ -7,17 +7,18 @@ from types import SimpleNamespace as NS
 
 import simpy
 
-from tests.support.kv import client, full_layout, publish
-from TokenSim.block.hybrid.kv_layout import CacheLayerPage
+from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage, HybridKVLayout
 from TokenSim.block.hybrid.manager import HybridKVBlockManager
+from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import SimulationStateError, WorkloadValidationError
+from TokenSim.kv_transfer.connectors.grouped_offload import AsyncOffloadConnector
 from TokenSim.kv_transfer.policies.child import (
     parent_content,
     reclaim_child,
     skip_write,
 )
 from TokenSim.kv_transfer.policies.movement import MovementRuntime, PrefixSnapshot
-from TokenSim.kv_transfer.storage.native import QueuedKVLink
+from TokenSim.kv_transfer.storage.native import NativePageStore, QueuedKVLink
 from TokenSim.kv_transfer.storage.online_config import OnlineStoragePolicy
 from TokenSim.kv_transfer.storage.queue import StorageQueue
 from TokenSim.workload.agentx_support.parser import parse_trace_graph
@@ -28,15 +29,26 @@ class CacheMovementTest(unittest.TestCase):
     def setUp(self):
         self.env = simpy.Environment()
         page = CacheLayerPage("layer.0", "full", 16, 8)
-        layout = full_layout(page, 512)
-        self.connector = client(
-            self.env,
-            name="SimpleCPUOffloadConnector",
-            geometry=layout,
-            cpu_bytes_to_use_per_rank=512 * 33,
+        layout = HybridKVLayout((CacheGroup(0, (page,)),), 16, 512, 32, 0, 32, 128)
+        self.manager = HybridKVBlockManager(layout, 16, "toy")
+        config = KVTransferConfig(
+            kv_connector="SimpleCPUOffloadConnector", kv_role="kv_both"
         )
-        self.manager = self.connector.manager
+        self.connector = AsyncOffloadConnector(config, NS(hybrid_layout=layout))
+        scheduler = NS(
+            block_manager=self.manager,
+            running=[],
+            waiting=[],
+            loaded_waiting=[],
+            loading={},
+        )
+        self.connector.bind_transfers(
+            NS(env=self.env, scheduler=scheduler, engine=NS(dp_coordinator=None))
+        )
+        self.connector.store = NativePageStore(512 * 32, allocation_unit=512)
         self.connector.read_link = QueuedKVLink(self.env, 512.0)
+        self.connector.write_link = QueuedKVLink(self.env, 1e9)
+        self.manager.publish_callbacks.append(self.connector._queue_write)
         self.previous = self.request(0)
         self.manager.allocate(self.previous)
         self.manager.ensure_slots(self.previous, 64)
@@ -81,8 +93,14 @@ class CacheMovementTest(unittest.TestCase):
             raise RuntimeError("copy failed")
 
         occupied = self.connector.store.used_bytes
+        req = Request(2, 16, 1, 16, hash_ids=[99])
+        self.manager.allocate(req)
+        self.manager.ensure_slots(req, 16)
+        req.num_computed_tokens = 16
+        self.manager.cache_computed(req)
+        self.manager.release_request_blocks(req)
         self.connector.write_link.transfer = fail
-        publish(self.connector, 1, request_id=2, hash_ids=[99])
+        self.connector.wait_for_save()
         with self.assertRaisesRegex(RuntimeError, "copy failed"):
             self.env.run()
 
@@ -97,23 +115,27 @@ class CacheMovementTest(unittest.TestCase):
         process = self.env.process(self.movement.copy(self.snapshot, state))
         return process, state
 
-    def test_only_the_retry_publishes_after_a_cancelled_copy(self):
-        for cancel in (True, False):
-            process, state = self.start()
-            self.env.run(until=self.env.now + 1)
-            self.assertFalse(process.triggered)
-            self.assertEqual(self.manager.plan_reuse(self.request(100)).hit_tokens, 0)
-            if cancel:
-                self.assertTrue(state["transfer"].cancel())
-            self.assertTrue(self.manager.transfer_references)
-            self.env.run(until=process)
-            self.assertEqual(
-                self.manager.plan_reuse(self.request(101)).hit_tokens,
-                0 if cancel else 48,
-            )
-            self.assertFalse(self.manager.transfer_references)
-            self.assertEqual(self.manager.get_num_allocated_blocks(), 1)
-            self.assertFalse(self.connector.scheduler.loaded_waiting)
+    def test_copy_becomes_visible_after_real_queued_completion(self):
+        process, state = self.start()
+        self.env.run(until=1.0)
+        self.assertFalse(process.triggered)
+        self.assertTrue(self.manager.transfer_references)
+        self.assertEqual(self.manager.plan_reuse(self.request(100)).hit_tokens, 0)
+        self.env.run(until=process)
+        self.assertEqual(self.manager.plan_reuse(self.request(101)).hit_tokens, 48)
+        self.assertFalse(self.manager.transfer_references)
+        self.assertEqual(self.manager.get_num_allocated_blocks(), 1)
+        self.assertFalse(self.connector.scheduler.loaded_waiting)
+
+    def test_cancelled_copy_keeps_dma_pins_and_never_publishes(self):
+        process, state = self.start()
+        self.env.run(until=1.0)
+        state["request"].cancel_requested = True
+        self.assertTrue(self.manager.transfer_references)
+        self.env.run(until=process)
+        self.assertEqual(self.manager.plan_reuse(self.request(102)).hit_tokens, 0)
+        self.assertFalse(self.manager.transfer_references)
+        self.assertEqual(self.manager.get_num_allocated_blocks(), 1)
         self.assertEqual(self.movement.stats["prefetch_cancelled"], 1)
 
     def test_pin_failure_rolls_back_grouped_targets_and_store_references(self):
@@ -252,7 +274,7 @@ class CooperationTest(unittest.TestCase):
 
     def test_child_reclamation_preserves_parent_and_live_blocks(self):
         page = CacheLayerPage("layer.0", "full", 16, 8)
-        layout = full_layout(page, 512)
+        layout = HybridKVLayout((CacheGroup(0, (page,)),), 16, 512, 32, 0, 32, 128)
         manager = HybridKVBlockManager(layout, 8, "toy")
         requests = [Request(i, 16, 1, 16, hash_ids=[i]) for i in range(3)]
         blocks = []
