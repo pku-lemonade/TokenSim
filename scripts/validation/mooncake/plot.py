@@ -23,6 +23,67 @@ def read(path):
         return list(csv.DictReader(stream))
 
 
+def panel(ax, op, title, means, errors):
+    rows = sorted(
+        (r for r in means if r["operation"] == op),
+        key=lambda r: (r["device"], int(r["concurrency"])),
+    )
+    ax.set_title(title, loc="left", size=13, pad=12, weight="bold", color=INK)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color="#dfe6eb", linewidth=0.7)
+    ax.spines[:].set_visible(False)
+    ax.axhline(0, color=GRAY, lw=0.8)
+    ax.tick_params(length=0, labelsize=9, colors=GRAY, pad=6)
+    ax.set_xticks(
+        range(len(rows)),
+        [f"{r['device'].upper()}\n{r['concurrency']} lanes" for r in rows],
+    )
+    for j, key in enumerate(SERIES):
+        ax.bar(
+            [i + 0.235 * (j - 1) for i in range(len(rows))],
+            [float(r[key]) for r in rows],
+            0.21,
+            color=COLORS[j],
+        )
+    ax.set_xlim(-0.5, len(rows) - 0.5)
+    ax.set_ylim(0, ax.get_ylim()[1] * 1.12)
+    for i, r in enumerate(rows):
+        ax.annotate(
+            f"{float(r['error_pct']):+.1f}%",
+            (i, max(float(r[k]) for k in SERIES)),
+            xytext=(0, 5),
+            textcoords="offset points",
+            ha="center",
+            color=TEAL,
+            weight="bold",
+            size=9.5,
+        )
+        label = dict(transform=ax.get_xaxis_transform(), ha="center")
+        ax.text(i, -0.215, f"{int(r['calls']):,}", **label, size=9, color=GRAY)
+        ax.text(i, -0.56, f"{int(r['single_calls']):,}", **label, size=10, color=GRAY)
+        for j, pct in enumerate(("50", "90"), 1):
+            error = errors[r["id"], op, pct]
+            ax.text(
+                i,
+                -0.56 - j * 0.105,
+                f"{error:+.1f}%",
+                **label,
+                size=10,
+                color=INK if abs(error) < 20 else "#a34311",
+            )
+    for j, label in enumerate(("n", "P50", "P90")):
+        ax.text(
+            -0.52,
+            -0.56 - j * 0.105,
+            label,
+            transform=ax.get_xaxis_transform(),
+            ha="right",
+            size=8.5,
+            color=GRAY,
+        )
+
+
 def draw(directory):
     means = read(directory / "means.csv")
     errors = {
@@ -64,67 +125,7 @@ def draw(directory):
     for col, (op, title) in enumerate(
         zip(OPERATIONS, ("Read", "Write", "Duplicate check"))
     ):
-        ax = fig.add_subplot(grid[col])
-        rows = sorted(
-            (r for r in means if r["operation"] == op),
-            key=lambda r: (r["device"], int(r["concurrency"])),
-        )
-        ax.set_title(title, loc="left", size=13, pad=12, weight="bold", color=INK)
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-        ax.set_axisbelow(True)
-        ax.grid(axis="y", color="#dfe6eb", linewidth=0.7)
-        ax.spines[:].set_visible(False)
-        ax.axhline(0, color=GRAY, lw=0.8)
-        ax.tick_params(length=0, labelsize=9, colors=GRAY, pad=6)
-        ax.set_xticks(
-            range(len(rows)),
-            [f"{r['device'].upper()}\n{r['concurrency']} lanes" for r in rows],
-        )
-        for j, key in enumerate(SERIES):
-            ax.bar(
-                [i + 0.235 * (j - 1) for i in range(len(rows))],
-                [float(r[key]) for r in rows],
-                0.21,
-                color=COLORS[j],
-            )
-        ax.set_xlim(-0.5, len(rows) - 0.5)
-        ax.set_ylim(0, ax.get_ylim()[1] * 1.12)
-        for i, r in enumerate(rows):
-            ax.annotate(
-                f"{float(r['error_pct']):+.1f}%",
-                (i, max(float(r[k]) for k in SERIES)),
-                xytext=(0, 5),
-                textcoords="offset points",
-                ha="center",
-                color=TEAL,
-                weight="bold",
-                size=9.5,
-            )
-            label = dict(transform=ax.get_xaxis_transform(), ha="center")
-            ax.text(i, -0.215, f"{int(r['calls']):,}", **label, size=9, color=GRAY)
-            ax.text(
-                i, -0.56, f"{int(r['single_calls']):,}", **label, size=10, color=GRAY
-            )
-            for j, pct in enumerate(("50", "90"), 1):
-                error = errors[r["id"], op, pct]
-                ax.text(
-                    i,
-                    -0.56 - j * 0.105,
-                    f"{error:+.1f}%",
-                    **label,
-                    size=10,
-                    color=INK if abs(error) < 20 else "#a34311",
-                )
-        for j, label in enumerate(("n", "P50", "P90")):
-            ax.text(
-                -0.52,
-                -0.56 - j * 0.105,
-                label,
-                transform=ax.get_xaxis_transform(),
-                ha="right",
-                size=8.5,
-                color=GRAY,
-            )
+        panel(fig.add_subplot(grid[col]), op, title, means, errors)
     fig.text(
         0.055,
         0.258,

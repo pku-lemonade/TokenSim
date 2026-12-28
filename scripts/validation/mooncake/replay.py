@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .evaluate import write
+from .records import write_table
 
 TRACE = "bbdcb12440a7ab3496b9fac8b5f9824b1672"
 TREE_SHA256 = "62c660b825c155994474d1db5751000ccd58be02dfb309257aaf35765c045bd1"
@@ -171,7 +171,7 @@ def main():
             subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
         rows.append(check(path))
         print(name, "passed", flush=True)
-    write(root / "replay.csv", rows)
+    write_table(root / "replay.csv", rows)
 
 
 if __name__ == "__main__":

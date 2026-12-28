@@ -1,7 +1,6 @@
 """Compare simulated and measured call distributions on held-out runs."""
 
 import argparse
-import csv
 import json
 from pathlib import Path
 
@@ -10,8 +9,7 @@ import numpy as np
 from TokenSim.hardware import HardwareContext
 from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
 
-from .extract import SOURCES
-from .fit import read_run, singles
+from .records import SOURCES, read_run, singles, write_table
 
 
 def evaluate(source, inputs, profiles, hardware):
@@ -99,13 +97,6 @@ def comparison(real, sim, baseline):
     )
 
 
-def write(path, rows):
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
@@ -120,8 +111,8 @@ def main():
         if source["split"] == "holdout"
         for row in evaluate(source, args.inputs, args.profiles, hw)
     ]
-    write(args.output, [r for r in rows if "percentile" in r])
-    write(
+    write_table(args.output, [r for r in rows if "percentile" in r])
+    write_table(
         args.output.with_name("means.csv"), [r for r in rows if "percentile" not in r]
     )
 

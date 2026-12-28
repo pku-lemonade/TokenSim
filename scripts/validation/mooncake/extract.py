@@ -11,6 +11,8 @@ from pathlib import Path
 
 import ijson
 
+from .records import SOURCES
+
 PREFIX = "metrics.vllm:mooncake_store_operation"
 METRICS = {
     "": "calls",
@@ -19,7 +21,6 @@ METRICS = {
     "_failed_keys": "failed",
     "_time_seconds": "latency",
 }
-SOURCES = Path(__file__).with_name("sources.json")
 
 
 def series(stream):

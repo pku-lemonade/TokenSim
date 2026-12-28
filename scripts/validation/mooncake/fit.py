@@ -1,7 +1,6 @@
 """Fit per-device Mooncake latency distributions from selected profiling windows."""
 
 import argparse
-import csv
 import json
 import re
 from collections import defaultdict
@@ -11,35 +10,9 @@ import numpy as np
 
 from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
 
-from .extract import SOURCES
+from .records import SOURCES, read_run, singles
 
 PROBABILITIES = (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.85, 0.9, 0.95, 0.99)
-
-
-def read_run(directory, source):
-    report = json.loads((directory / f"{source['id']}.json").read_text())
-    if report["source"] != source:
-        raise ValueError("Extracted run does not match source manifest")
-    rows = defaultdict(list)
-    with (directory / f"{source['id']}.csv").open() as f:
-        for r in csv.DictReader(f):
-            rows[r["operation"]].append(
-                (int(r["calls"]), int(r["keys"]), int(r["bytes"]), float(r["seconds"]))
-            )
-    for op in OPERATIONS:
-        counts = [r for r in report["operations"] if r["operation"] == op]
-        total = sum(r["matched_calls"] for r in counts)
-        if (
-            not total
-            or total != sum(n for n, *_ in rows[op])
-            or sum(r["selected"] for r in counts) != sum(n == 1 for n, *_ in rows[op])
-        ):
-            raise ValueError(f"Incomplete {op} samples for {source['id']}")
-    return rows, report["operations"]
-
-
-def singles(rows):
-    return [(k, size, t) for n, k, size, t in rows if n == 1]
 
 
 def mean_cost(rows):
