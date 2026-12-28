@@ -224,6 +224,11 @@ This example combines a private 8 GiB host cache with a shared 256 GiB DRAM stor
 }
 ```
 
+At workload completion, the simulator snapshots every client before submitting the remaining writes together.
+Independent stores can drain in parallel.
+Shared links and media queues arbitrate simultaneous traffic.
+The final snapshot reports the completion time for each client alongside the pool's total committed bytes.
+
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
 For direct Mooncake handoffs, physical placement determines the local or cross-node protocol delay.

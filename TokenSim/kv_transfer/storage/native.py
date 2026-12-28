@@ -270,7 +270,7 @@ class NativePageStore:
             "used_bytes": self.used_bytes,
             "peak_used_bytes": self.peak_used_bytes,
             "resident_pages": len(self.pages),
-            "pinned_pages": sum(p.references > 0 for p in self.pages.values()),
+            "pinned_pages": len(self.pages) - self._unpinned_count,
             "evictions": self.evictions,
         }
 

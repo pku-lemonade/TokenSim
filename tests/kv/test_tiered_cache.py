@@ -8,6 +8,7 @@ import simpy
 from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
+from TokenSim.execution.lifecycle import run_simulation
 from TokenSim.kv_transfer.connectors.tiered import TieredKVConnector
 from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
@@ -158,6 +159,38 @@ class TieredCacheTest(unittest.TestCase):
             c.env.run(until=c.env.process(c.post_workload_drain()))
             self.assertEqual(c.service.completed["write"], expected)
             c.store.validate()
+
+    def test_end_of_workload_drains_overlap_only_on_independent_resources(self):
+        for pool, duration, shared_bytes in (("other", 0.16, 8), ("same", 0.24, 16)):
+            with self.subTest(pool=pool):
+                env = simpy.Environment()
+                a, b = [
+                    connector("write_back", env, l3_name=name)
+                    for name in ("same", pool)
+                ]
+                for c, key in ((a, "x"), (b, "y")):
+                    publish(c, key)
+                    c.worker.connector = c
+                env.run()
+                start = env.now
+                engine = NS(
+                    env=env,
+                    cache_controller=None,
+                    failure_event=env.event(),
+                    raise_if_failed=lambda: None,
+                    request_workers=[a.worker, b.worker],
+                )
+                self.assertEqual(run_simulation(engine, None), "completed")
+                # Each 8-byte write uses a 100 B/s link then a 100 B/s medium.
+                self.assertAlmostEqual(env.now - start, duration)
+                for c in (a, b):
+                    tail = c.describe()["tail"]
+                    self.assertEqual(tail["started_at"], start)
+                    self.assertEqual(tail["remaining_l3_missing_bytes"], 0)
+                    self.assertEqual(tail["completed_l3_write_bytes"], shared_bytes)
+                    self.assertEqual(
+                        tail["before"]["shared_l3"]["completed_bytes"]["write"], 0
+                    )
 
     def test_profile_counter_baseline_and_unique_copy_coverage(self):
         c = connector()

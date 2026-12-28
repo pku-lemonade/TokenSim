@@ -193,17 +193,22 @@ class TieredKVConnector(AsyncOffloadConnector):
                 self.enqueue_flush(page)
             while self.write_jobs:
                 yield self.changed
-        self.tail.update(
-            completed_at=self.env.now,
-            remaining_l3_missing_bytes=self.store.missing_bytes(),
-            completed_l3_write_bytes=self.service.completed["write"],
-        )
+        self.tail["completed_at"] = self.env.now
 
     def describe(self):
+        storage = self.store.describe()
+        tail = self.tail
+        if tail is not None and "completed_at" in tail:
+            # Other writers can still publish after this client's last copy.
+            tail = dict(
+                tail,
+                remaining_l3_missing_bytes=storage["l3_missing_payload_bytes"],
+                completed_l3_write_bytes=self.service.completed["write"],
+            )
         return dict(
             backend=self.name,
             policy=self.options.write_policy,
-            storage=self.store.describe(),
+            storage=storage,
             shared_l3=self.service.describe(),
             staging_bytes_per_rank=self.options.staging_bytes_per_rank,
             staging_scope="reserved within L2; one serialized remote staging stream per rank",
@@ -214,7 +219,7 @@ class TieredKVConnector(AsyncOffloadConnector):
             refused_l3_writes=self.refused_l3_writes,
             pending_eviction_bytes=self.pending_eviction_bytes,
             watermark_eviction=self.options.watermark_eviction,
-            tail=self.tail,
+            tail=tail,
             profile_baseline=self.profile_baseline,
             acknowledgment="L2 visible after GPU DMA; L3 visible after network and backend completion",
             packing="L2 and PCIe use the GPU stride",

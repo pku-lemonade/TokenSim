@@ -80,14 +80,18 @@ def _finish_kv(engine, replay, sim_time):
         capture = getattr(connector, "capture_end_of_workload", None)
         if capture is not None:
             capture()
-    for connector in connectors:
-        drain = getattr(connector, "post_workload_drain", None)
-        if drain is not None:
-            process = env.process(drain())
-            if not _advance(engine, lambda: not process.processed, sim_time):
-                if sim_time is not None and env.now >= sim_time:
-                    return False
-                raise SimulationStateError("event queue exhausted during KV audit")
+    # Issue together so physical queues determine overlap between writers.
+    drains = [
+        env.process(drain())
+        for connector in connectors
+        if (drain := getattr(connector, "post_workload_drain", None)) is not None
+    ]
+    if drains:
+        finished = env.all_of(drains)
+        if not _advance(engine, lambda: not finished.processed, sim_time):
+            if sim_time is not None and env.now >= sim_time:
+                return False
+            raise SimulationStateError("event queue exhausted during KV audit")
     for worker in engine.request_workers:
         manager = getattr(worker.scheduler, "block_manager", None)
         if manager is not None and hasattr(manager, "validate_conservation"):
