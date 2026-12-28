@@ -142,16 +142,24 @@ class MooncakeService(L3Service):
             yield from super()._network(client, kind, pages, size)
 
     def _serve(self, client, kind, pages, size, host):
-        if self.profile is None:
-            yield from super()._serve(client, kind, pages, size, host)
-        else:
-            operation = "load_get" if kind == "read" else "save_put"
-            yield from self.call(client, operation, len(pages), size)
+        transport = super()._serve(client, kind, pages, size, host)
+        if host is None and self.profile is None:
+            # Staged L2 copies have their own cost and accounting boundary.
+            yield from transport
+            return
+        operation = "load_get" if kind == "read" else "save_put"
+        yield from self.call(client, operation, len(pages), size, transport=transport)
 
-    def call(self, client, operation, keys, size=0):
-        quantile = client.streams[operation].random() if client.streams else None
-        delay = self.profile.seconds(operation, keys, quantile)
-        yield self.env.timeout(delay)
+    def call(self, client, operation, keys, size=0, *, transport=None):
+        delay = 0.0
+        if self.profile:
+            quantile = client.streams[operation].random() if client.streams else None
+            delay = self.profile.seconds(operation, keys, quantile)
+            yield self.env.timeout(delay)
+        elif transport is not None:
+            started = self.env.now
+            yield from transport
+            delay = self.env.now - started
         client.mooncake_stats.record_operation(operation, keys, size, delay)
 
     def register(self, worker, config, *, ranks=1):

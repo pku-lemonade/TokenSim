@@ -173,7 +173,9 @@ The sample mode can substantially overestimate write tails at high concurrency.
 The mean model also underestimates GB300 read and write time by about 24% at 512 lanes.
 The measured call already includes transport, so physical link queues do not charge it again.
 A host-staged tiered client needs its own network and media estimates.
-The `mooncake_operations` result gives completed calls, keys, bytes and elapsed seconds by operation.
+The `mooncake_operations` result gives completed calls, keys, bytes and elapsed seconds for direct grouped access in both timing modes.
+Analytical timing assigns zero duration to duplicate checks.
+The admission rejection counter covers policy and capacity refusals, excluding duplicate keys.
 The save check covers candidate pages published for that request in the current step.
 A write can transfer fewer pages after deduplication.
 The worker submits saves after completing the forward, so the simulator adds no extra GPU synchronization time.

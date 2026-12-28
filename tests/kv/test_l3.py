@@ -91,6 +91,29 @@ class L3PagesTest(unittest.TestCase):
                 c.service.store.validate_drained()
                 c.manager.validate_conservation()
 
+    def test_analytical_operations_exclude_duplicates_and_expose_rejections(self):
+        env = simpy.Environment()
+        writer = client(env, global_segment_size=128)
+        publish(writer)
+        env.run()
+        stats = writer.mooncake_stats
+        ops = stats.as_dict()["mooncake_operations"]
+        self.assertEqual(ops["save_exists"], dict(calls=1, keys=10, bytes=0, seconds=0))
+        self.assertEqual(ops["save_put"]["keys"], 1)
+        self.assertEqual(ops["save_put"]["bytes"], 128)
+        self.assertEqual(ops["save_put"]["seconds"], writer.write_link.service_seconds)
+        self.assertEqual(stats.admission_rejection_count, 9)
+        replica = client(env, rank=1)
+        publish(replica)
+        env.run()
+        self.assertEqual(replica.mooncake_stats.admission_count, 9)
+        self.assertEqual(replica.mooncake_stats.admission_rejection_count, 0)
+        disabled = client(env, rank=2, admission_policy="never")
+        publish(disabled)
+        env.run()
+        self.assertEqual(disabled.mooncake_stats.admission_rejection_count, 10)
+        self.assertFalse(disabled.mooncake_stats.operations)
+
     def test_incompatible_page_formats_cannot_share_a_master(self):
         env = simpy.Environment()
         client(env)

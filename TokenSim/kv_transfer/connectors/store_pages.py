@@ -44,11 +44,7 @@ class PageStore(AsyncOffloadConnector):
         self.store = L3View(**self.service.attach(self, c))
 
     def _copy(self, kind, pages, candidates=0):
-        if (
-            candidates
-            and self.service.profile
-            and self.store_config.admission_policy != "never"
-        ):
+        if candidates and self.store_config.admission_policy != "never":
             yield from self.service.call(self, "save_exists", candidates)
         host = self.read_link if kind == "read" else self.write_link
         yield from self.service.transfer(self, kind, pages, host=host)
@@ -116,11 +112,15 @@ class PageStore(AsyncOffloadConnector):
 
     def reserve_page(self, group, block, req):
         if self.store_config.admission_policy == "never":
+            self.mooncake_stats.admission_rejection_count += 1
             return None
         before = self.service.store.evictions
         page = super().reserve_page(group, block, req)
         self.mooncake_stats.eviction_count += self.service.store.evictions - before
-        self.mooncake_stats.admission_count += int(page is not None)
+        if page is not None:
+            self.mooncake_stats.admission_count += 1
+        elif self.store.remote_key(block.block_hash) not in self.service.store.pages:
+            self.mooncake_stats.admission_rejection_count += 1
         return page
 
     def submit_save(self):
