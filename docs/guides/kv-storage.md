@@ -144,7 +144,6 @@ The [GB200 preset](../../data/kv_transfer/mooncake_store_inferencex_gb200.json) 
 Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile path, and set `profile_concurrency` to the lane count.
 Mean cost equals a fixed time per call plus a time per key, including transport.
 The simulator interpolates coefficients between measured concurrency levels and clamps outside that range.
-`profile_mode: "sample"` uses single-call quantiles.
 The [calibration archive](https://github.com/pku-lemonade/TokenSim/tree/99641e72bf8a3b88837aa65bb734e40b2b343d44/scripts/validation/mooncake) records the source runs, fitting code and held-out errors.
 
 ## Queued uniform and tiered stores

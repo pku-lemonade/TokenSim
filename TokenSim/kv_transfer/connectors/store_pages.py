@@ -1,12 +1,9 @@
 """Grouped Mooncake access with per-request batches and asynchronous DMA."""
 
-import random
-
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import grouped_config
 from TokenSim.mooncake.metrics import MooncakeStats
-from TokenSim.mooncake.profile import OPERATIONS
 from TokenSim.mooncake.service import get_mooncake_service
 from TokenSim.workload.session import conversation_id
 
@@ -34,12 +31,6 @@ class PageStore(AsyncOffloadConnector):
             raise ConfigurationError("native Mooncake currently supports PP1")
         self.service = get_mooncake_service(c, owner=worker.env, contributor=worker)
         self.bind_host(worker, c.transfer_utilization)
-        self.streams = {}
-        if c.profile_mode == "sample":
-            seed = worker.engine.config.random_seed
-            self.streams = {
-                op: random.Random(f"{seed}:{worker.id}:{op}") for op in OPERATIONS
-            }
         self.store = L3View(**self.service.attach(self, c))
 
     def _copy(self, kind, pages, candidates=0):

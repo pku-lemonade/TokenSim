@@ -81,7 +81,7 @@ class MooncakeService(L3Service):
             result["profile"] = dict(
                 device=self.profile.device,
                 concurrency=self.profile.concurrency,
-                mode=self.config.profile_mode,
+                mode="mean",
                 bytes_per_key=self.profile.bytes_per_key,
                 fitted_runs=self.profile.sources,
             )
@@ -105,8 +105,7 @@ class MooncakeService(L3Service):
     def call(self, client, operation, keys, size=0, *, transport=None):
         delay = 0.0
         if self.profile:
-            quantile = client.streams[operation].random() if client.streams else None
-            delay = self.profile.seconds(operation, keys, quantile)
+            delay = self.profile.seconds(operation, keys)
             yield self.env.timeout(delay)
         elif transport is not None:
             started = self.env.now

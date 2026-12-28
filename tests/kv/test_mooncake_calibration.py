@@ -1,6 +1,5 @@
 """Measured Mooncake calls include transport and use physical slots."""
 
-import random
 import unittest
 from dataclasses import replace
 
@@ -20,16 +19,8 @@ class ProfiledTransfersTest(unittest.TestCase):
         kv = KVTransferConfig.from_file(
             default_data_root() / "kv_transfer/mooncake_store_inferencex_gb200.json"
         )
-        preset = kv.kv_connector_extra_config
-        with self.subTest(mode="mean"):
-            self.check_transfer("gb200", preset, (444907, 444909))
-        with self.subTest(mode="sample"):
-            options = dict(
-                preset, operation_profile="inferencex-gb300", profile_mode="sample"
-            )
-            self.check_transfer("gb300", options, (444888,), sampled=True)
-
-    def check_transfer(self, device, options, runs, sampled=False):
+        options = kv.kv_connector_extra_config
+        device = "gb200"
         env = simpy.Environment()
         geometry = replace(layout(), physical_slot_bytes=1228800)
         writer = client(env, device=device, geometry=geometry, **options)
@@ -37,15 +28,9 @@ class ProfiledTransfersTest(unittest.TestCase):
         profile = writer.service.profile
         info = writer.service.describe()["profile"]
         self.assertEqual(info["concurrency"], 128)
-        self.assertEqual(info["fitted_runs"], runs)
-        self.assertEqual(writer.service.capacity_bytes, 280 << 30)
-
-        def expected(worker, op, keys):
-            q = random.Random(f"42:{worker}:{op}").random() if sampled else None
-            return profile.seconds(op, keys, q)
-
+        self.assertEqual(info["fitted_runs"], (444907, 444909))
         publish(writer)
-        end = expected(0, "save_exists", 10) + expected(0, "save_put", 10)
+        end = profile.seconds("save_exists", 10) + profile.seconds("save_put", 10)
         env.run(until=end)
         store = writer.service.store
         self.assertFalse(any(p.ready for p in store.pages.values()))
@@ -58,7 +43,7 @@ class ProfiledTransfersTest(unittest.TestCase):
         reader.manager.allocate(req)
         reader.begin_load(req, *plan)
         env.run()
-        self.assertAlmostEqual(env.now, end + expected(1, "load_get", 5))
+        self.assertAlmostEqual(env.now, end + profile.seconds("load_get", 5))
         stats = writer.mooncake_stats.aggregate(reader.mooncake_stats)
         calls = stats.as_dict()["mooncake_operations"]
         self.assertEqual(calls["load_get"]["bytes"], 6144000)

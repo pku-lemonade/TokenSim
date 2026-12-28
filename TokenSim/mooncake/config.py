@@ -35,7 +35,6 @@ class MooncakeConfig:
     page_format: str = "slot"
     operation_profile: str | None = None
     profile_concurrency: int | None = None
-    profile_mode: str = "mean"
     aggregate_tensor_parallel: bool | None = None
     mode: str = "embedded"
     allocation_strategy: str = "random"
@@ -197,12 +196,8 @@ class MooncakeConfig:
                     "Mooncake operation profiles include transport timing"
                 )
             integer(self.profile_concurrency, "profile_concurrency", minimum=1)
-            if self.profile_mode not in ("mean", "sample"):
-                raise ConfigurationError("profile_mode must be mean or sample")
-        elif self.profile_concurrency is not None or self.profile_mode != "mean":
-            raise ConfigurationError(
-                "profile_concurrency and profile_mode require operation_profile"
-            )
+        elif self.profile_concurrency is not None:
+            raise ConfigurationError("profile_concurrency requires operation_profile")
 
     def _configure_offload(self):
         for name in (
@@ -270,7 +265,7 @@ class MooncakeConfig:
             (self.cache_layout, self.page_format, self.aggregate_tensor_parallel),
             (self.preferred_segment, self.replica_num, self.allocation_strategy),
             self.eviction_policy,
-            (self.operation_profile, self.profile_concurrency, self.profile_mode),
+            (self.operation_profile, self.profile_concurrency),
             network,
             self.enable_offload,
             self._offload_profile if self.offload else legacy_ssd_profile(self),
