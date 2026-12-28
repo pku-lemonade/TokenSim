@@ -23,68 +23,22 @@ class _Contribution:
     staging_bytes: int
 
 
-class CapacityLedger:
-    """Count the capacity and staging of the ranks attached to one master."""
-
-    def __init__(self, config: MooncakeConfig, *, fixed_capacity=None):
-        self.config = config
-        self.fixed_capacity = (
-            config.global_segment_size
-            if fixed_capacity is None and config.mode == "standalone-store"
-            else fixed_capacity
-        )
-        self.contributors: dict[int, _Contribution] = {}
-        self.capacity_bytes = 0
-        self.staging_bytes = 0
-
-    def register(self, worker, config, *, ranks=1):
-        contribution = _Contribution(
-            worker, ranks * config.global_segment_size, ranks * config.local_buffer_size
-        )
-        previous = self.contributors.get(id(worker))
-        if previous is not None:
-            if (
-                contribution.staging_bytes != previous.staging_bytes
-                or self.fixed_capacity is None
-                and contribution.pool_bytes != previous.pool_bytes
-            ):
-                raise ConfigurationError(
-                    "one rank cannot contribute different capacities to a Mooncake master"
-                )
-            return
-        capacity = (
-            self.capacity_bytes + contribution.pool_bytes
-            if self.fixed_capacity is None
-            else self.fixed_capacity
-        )
-        staging = self.staging_bytes + contribution.staging_bytes
-        if (
-            self.config.host_available_bytes is not None
-            and capacity + staging > self.config.host_available_bytes
-        ):
-            raise ConfigurationError(
-                "shared Mooncake pool and staging exceed available host DRAM"
-            )
-        self.contributors[id(worker)] = contribution
-        self.capacity_bytes, self.staging_bytes = capacity, staging
-        return contribution
-
-
 class MooncakeService(L3Service):
     """A Mooncake master combines contributed segments or a fixed store pool."""
 
     def __init__(self, env, config, contributor, *, block_bytes=None, ranks=1):
         self.config = config
-        fixed = None
-        if config.memory_capacity_blocks is not None and block_bytes is None:
-            raise ConfigurationError(
-                "A Mooncake block budget requires a uniform block size"
-            )
-        if config.memory_capacity_blocks is not None:
-            fixed = config.memory_capacity_blocks * block_bytes
-        self.capacity = CapacityLedger(config, fixed_capacity=fixed)
+        self._contributors: dict[int, _Contribution] = {}
+        self.staging_bytes = 0
+        self._rank_segments = (
+            config.mode == "embedded" and config.memory_capacity_blocks is None
+        )
         network = self.embedded = None
         if block_bytes is None:
+            if config.memory_capacity_blocks is not None:
+                raise ConfigurationError(
+                    "A Mooncake block budget requires a uniform block size"
+                )
             if config.mode == "standalone-store":
                 network = TransferEngineSimulator(config).network()
             else:
@@ -175,23 +129,43 @@ class MooncakeService(L3Service):
             raise ConfigurationError(
                 "Mooncake profile device or physical slot size does not match this worker"
             )
-        contribution = self.capacity.register(worker, config, ranks=ranks)
-        if contribution is None:
+        # A standalone pool or explicit block budget is fixed. Only embedded
+        # byte budgets grow with each rank, but every rank needs staging.
+        contribution = _Contribution(
+            worker,
+            ranks * config.global_segment_size if self._rank_segments else 0,
+            ranks * config.local_buffer_size,
+        )
+        previous = self._contributors.get(id(worker))
+        if previous is not None:
+            if contribution != previous:
+                raise ConfigurationError(
+                    "one rank cannot contribute different capacities to a Mooncake master"
+                )
             return
+        capacity = self.capacity_bytes
+        if self._rank_segments:
+            capacity = contribution.pool_bytes + (capacity if self._contributors else 0)
+        staging = self.staging_bytes + contribution.staging_bytes
+        limit = self.config.host_available_bytes
+        if limit is not None and capacity + staging > limit:
+            raise ConfigurationError(
+                "shared Mooncake pool and staging exceed available host DRAM"
+            )
         if self.embedded:
             self.embedded.register(worker, contribution.pool_bytes)
+        self._contributors[id(worker)] = contribution
+        self.staging_bytes = staging
         if isinstance(self.store, MooncakeStore):
-            self.store.memory_capacity_bytes = self.capacity_bytes
+            self.store.memory_capacity_bytes = capacity
         else:
-            self.store.capacity_bytes = self.capacity_bytes
+            self.store.capacity_bytes = capacity
 
     @property
     def capacity_bytes(self):
-        return self.capacity.capacity_bytes
-
-    @property
-    def staging_bytes(self):
-        return self.capacity.staging_bytes
+        if isinstance(self.store, MooncakeStore):
+            return self.store.memory_capacity_bytes
+        return self.store.capacity_bytes
 
     @property
     def budget_bytes(self):
@@ -208,16 +182,6 @@ class MooncakeService(L3Service):
         return super().namespace(worker, scope)
 
 
-def shared_store(owner, config, payload_format, create, *, on_reuse=None):
-    return shared_l3(
-        owner,
-        ("mooncake", config.master_server_address),
-        (_config_fingerprint(config), payload_format),
-        create,
-        on_reuse=on_reuse,
-    )
-
-
 def get_mooncake_service(
     kv_config: KVTransferConfig | MooncakeConfig,
     *,
@@ -227,7 +191,7 @@ def get_mooncake_service(
     contributor=None,
     ranks=1,
 ) -> MooncakeService:
-    mooncake_config = (
+    config = (
         kv_config
         if isinstance(kv_config, MooncakeConfig)
         else parse_mooncake_config(
@@ -239,14 +203,14 @@ def get_mooncake_service(
 
     def register(service):
         if contributor is not None:
-            service.register(contributor, mooncake_config, ranks=ranks)
+            service.register(contributor, config, ranks=ranks)
 
-    return shared_store(
+    return shared_l3(
         owner,
-        mooncake_config,
-        ("uniform", block_bytes) if block_bytes is not None else ("grouped",),
+        ("mooncake", config.master_server_address),
+        (_config_fingerprint(config), block_bytes),
         lambda: MooncakeService(
-            owner, mooncake_config, contributor, block_bytes=block_bytes, ranks=ranks
+            owner, config, contributor, block_bytes=block_bytes, ranks=ranks
         ),
         on_reuse=register,
     )
