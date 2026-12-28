@@ -57,9 +57,7 @@ def wait_for_external_work(worker):
         handoff.blocked_workers.add(worker.id)
         return True
     connector = worker.connector
-    if connector.async_offload and (
-        connector.loads or connector.write_jobs or connector.pending_writes
-    ):
+    if connector.async_offload and connector.pending_io:
         return True
     controller = getattr(worker.engine, "cache_controller", None)
     return controller is not None and controller.pending

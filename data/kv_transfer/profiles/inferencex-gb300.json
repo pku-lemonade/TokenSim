@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "device": "gb300",
+  "bytes_per_key": 1228800,
+  "points": [
+    {
+      "run": 444888,
+      "concurrency": 384,
+      "mean_us": {
+        "load_get": [4150.70382175, 16.77195587],
+        "save_put": [1106.02456092, 24.42439406],
+        "save_exists": [1381.75265623, 8.01989868]
+      }
+    }
+  ]
+}

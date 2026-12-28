@@ -157,16 +157,7 @@ class UniformStoreView:
         return self.state.service.store.memory_used_bytes
 
     def describe(self):
-        store = self.state.service.store
-        far = store.offload
-        return dict(
-            scope="shared",
-            memory_used_bytes=store.memory_used_bytes,
-            memory_capacity_bytes=store.memory_capacity_bytes,
-            offload_used_bytes=far.used_blocks * store.block_bytes if far else 0,
-            offload_capacity_bytes=far.backend.capacity_bytes if far else 0,
-            **self.state.describe(),
-        )
+        return self.state.service.store.describe() | self.state.describe()
 
     def validate(self):
         store = self.state.service.store

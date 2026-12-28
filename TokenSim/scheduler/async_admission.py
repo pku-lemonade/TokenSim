@@ -17,13 +17,12 @@ def admit_async(scheduler, req, local_plan, external):
     local = local_plan.hit_tokens
     if not manager.grouped_cache:
         local = min(local, max(0, req.context_len - 1))
-    req.gpu_cached_context_tokens = local
-    req.gpu_cached_prefill_tokens = min(req.prefill_len, local)
-    req.external_cached_prefill_tokens = 0
-    req.external_cached_context_tokens = 0
-    if external and external[1]:
-        scheduler.connector.begin_load(req, *external)
-        req.record_context_admission(local, req.external_cached_context_tokens)
+    boundary, hits = external if external and external[1] else (local, ())
+    scheduler.connector.observe_lookup(req, local, hits)
+    if hits:
+        req.gpu_cached_context_tokens = local
+        scheduler.connector.begin_load(req, boundary, hits)
+        req.record_cache_sources()
         scheduler.inflight_prefills[req.id] = req
         return
     if req.needs_recompute:

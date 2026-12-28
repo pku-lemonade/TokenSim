@@ -39,12 +39,21 @@ class _GroupSpec:
             layout.max_model_len, layout.max_in_flight_tokens
         )
 
+    def window_indices(self, boundary, lowest=0):
+        """An EAGLE tail proves one extra page beyond the resume boundary."""
+        end = boundary // self.block_tokens + self.eagle
+        return range(max(lowest, end - self.need), end)
+
 
 class _HybridBlockTable:
     """Request-to-slot view derived from the group tables in layout order."""
 
     def __init__(self, manager):
         self._manager = manager
+
+    def __contains__(self, request_id):
+        # A private EAGLE tail can leave a live allocation with no copied pages.
+        return request_id in self._manager.tables
 
     def get_blocks(self, request_id):
         tables = self._manager.tables.get(request_id)
@@ -100,9 +109,8 @@ class HybridKVBlockManager(
         self.allocation_count = self.release_count = self.eviction_count = 0
         self.peak_used_slots = 1
         self.groups = tuple(_GroupSpec(group, layout) for group in layout.groups)
-        self.full_spec = next(
-            spec for spec in self.groups if spec.group is layout.full_group
-        )
+        self._full_position = layout.groups.index(layout.full_group)
+        self.full_spec = self.groups[self._full_position]
         self._full_growth = tuple(
             (spec.group_id, spec.block_tokens)
             for spec in self.groups

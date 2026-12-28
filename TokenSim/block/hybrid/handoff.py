@@ -22,12 +22,6 @@ class GroupedHandoffMixin:
         """Publish only identities already proven complete by the source."""
         for _, _, source, block in destinations:
             if source.cached and source.block_hash is not None:
-                key = source.block_hash
-                existing = self.cache.get(key)
-                block.block_hash, block.cached, block.is_full = key, True, True
-                if existing is None:
-                    self.cache[key] = block
-                elif existing is not block:
-                    self.duplicates.setdefault(key, {})[block.block_number] = block
+                self._register_page(block, source.block_hash)
         self._cache_version += 1
         self._committed.pop(req.id, None)

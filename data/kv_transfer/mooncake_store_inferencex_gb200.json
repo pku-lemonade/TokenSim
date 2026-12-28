@@ -1,0 +1,16 @@
+{
+    "kv_connector": "MooncakeStoreConnector",
+    "kv_role": "kv_both",
+    "kv_connector_extra_config": {
+        "cache_layout": "grouped",
+        "mode": "embedded",
+        "protocol": "rdma",
+        "global_segment_size_gb": 140,
+        "local_buffer_size_gb": 4,
+        "lookup_async": true,
+        "load_async": true,
+        "transfer_overlap": true,
+        "operation_profile": "inferencex-gb200",
+        "profile_concurrency": 128
+    }
+}

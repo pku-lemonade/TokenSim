@@ -10,43 +10,16 @@ from .kv_layout import cdiv
 class ExternalCacheMixin:
     """External storage operations on the manager's shared slot pool."""
 
-    def plan_external_reuse(self, req, store, *, local_tokens=0):
-        """Atomic all-group CPU suffix lookup after the local GPU prefix.
+    def plan_external_reuse(self, req, store, *, local_tokens=0, require_prefix=False):
+        """Probe without updating recency until admission pins the selected pages."""
 
-        Window pages use their absolute prefix identity. Full pages before
-        local_tokens need not exist in external storage. Stored writes are
-        invisible until ready; the connector must pin this plan before import.
-        Store lookups refresh LRU order, so their sequence is part of the model.
-        """
-        keys, key_for = self._slot_key_function(req)
-        start = local_tokens // self.block_size
-        maximum = min(len(keys), max(0, (req.context_len - 1) // self.block_size))
-        full = self.full_spec
-        lookup = store.lookup
-        contiguous = start
-        while (
-            contiguous < maximum
-            and lookup((full.group_id, keys[contiguous], 0)) is not None
-        ):
-            contiguous += 1
-        for blocks in range(contiguous, start, -1):
-            boundary = blocks * self.block_size
-            group_hits = []
-            for spec in self.groups:
-                if spec.window_tokens:
-                    end = boundary // spec.block_tokens + spec.eagle
-                    indices = range(max(0, end - spec.need), end)
-                else:
-                    indices = range(start, blocks)
-                pairs = [(index, lookup(key_for(spec, index))) for index in indices]
-                if any(page is None for _, page in pairs):
-                    break
-                group_hits.append(
-                    (spec.group_id, tuple(pairs[:-1] if spec.eagle else pairs))
-                )
-            else:
-                return boundary, tuple(group_hits)
-        return local_tokens, ()
+        def lookup(key):
+            return store.lookup(key, touch=False)
+
+        _, _, boundary, hits = self._match_prefix(
+            req, lookup, local_tokens=local_tokens, require_prefix=require_prefix
+        )
+        return boundary, hits
 
     def external_import_slots(self, req, external_hits):
         # Existing imported-window positions are replaced with private pages;
@@ -80,14 +53,8 @@ class ExternalCacheMixin:
         return destinations
 
     def finish_external_import(self, req, destinations, hit_tokens):
-        for gid, index, page, block in destinations:
-            key = page.key
-            existing = self.cache.get(key)
-            block.block_hash, block.cached, block.is_full = key, True, True
-            if existing is None:
-                self.cache[key] = block
-            elif existing is not block:
-                self.duplicates.setdefault(key, {})[block.block_number] = block
+        for _, _, page, block in destinations:
+            self._register_page(block, page.key)
         self.cached_progress[req.id] = hit_tokens // self.block_size
         self._cache_version += 1
         self._committed.pop(req.id, None)

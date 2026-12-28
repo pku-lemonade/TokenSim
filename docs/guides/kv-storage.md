@@ -116,7 +116,9 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | Option in `kv_connector_extra_config` | Default | Behavior |
 | --- | --- | --- |
 | `cache_layout` | `uniform` | `uniform` or `grouped`, matched to the worker's KV layout |
-| `mode` | `embedded` | `embedded` (host link) or `standalone-store` (host link plus network hop) |
+| `page_format` | `slot` | Grouped Mooncake charges the physical GPU slot per key by default and the unpadded group size with `compact`. |
+| `mode` | `embedded` | `embedded` (rank DRAM) or `standalone-store` (host link plus network hop) |
+| `allocation_strategy` | `random` | Grouped embedded segments support random placement and `local_first`. |
 | `protocol` | `rdma` | `tcp` (40 us, 12.5 GiB/s), `rdma` (8 us, 50 GiB/s), `nvlink` (2 us, 300 GiB/s) or `nvmeof` (80 us, 7 GiB/s) |
 | `global_segment_size` / `_gb` | 8 GiB | Per-rank contribution in `embedded` mode; total pool size in `standalone-store` mode |
 | `memory_capacity_blocks` | unset | Explicit block capacity for uniform DRAM stores |
@@ -128,21 +130,39 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | `num_nics`, `parallel_paths`, `transfer_utilization` | `1`, `1`, `1.0` | Path parallelism `max(num_nics, parallel_paths)` and bandwidth utilization in `(0, 1]` |
 | `fixed_latency_us`, `bandwidth_bytes_per_s` | unset | Global protocol overrides (`protocol_latency_us` / `protocol_bandwidth_bytes_per_s` override per protocol) |
 | `enable_lookup` | `true` | Toggle client lookup while keeping its embedded DRAM contribution |
+| `lookup_async`, `lookup_latency_us` | `false`, 0 | A direct grouped client can defer admission during a configured metadata round trip. |
 | `offload` | unset | Pluggable offload tier `{backend, name, config}` |
 | `enable_offload`, `offload_tier`, `ssd_*` | `false`, `ssd` | Built-in SSD capacity, bandwidth and latency fields |
 
-Grouped `MooncakeStoreConnector` runs on single-node PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
+Grouped `MooncakeStoreConnector` requires a single pipeline stage, one replica, DRAM with LRU eviction, `load_async`, `transfer_overlap` and RDMA or TCP.
+Each object must fit in one segment.
+Embedded transfers share bandwidth on the source and destination nodes.
+Mooncake checks for a complete store prefix before subtracting the GPU hit.
+A matching pending save delays that conversation without blocking other requests.
+
+The [GB200 preset](../../data/kv_transfer/mooncake_store_inferencex_gb200.json) enables measured prefill costs for grouped embedded RDMA with 1,228,800-byte slots.
+Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile path, and set `profile_concurrency` to the lane count.
+Mean cost equals a fixed time per call plus a time per key, including transport.
+The simulator interpolates coefficients between measured concurrency levels and clamps outside that range.
+The [calibration archive](https://github.com/pku-lemonade/TokenSim/tree/99641e72bf8a3b88837aa65bb734e40b2b343d44/scripts/validation/mooncake) records the source runs, fitting code and held-out errors.
 
 ## Queued uniform and tiered stores
 
 `UniformAsyncStore` adds a transaction queue with optional `online_policy` (`reuse_threshold`, `read_priority`, `write_bytes_per_second`, `save_batch_bytes`, `max_backlog_bytes` and `prefetch`) for uniform PP1 serving.
-Set `aggregate_tensor_parallel: true` when one scheduler represents an entire TP replica's shard bytes.
+Uniform stores count unique KV heads by default.
+Set `aggregate_tensor_parallel` to `true` to count replicated shards or `false` for a single rank.
 Runs export `storage_io.jsonl`, `storage_request_io.jsonl`, `cache_control.jsonl` and `cache_control_summary.json`.
 
 `TieredKVConnector` coordinates L1 GPU slots, per-rank L2 host DRAM (`l2_bytes_per_rank`, `staging_bytes_per_rank`) and a shared L3 service (`l3_bytes`, `backend`, `backend_bytes_per_second`, `backend_latency_us`, `network_bytes_per_second`, `network_latency_us`).
+Set `backend` to `mooncake` and use the nested `mooncake.master_server_address` to share a compatible pool with direct clients.
+Tiered clients retain private L2 policy and staging costs.
+For DRAM, SSD and custom storage backends, `l3_name` identifies the pool and `backend_config` supplies media options in place of scalar overrides.
+SSD defaults use 7 GiB/s and 100 µs for reads and 3 GiB/s and 200 µs for writes.
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
-Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.
+Use `l3_services` for per-pool capacity and completed bytes, including concurrent writeback at workload completion.
+`mooncake_operations` reports direct grouped read, write and duplicate-check calls.
+Peer handoffs count physical bytes once in `mooncake_transferred_bytes` and at both endpoints in `connector_*`.
 
 ## Queued transfer lifetime
 
@@ -160,7 +180,8 @@ Previously completed batches stay visible.
 A cutoff at the final page's completion time leaves that page pending until SimPy processes the completion event.
 
 A queued connector owns the service duration and returns zero blocking save latency to the worker.
-The default `online_policy.backend_includes_transport: true` uses the backend estimate directly.
+The default `online_policy.backend_includes_transport: true` uses the backend estimate directly for offloaded objects.
+DRAM objects have no offload estimate and use the same host and network timing as synchronous uniform storage.
 Set it to `false` to add one fixed transport latency and one transfer time per transaction.
 Synchronous connectors return the blocking duration to the worker, which waits once before advancing.
 

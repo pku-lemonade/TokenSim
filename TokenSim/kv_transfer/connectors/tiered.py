@@ -3,13 +3,11 @@
 import simpy
 
 from TokenSim.errors import ConfigurationError
-from TokenSim.kv_transfer.storage.native import QueuedKVLink
 from TokenSim.kv_transfer.storage.tiered_config import TieredConfig
-from TokenSim.kv_transfer.storage.tiered_service import TierPage, shared_service
+from TokenSim.kv_transfer.storage.tiered_service import shared_service
 from TokenSim.kv_transfer.storage.tiered_store import TieredStore
 
 from .grouped_offload import AsyncOffloadConnector
-from .transfer import submit
 
 
 class TieredKVConnector(AsyncOffloadConnector):
@@ -25,41 +23,15 @@ class TieredKVConnector(AsyncOffloadConnector):
         self.pending_eviction_bytes = 0
 
     def bind_runtime(self, worker):
-        self.worker, self.env = worker, worker.env
-        self.manager, self.scheduler = worker.scheduler.block_manager, worker.scheduler
-        self.service = shared_service(worker, self.options)
-        self.service.clients.append(self)
-        groups = tuple(
-            (g.group_id, g.group_bytes, g.block_tokens)
-            for g in self.manager.layout.groups
-        )
-        namespace = self.service.namespace(
-            (
-                worker.model_spec.cache_signature(),
-                worker.parallel_config.tensor_parallel_size,
-                worker.parallel_config.pipeline_parallel_size,
-                worker.tp_rank,
-                worker.pp_rank,
-                groups,
-            )
-        )
-        self.store = TieredStore(self, namespace)
-        stride = self.manager.layout.physical_slot_bytes
-        if self.options.staging_bytes_per_rank < stride:
+        if (
+            self.options.staging_bytes_per_rank
+            < worker.scheduler.block_manager.layout.physical_slot_bytes
+        ):
             raise ConfigurationError("Staging must hold a physical GPU slot")
-        host = worker.hardware_context.link(worker.device.host_link)
-        link_args = dict(
-            utilization=self.options.transfer_utilization, latency_us=host.latency_us
-        )
-        self.read_link = QueuedKVLink(
-            self.env, host.bandwidth_per_direction_bytes_per_s, **link_args
-        )
-        self.write_link = QueuedKVLink(
-            self.env, host.bandwidth_per_direction_bytes_per_s, **link_args
-        )
+        self.bind_host(worker, self.options.transfer_utilization)
+        self.service = shared_service(worker, self.options)
+        self.store = TieredStore(self)
         self.staging_lock = simpy.Resource(self.env, capacity=1)
-        self.manager.publish_callbacks.append(self._queue_write)
-        self.changed = self.env.event()
         self.budget_bytes = self.options.l2_bytes_per_rank
 
     def chunks(self, rows):
@@ -71,99 +43,57 @@ class TieredKVConnector(AsyncOffloadConnector):
         for start in range(0, len(rows), count):
             yield rows[start : start + count]
 
-    def _queue_write(self, group, index, block, req):
-        if self.config.kv_role == "kv_consumer":
-            return
-        controller = getattr(self.scheduler, "cache_controller", None)
-        if controller is not None and controller.skip_write(self.manager, block, req):
-            return
+    def reserve_page(self, group, block, req):
         if self.options.write_policy == "write_around":
-            key = self.store.remote_key(block.block_hash)
-            raw = self.service.store.reserve_write(key, group.group_bytes)
-            if raw is None:
-                self.refused_l3_writes += int(key not in self.service.store.pages)
-                return
-            page = TierPage(block.block_hash, raw, self.service.store, 3)
-        else:
-            page = self.store.reserve_write(block.block_hash, group.group_bytes)
-            if page is None:
-                if not getattr(req, "cache_one_shot", False):
-                    self.store.one_shot.discard(block.block_hash)
-                return
-            if getattr(req, "cache_one_shot", False):
-                self.store.one_shot.add(block.block_hash)
-        self._stage_write(page, block)
+            return self.store.reserve_remote(block.block_hash, group.group_bytes)
+        page = super().reserve_page(group, block, req)
+        if not getattr(req, "cache_one_shot", False):
+            self.store.one_shot.discard(block.block_hash)
+        elif page is not None:
+            self.store.one_shot.add(block.block_hash)
+        return page
 
-    def _save(self, batch):
+    def _write(self, job):
         if self.options.write_policy != "write_around":
-            yield from super()._save(batch)
+            yield from super()._write(job)
             if self.options.write_policy == "write_through":
-                for page, _ in batch:
+                for page, _ in job.sources:
                     self.enqueue_flush(page.page)
             else:
                 self.store.pressure_flush()
             return
-        issued = self.env.now
-        unpinned = published = 0
-        try:
-            for chunk in self.chunks(batch):
-                with self.staging_lock.request() as lock:
-                    yield lock
-                    yield self.env.process(
-                        self.write_link.transfer(
-                            self._transfer_bytes(p for p, _ in chunk)
-                        )
-                    )
-                    for _, block in chunk:
-                        self.manager.unpin_transfer(block)
-                        unpinned += 1
-                    self.notify()
-                    yield self.env.process(
-                        self.service.transfer("write", sum(p.bytes for p, _ in chunk))
-                    )
-                    for page, _ in chunk:
-                        self.store.finish_write(page)
-                        published += 1
-            self._record_transfer(
-                kind="save",
-                blocks=len(batch),
-                bytes_=self._transfer_bytes(p for p, _ in batch),
-                latency=self.env.now - issued,
-                blocking_latency=0,
-            )
-        finally:
-            for page, _ in batch[published:]:
-                self.store.abort_write(page)
-            for _, block in batch[unpinned:]:
-                self.manager.unpin_transfer(block)
-            self.write_jobs -= 1
-            self.notify()
+        for chunk in self.chunks(job.sources):
+            with self.staging_lock.request() as lock:
+                yield lock
+                pages = tuple(page for page, _ in chunk)
+                yield self.env.process(
+                    self.write_link.transfer(self._transfer_bytes(pages))
+                )
+                for _, block in chunk:
+                    self.manager.unpin_transfer(block)
+                    job.released += 1
+                self.notify()
+                yield self.env.process(self.service.transfer(self, "write", pages))
+                job.publish(self.store, chunk)
 
     def enqueue_flush(self, page, *, evict=False):
         if not page.ready:
             return False
-        key = self.store.remote_key(page.key)
-        if key in self.service.store.pages:
-            return False
-        remote = self.service.store.reserve_write(
-            key, self.store.payload_bytes[page.key]
-        )
+        remote = self.store.reserve_remote(page.key, page.payload_bytes)
         if remote is None:
-            self.refused_l3_writes += 1
             return False
         # A writeback lease is not a new read/reuse of its LRU victim.
         try:
             self.store.local.acquire(page, touch=False)
         except Exception:
-            self.service.store.abort_write(remote)
+            self.store.abort_write(remote)
             raise
         if evict:
             self.pending_eviction_bytes += page.bytes
         self.flush_batch.append((page, remote, evict, page.last_touch))
         if not self.flush_scheduled:
             self.flush_scheduled = True
-            self.write_jobs += 1
-            submit(self, self._flush())
+            self._submit(self._flush())
         return True
 
     def _flush(self):
@@ -174,10 +104,10 @@ class TieredKVConnector(AsyncOffloadConnector):
         try:
             for chunk in self.chunks(batch):
                 yield self.env.process(
-                    self.service.transfer("write", sum(row[1].bytes for row in chunk))
+                    self.service.transfer(self, "write", (row[1] for row in chunk))
                 )
                 for local, remote, evict, touched in chunk:
-                    self.service.store.finish_write(remote)
+                    self.store.finish_write(remote)
                     self.store.local.release(local)
                     published += 1
                     if evict:
@@ -188,12 +118,10 @@ class TieredKVConnector(AsyncOffloadConnector):
                             self.store.drop_local(local)
         finally:
             for local, remote, evict, _ in batch[published:]:
-                self.service.store.abort_write(remote)
+                self.store.abort_write(remote)
                 self.store.local.release(local)
                 if evict:
                     self.pending_eviction_bytes -= local.bytes
-            self.write_jobs -= 1
-            self.notify()
 
     def transfer_load(self, targets):
         local = [row for row in targets if row[2].tier == 2]
@@ -206,7 +134,7 @@ class TieredKVConnector(AsyncOffloadConnector):
             with self.staging_lock.request() as lock:
                 yield lock
                 yield self.env.process(
-                    self.service.transfer("read", sum(row[2].bytes for row in chunk))
+                    self.service.transfer(self, "read", (row[2] for row in chunk))
                 )
                 yield self.env.process(
                     self.read_link.transfer(
@@ -233,25 +161,27 @@ class TieredKVConnector(AsyncOffloadConnector):
             self.capture_end_of_workload()
         if self.options.drain_tail:
             for key, page in list(self.store.local.pages.items()):
-                if (
-                    self.options.write_policy == "selective_write_back"
-                    and key in self.store.one_shot
-                ):
+                if self.store.excluded(key):
                     continue
                 self.enqueue_flush(page)
             while self.write_jobs:
                 yield self.changed
-        self.tail.update(
-            completed_at=self.env.now,
-            remaining_l3_missing_bytes=self.store.missing_bytes(),
-            completed_l3_write_bytes=self.service.completed["write"],
-        )
+        self.tail["completed_at"] = self.env.now
 
     def describe(self):
+        storage = self.store.describe()
+        tail = self.tail
+        if tail is not None and "completed_at" in tail:
+            # Other writers can still publish after this client's last copy.
+            tail = dict(
+                tail,
+                remaining_l3_missing_bytes=storage["l3_missing_payload_bytes"],
+                completed_l3_write_bytes=self.service.completed["write"],
+            )
         return dict(
             backend=self.name,
             policy=self.options.write_policy,
-            storage=self.store.describe(),
+            storage=storage,
             shared_l3=self.service.describe(),
             staging_bytes_per_rank=self.options.staging_bytes_per_rank,
             staging_scope="reserved within L2; one serialized remote staging stream per rank",
@@ -262,8 +192,9 @@ class TieredKVConnector(AsyncOffloadConnector):
             refused_l3_writes=self.refused_l3_writes,
             pending_eviction_bytes=self.pending_eviction_bytes,
             watermark_eviction=self.options.watermark_eviction,
-            tail=self.tail,
+            tail=tail,
             profile_baseline=self.profile_baseline,
             acknowledgment="L2 visible after GPU DMA; L3 visible after network and backend completion",
-            packing="L2 and PCIe use physical GPU stride; L3 stores group payload bytes",
+            packing="L2 and PCIe use the GPU stride",
+            l3_page_format="slot" if self.store.allocation_unit else "compact",
         )

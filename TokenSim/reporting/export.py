@@ -20,6 +20,7 @@ from .request_metrics import RequestLatencies
 from .stats import (
     get_cache_capacity_stats,
     get_connector_stats,
+    get_l3_services,
     get_latency_stats,
     get_moe_stats,
     get_mooncake_stats,
@@ -108,6 +109,7 @@ def export_result(
         **get_parallel_stats(engine),
         **get_cache_capacity_stats(engine),
         **get_moe_stats(engine),
+        l3_services=get_l3_services(engine),
         **get_mooncake_stats(engine),
         **get_latency_stats(engine),
         **get_af_stats(engine),

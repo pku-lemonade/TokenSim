@@ -304,16 +304,10 @@ class LLMPagedAttnScheduler(PagedSchedulingMixin, PagedTokenBudgetMixin, LLMSche
                 req.context_len - local_plan.hit_tokens - num_external_tokens,
             )
         self.block_manager.allocate(req)
-        observed_gpu = min(local_plan.hit_tokens, max(0, req.context_len - 1))
-        observed_cpu = min(
-            num_external_tokens, max(0, req.context_len - 1 - observed_gpu)
-        )
-        req.gpu_cached_context_tokens = observed_gpu
-        req.external_cached_context_tokens = observed_cpu
-        req.gpu_cached_prefill_tokens = min(req.prefill_len, observed_gpu)
-        req.external_cached_prefill_tokens = min(
-            observed_cpu, max(0, req.prefill_len - req.gpu_cached_prefill_tokens)
-        )
+        if self.block_manager.grouped_cache:
+            req.record_context_admission(local_plan.hit_tokens, num_external_tokens)
+        else:
+            req.observe_uniform_sources(local_plan.hit_tokens, num_external_tokens)
         self.connector.update_state_after_alloc(
             req,
             self.block_manager.block_table.get_blocks(req.id),
@@ -329,10 +323,6 @@ class LLMPagedAttnScheduler(PagedSchedulingMixin, PagedTokenBudgetMixin, LLMSche
             to_compute = 1
         req.start_context_build(req.context_len - to_compute)
         req.status = RequestStatus.RUNNING
-        if self.block_manager.grouped_cache:
-            req.record_context_admission(local_plan.hit_tokens, num_external_tokens)
-        else:
-            req.observe_uniform_sources(local_plan.hit_tokens, num_external_tokens)
 
     def _spec_decode_step_blocks(self):
         if not self.speculative_tokens:

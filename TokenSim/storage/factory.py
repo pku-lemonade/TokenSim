@@ -10,10 +10,12 @@ from TokenSim.errors import ConfigurationError
 
 from .config import BackendSpec
 from .interfaces import StorageBackend
+from .linear import DRAMBackend
 from .ssd import SSDBackend
 
 
 class StorageBackendFactory:
+    _builtin = {"ssd": SSDBackend, "dram": DRAMBackend}
     _registry: dict[str, Callable[..., StorageBackend]] = {}
 
     @classmethod
@@ -24,7 +26,7 @@ class StorageBackendFactory:
             raise ConfigurationError(
                 "registered storage backend names must be nonempty aliases"
             )
-        if name == "ssd" or name in cls._registry:
+        if name in cls._builtin or name in cls._registry:
             raise ConfigurationError(f"storage backend {name!r} is already registered")
         if not callable(builder):
             raise ConfigurationError("storage backend builder must be callable")
@@ -62,8 +64,8 @@ class StorageBackendFactory:
     def _builder(cls, reference):
         if reference in cls._registry:
             return cls._registry[reference]
-        if reference == "ssd":
-            return SSDBackend
+        if reference in cls._builtin:
+            return cls._builtin[reference]
         module_name, separator, symbol = reference.partition(":")
         if (
             not separator

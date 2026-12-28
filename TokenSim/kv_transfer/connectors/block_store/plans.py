@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from TokenSim.kv_transfer.connectors.metadata import ConnectorTransferPlan
-from TokenSim.mooncake import PoolKey, Segment
+from TokenSim.mooncake import PoolKey
 from TokenSim.workload.request import Request
 
 
@@ -15,90 +13,48 @@ class BlockTransferPlans:
     def _build_load_plan(
         self,
         req: Request,
-        load_info: dict[str, Any],
+        selected: tuple[PoolKey, ...],
     ) -> ConnectorTransferPlan:
-        blocks = int(load_info["blocks"])
-        bytes_ = blocks * self.block_bytes
-        tier = load_info.get("tier") or "memory"
-        transfer = self.transfer_engine.create_transfer(
-            source_segment=Segment(
-                name=f"store-{tier}", tier="dram" if tier == "memory" else tier
-            ),
-            target_segment=Segment(name=f"worker-{self.config.kv_rank}", tier="vram"),
-            blocks=blocks,
-            bytes_=bytes_,
-            protocol=self.options.protocol,
-            kind="store",
-            topology="cross_node",
+        store = self.service.store
+        tier = next(
+            (name for key in selected if (name := store.object_tier(key)) != "memory"),
+            "memory",
         )
-        pool_keys = list(load_info["keys"][:blocks])
-        self._request_keys[req.id] = pool_keys
-        keys = [key.to_string() for key in pool_keys]
-        return ConnectorTransferPlan(
-            request_ids=[req.id],
-            request_block_counts={req.id: blocks},
-            target_worker_id=self.config.kv_rank,
-            blocks=blocks,
-            bytes=bytes_,
-            latency=self._transfer_latency(transfer),
-            kind="load",
-            keys=keys,
-            tier=tier,
-            async_transfer=self.options.load_async,
-            extra={
-                "protocol": transfer.protocol,
-                "connector": self.name,
-                "pool_keys": pool_keys,
-            },
-        )
+        return self._plan(req, list(selected), "load", tier)
 
     def _build_save_plan(
         self, req: Request, keys: list[PoolKey]
     ) -> ConnectorTransferPlan | None:
         computed = min(req.prefill_len, req.num_computed_tokens + req.step_tokens)
-        full_blocks = min(len(keys), computed // self.block_size)
-        if full_blocks == 0:
-            return None
-        pool_keys = keys[:full_blocks]
-        key_strings = self._key_strings_for_request(req)[:full_blocks]
+        selected = keys[: computed // self.block_size]
         if self._aligned:
-            # Reference semantics: an existence prefilter runs before the put
-            # (worker-side batch_is_exist) so only missing keys are written
-            # and transferred.
-            missing = self.service.store.missing_indices(pool_keys)
-            if not missing:
-                self._request_keys[req.id] = pool_keys
-                return None
-            pool_keys = [pool_keys[i] for i in missing]
-            key_strings = [key_strings[i] for i in missing]
-        self._request_keys[req.id] = pool_keys
-        blocks = len(pool_keys)
-        bytes_ = blocks * self.block_bytes
-        transfer = self.transfer_engine.create_transfer(
-            source_segment=Segment(name=f"worker-{self.config.kv_rank}", tier="vram"),
-            target_segment=Segment(name="store-memory", tier="dram"),
-            blocks=blocks,
-            bytes_=bytes_,
-            kind="store",
-            topology="cross_node",
-        )
+            missing = self.service.store.missing_indices(selected)
+            selected = [selected[i] for i in missing]
+        if not selected:
+            return None
+        return self._plan(req, selected, "save", "memory")
+
+    def _plan(self, req, keys, kind, tier):
+        blocks = len(keys)
+        size = blocks * self.block_bytes
         return ConnectorTransferPlan(
             request_ids=[req.id],
             request_block_counts={req.id: blocks},
-            source_worker_id=self.config.kv_rank,
+            source_worker_id=self.config.kv_rank if kind == "save" else None,
+            target_worker_id=self.config.kv_rank if kind == "load" else None,
             blocks=blocks,
-            bytes=bytes_,
-            latency=self._transfer_latency(transfer),
-            kind="save",
-            keys=key_strings,
-            tier="memory",
+            bytes=size,
+            latency=self.transport_seconds(size),
+            kind=kind,
+            keys=[key.to_string() for key in keys],
+            tier=tier,
             async_transfer=self.options.load_async,
-            extra={
-                "protocol": transfer.protocol,
-                "connector": self.name,
-                "pool_keys": pool_keys,
-                "request": req,
-            },
+            extra=dict(
+                protocol=self.options.protocol,
+                connector=self.name,
+                pool_keys=keys,
+                request=req,
+            ),
         )
 
     def _pool_keys_from_plan(self, plan: ConnectorTransferPlan) -> list[PoolKey]:
@@ -107,7 +63,7 @@ class BlockTransferPlans:
             return list(pool_keys)
         # Fallback for plans built elsewhere; only live requests are indexed.
         key_lookup = {
-            key.to_string(): key for keys in self._request_keys.values() for key in keys
+            key.to_string(): key for keys in self._keys_cache.values() for key in keys
         }
         result = []
         for key_string in plan.keys:

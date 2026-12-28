@@ -1,51 +1,66 @@
 """DMA ownership and asynchronous import/export for grouped KV slots."""
 
+from collections import defaultdict
+from dataclasses import dataclass, field
+
 from TokenSim.errors import ConfigurationError
-from TokenSim.scheduler.status import Task, WorkerStatus
-from TokenSim.workload.request import RequestStatus
+from TokenSim.kv_transfer.storage.native import QueuedKVLink
+from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
-from .transfer import check_load, release_load, start_load, submit
+from .transfer import QueuedTransfers, Transfer
 
 
-class AsyncOffloadConnector(BaseKVConnector):
+@dataclass(eq=False)
+class SaveBatch:
+    request: Request | None = None
+    sources: list = field(default_factory=list)
+    candidates: int = 0
+    released: int = 0
+    published: int = 0
+
+    def publish(self, store, chunk):
+        for page, _ in chunk:
+            store.finish_write(page)
+            self.published += 1
+
+
+class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
     supports_grouped_cache = True
-    async_offload = True
+    per_request_saves = False
+    require_prefix = False
 
     def __init__(self, config, cache_config=None):
         super().__init__(config, cache_config)
         if cache_config is None or cache_config.hybrid_layout is None:
             raise ConfigurationError("Grouped offload requires native grouped KV")
-        self.loads = {}
-        self.pending_writes = []
-        self.write_jobs = 0
+        self.lookup_enabled = config.kv_role != "kv_producer"
+        self.pending_writes = defaultdict(SaveBatch)
         self.profile_baseline = None
 
-    def notify(self):
-        if not self.changed.triggered:
-            self.changed.succeed()
-        self.changed = self.env.event()
-        coordinator = getattr(self.worker.engine, "dp_coordinator", None)
-        if coordinator is not None and self.worker.id in coordinator.worker_ids:
-            coordinator.notify()
-        elif (
-            self.scheduler.running
-            or self.scheduler.waiting
-            or self.scheduler.loaded_waiting
-        ):
-            if self.worker.status == WorkerStatus.WAITING:
-                self.worker.status = WorkerStatus.RUNNING
-                self.worker.send_task(self.worker, Task.STEP)
+    def bind_host(self, worker, utilization):
+        self.bind_transfers(worker)
+        link = worker.hardware_context.link(worker.device.host_link)
+        args = dict(utilization=utilization, latency_us=link.latency_us)
+        self.read_link = QueuedKVLink(
+            self.env, link.bandwidth_per_direction_bytes_per_s, **args
+        )
+        self.write_link = QueuedKVLink(
+            self.env, link.bandwidth_per_direction_bytes_per_s, **args
+        )
+        self.manager.publish_callbacks.append(self._queue_write)
 
     def probe(self, req, local_plan):
-        if self.config.kv_role == "kv_producer":
+        if not self.lookup_enabled:
             return local_plan.hit_tokens, ()
         return self.manager.plan_external_reuse(
-            req, self.store, local_tokens=local_plan.hit_tokens
+            req,
+            self.store,
+            local_tokens=local_plan.hit_tokens,
+            require_prefix=self.require_prefix,
         )
 
-    def begin_load(self, req, boundary, hits):
-        check_load(self, req)
+    def _pin_load(self, req, hits):
         acquired = []
         targets = ()
         pinned = 0
@@ -63,64 +78,39 @@ class AsyncOffloadConnector(BaseKVConnector):
                 self.manager.unpin_transfer(block)
             for page in reversed(acquired):
                 self.store.release(page)
-            self.manager.release_request_blocks(req)
             raise
-        req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
-        req.gpu_cached_prefill_tokens = min(
-            req.prefill_len, req.gpu_cached_context_tokens
-        )
-        req.external_cached_prefill_tokens = min(
-            req.external_cached_context_tokens,
-            max(0, req.prefill_len - req.gpu_cached_prefill_tokens),
-        )
-        req.cached_prefill_tokens = min(req.prefill_len, boundary)
-        req.cached_prefill_blocks = req.cached_prefill_tokens // req.block_size
-        req.effective_prefill_tokens = max(0, req.prefill_len - boundary)
-        return start_load(self, req, self._load(req, targets, boundary))
+        return targets
 
-    def _load(self, req, targets, boundary):
+    def _read(self, req, targets):
         issued = self.env.now
-        control = getattr(req, "control_prefetch", False)
-        ready = False
-        transferred = False
-        try:
-            bytes_ = self._transfer_bytes(page for _, _, page, _ in targets)
-            yield self.env.process(self.transfer_load(targets))
-            transferred = True
-            if (
-                not req.cancel_requested
-                and self.scheduler.loading.get(req.id) is req
-                and req.id in self.manager.tables
-            ):
-                self.manager.finish_external_import(req, targets, boundary)
-                if req.needs_recompute:
-                    req.recompute_tokens = max(0, req.context_len - boundary)
-                req.start_context_build(boundary)
-                req.status = RequestStatus.WAITING
-                if control:
-                    req.control_prefetch_callback(self.scheduler, req)
-                else:
-                    self.scheduler.loaded_waiting.append(req)
-                    ready = True
-        finally:
-            if not ready:
-                release_load(self, req)
-            for _, _, page, block in targets:
-                self.store.release(page)
-                self.manager.unpin_transfer(block)
-            self.loads.pop(req.id, None)
-            if transferred:
-                self._record_transfer(
-                    blocks=len(targets),
-                    bytes_=bytes_,
-                    latency=self.env.now - issued,
-                    kind="load",
-                )
-            self.notify()
+        yield self.env.process(self.transfer_load(targets))
+        self._record_transfer(
+            blocks=len(targets),
+            bytes_=self._transfer_bytes(page for _, _, page, _ in targets),
+            latency=self.env.now - issued,
+            kind="load",
+        )
+
+    def _publish_load(self, req, boundary, targets):
+        self.manager.finish_external_import(req, targets, boundary)
+        self._resume(req, boundary)
+        if not req.control_prefetch:
+            self.loaded(req)
+
+    def _unpin_load(self, targets):
+        for _, _, page, block in targets:
+            self.store.release(page)
+            self.manager.unpin_transfer(block)
+
+    def loaded(self, req):
+        """Observe a completed demand import."""
 
     def transfer_load(self, targets):
-        size = self._transfer_bytes(page for _, _, page, _ in targets)
-        yield self.env.process(self.read_link.transfer(size))
+        yield from self._copy("read", tuple(row[2] for row in targets))
+
+    def _copy(self, kind, pages, candidates=0):
+        link = self.read_link if kind == "read" else self.write_link
+        yield self.env.process(link.transfer(self._transfer_bytes(pages)))
 
     def _queue_write(self, group, index, block, req):
         if self.config.kv_role == "kv_consumer":
@@ -128,54 +118,65 @@ class AsyncOffloadConnector(BaseKVConnector):
         controller = getattr(self.scheduler, "cache_controller", None)
         if controller is not None and controller.skip_write(self.manager, block, req):
             return
-        page = self.store.reserve_write(block.block_hash, group.group_bytes)
+        key = req.id if self.per_request_saves else None
+        batch = self.pending_writes[key]
+        if self.per_request_saves and batch.request is None:
+            batch.request = req
+        batch.candidates += 1
+        page = self.reserve_page(group, block, req)
         if page is None:
             return
-        self._stage_write(page, block)
-
-    def _stage_write(self, page, block):
         try:
             self.manager.pin_transfer(block)
         except Exception:
             self.store.abort_write(page)
             raise
-        self.pending_writes.append((page, block))
+        batch.sources.append((page, block))
+
+    def reserve_page(self, group, block, req):
+        return self.store.reserve_write(block.block_hash, group.group_bytes)
 
     def submit_save(self):
-        if not self.pending_writes:
+        batches, self.pending_writes = self.pending_writes, defaultdict(SaveBatch)
+        handles = [
+            self._submit(self._save(batch))
+            for batch in batches.values()
+            if batch.sources or self.per_request_saves
+        ]
+        if not handles:
             return None
-        batch, self.pending_writes = self.pending_writes, []
-        self.write_jobs += 1
-        return submit(self, self._save(batch))
+        if len(handles) == 1:
+            return handles[0]
+        return Transfer(self.env.all_of([h.completion for h in handles]))
 
     def wait_for_save(self):
         self.submit_save()
         return 0.0
 
-    def _save(self, batch):
+    def _save(self, job):
         issued = self.env.now
-        published = 0
         try:
-            bytes_ = self._transfer_bytes(page for page, _ in batch)
-            yield self.env.process(self.write_link.transfer(bytes_))
-            for page, _ in batch:
-                self.store.finish_write(page)
-                published += 1
+            yield from self._write(job)
         finally:
-            for index, (page, block) in enumerate(batch):
-                if index >= published:
+            # A staged chunk may have released its GPU pages before publication.
+            for index, (page, block) in enumerate(job.sources):
+                if index >= job.published:
                     self.store.abort_write(page)
-                self.manager.unpin_transfer(block)
-            self.write_jobs -= 1
-            if published == len(batch):
-                self._record_transfer(
-                    blocks=len(batch),
-                    bytes_=bytes_,
-                    latency=self.env.now - issued,
-                    kind="save",
-                    blocking_latency=0.0,
-                )
-            self.notify()
+                if index >= job.released:
+                    self.manager.unpin_transfer(block)
+        if job.sources:
+            self._record_transfer(
+                blocks=len(job.sources),
+                bytes_=self._transfer_bytes(page for page, _ in job.sources),
+                latency=self.env.now - issued,
+                kind="save",
+                blocking_latency=0.0,
+            )
+
+    def _write(self, job):
+        pages = tuple(page for page, _ in job.sources)
+        yield from self._copy("write", pages, job.candidates)
+        job.publish(self.store, job.sources)
 
     def _transfer_bytes(self, pages):
         return sum(self.manager.layout.physical_slot_bytes for _ in pages)

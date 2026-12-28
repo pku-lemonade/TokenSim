@@ -17,6 +17,7 @@ class _Step:
     budget: int | None
     scheduled: list[Request] = field(default_factory=list)
     preempted: list[Request] = field(default_factory=list)
+    deferred_lookups: list[Request] = field(default_factory=list)
     # A running request scheduled a pending prefill chunk this step.
     prefill_scheduled: bool = False
     # Running requests scheduled before admissions began.
@@ -141,6 +142,7 @@ class PagedSchedulingMixin:
             )
             if not admitted:
                 break
+        self.waiting[:0] = step.deferred_lookups
 
     def _resume_loaded(self, req, step):
         """Schedule a request whose external KV is resident; False stops admission.
@@ -197,6 +199,9 @@ class PagedSchedulingMixin:
         transferred = has_handoff_prefix(req)
         if self.connector.async_offload and not transferred:
             local_plan = self.block_manager.plan_reuse(req)
+            if self.connector.defer_lookup(req, local_plan):
+                step.deferred_lookups.append(self.waiting.pop(0))
+                return True
             external = self.connector.probe(req, local_plan)
         if self.defer_prefills:
             plan = self.block_manager.plan_reuse(req)

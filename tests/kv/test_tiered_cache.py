@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 
 import simpy
 
+from TokenSim.block.hybrid.kv_layout import CacheGroup, CacheLayerPage
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.tiered import TieredKVConnector
@@ -35,7 +36,16 @@ def connector(policy="write_through", env=None, **options):
     manager = NS(
         layout=NS(
             physical_slot_bytes=16,
-            groups=[NS(group_id=0, group_bytes=8, block_tokens=16)],
+            groups=[
+                CacheGroup(
+                    0,
+                    (
+                        CacheLayerPage(
+                            "test", "full", 16, 1, tokens_per_state=2, alignment=1
+                        ),
+                    ),
+                )
+            ],
         ),
         publish_callbacks=[],
         pin_transfer=lambda b: pins.append(b),

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import simpy
 
-from TokenSim.storage import IORequest
+from TokenSim.storage.interfaces import service_seconds
 from TokenSim.workload.request import Request
 from TokenSim.workload.session import Session, is_child
 
@@ -126,9 +126,9 @@ class UniformPrefetch:
             cost = 0.0
             if store.offload is not None:
                 cost = sum(
-                    store.offload.backend.estimate_io(
-                        IORequest("read", connector.block_bytes)
-                    ).service_seconds
+                    service_seconds(
+                        store.offload.backend, "read", connector.block_bytes
+                    )
                     for key in snapshot.keys[:count]
                     if key.to_string() in store.objects
                     and store.objects[key.to_string()].tier != "memory"
@@ -197,7 +197,7 @@ class UniformPrefetch:
             pass
         finally:
             req = state.get("request")
-            if req is not None and not connector.manager.block_table.get_blocks(req.id):
+            if req is not None and req.id not in connector.manager.block_table:
                 req.release_logical_blocks()
             if self.jobs.get(owner) is state:
                 self.jobs.pop(owner, None)

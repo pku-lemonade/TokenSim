@@ -42,11 +42,9 @@ class CacheMovementTest(unittest.TestCase):
             loaded_waiting=[],
             loading={},
         )
-        self.connector.env = self.env
-        self.connector.scheduler = scheduler
-        self.connector.manager = self.manager
-        self.connector.worker = NS(engine=NS(dp_coordinator=None))
-        self.connector.changed = self.env.event()
+        self.connector.bind_transfers(
+            NS(env=self.env, scheduler=scheduler, engine=NS(dp_coordinator=None))
+        )
         self.connector.store = NativePageStore(512 * 32, allocation_unit=512)
         self.connector.read_link = QueuedKVLink(self.env, 512.0)
         self.connector.write_link = QueuedKVLink(self.env, 1e9)

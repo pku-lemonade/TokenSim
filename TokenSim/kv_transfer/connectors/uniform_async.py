@@ -9,16 +9,13 @@ from TokenSim.kv_transfer.storage.uniform_state import (
     UniformStoreState,
     UniformStoreView,
 )
-from TokenSim.scheduler.status import Task, WorkerStatus
 
 from .block_store.client import UniformStoreClient
-from .uniform_async_load import UniformLoadMixin
-from .uniform_async_save import UniformSaveMixin
+from .transfer import QueuedTransfers
 
 
-class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
+class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
     name = "UniformAsyncStore"
-    async_offload = True
     supports_grouped_cache = False
 
     def __init__(self, config, cache_config=None):
@@ -48,20 +45,13 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             raise ConfigurationError(
                 "Explicit transport requires a fixed latency and bandwidth"
             )
-        self.loads = {}
-        self.write_jobs = 0
-        self.pending_writes = []
-        self._saved_request_ids = set()
         self.policy_stats = dict(reuse_rejected_bytes=0)
 
     def bind_runtime(self, worker):
         super().bind_runtime(worker)
         if worker.mtp_num_speculative_tokens:
             raise ConfigurationError("Uniform queued storage requires ordinary decode")
-        self.worker = worker
-        self.env = worker.env
-        self.scheduler = worker.scheduler
-        self.manager = worker.scheduler.block_manager
+        self.bind_transfers(worker)
         self.manager.transfer_references = {}
         if not hasattr(self.service, "uniform_queue_state"):
             self.service.uniform_queue_state = UniformStoreState(
@@ -74,7 +64,6 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             )
         self.store = UniformStoreView(self.state)
         self.observation = IOObservation(worker)
-        self.changed = self.env.event()
 
     def pin_gpu(self, blocks):
         for i, block in enumerate(blocks):
@@ -101,43 +90,180 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             else:
                 self.manager.transfer_references.pop(key)
 
-    def wire_latency(self, size):
+    def wire_latency(self, size, *, read_keys=None):
         if self.policy.backend_includes_transport:
-            return 0.0
+            store = self.service.store
+            if store.offload is not None:
+                # Only offloaded objects have a backend estimate.
+                if read_keys is None:
+                    return 0.0
+                size = self.block_bytes * sum(
+                    store.object_tier(k) == "memory" for k in read_keys
+                )
+            return self.transport_seconds(size)
         return (
             self.options.fixed_latency_us / 1e6
             + size / self.options.bandwidth_bytes_per_s
         )
 
-    def record_transfer(self, kind, blocks, size, seconds, *, blocking):
-        wait = seconds if blocking else 0.0
-        self.stats.record_transfer(
-            blocks=blocks,
+    def probe(self, req, local_plan):
+        if not self.lookup_enabled:
+            return local_plan.hit_tokens, ()
+        local = local_plan.hit_tokens
+        keys = self._match(req, local, self.env.now)
+        boundary = min(local + len(keys) * self.block_size, max(0, req.context_len - 1))
+        return boundary, keys
+
+    def _pin_load(self, req, keys):
+        offset = req.gpu_cached_context_tokens // self.block_size
+        blocks = self.manager.block_table.get_blocks(req.id)[
+            offset : offset + len(keys)
+        ]
+        if not keys or len(blocks) != len(keys):
+            raise ValueError(
+                "Uniform load destination does not cover its source prefix"
+            )
+        self.state.pin(keys)
+        try:
+            self.pin_gpu(blocks)
+        except Exception:
+            self.state.unpin(keys)
+            raise
+        return tuple(keys), blocks, offset
+
+    def _transfer(self, kind, keys, request_id, *, prefetch=False):
+        issued = self.env.now
+        size = len(keys) * self.block_bytes
+        reading = kind == "read"
+        wire = self.wire_latency(size, read_keys=keys if reading else None)
+
+        def execute():
+            if reading:
+                return wire + self.service.store.get(
+                    list(keys),
+                    None,
+                    now=self.env.now,
+                    initial_delay=wire,
+                    stats=self.mooncake_stats,
+                )
+            timing = self._write_objects(
+                list(keys), now=self.env.now, initial_delay=wire
+            )
+            return wire + timing.accounting_latency
+
+        yield self.env.process(
+            self.state.transaction(
+                kind,
+                size,
+                execute,
+                write_keys=() if reading else keys,
+                prefetch=prefetch,
+                tags=dict(request_id=request_id, worker_id=self.worker.id),
+            )
+        )
+        self.mooncake_stats.record_store_transfer(
+            self.stats,
+            kind="load" if reading else "save",
+            blocks=len(keys),
             bytes_=size,
-            latency=seconds,
-            kind=kind,
-            blocking_latency=wait,
+            latency=self.env.now - issued,
+            blocking_latency=None if reading and not prefetch else 0.0,
         )
-        self.mooncake_stats.record_transfer(
-            bytes_=size, latency=seconds, kind=kind, blocking_latency=wait
-        )
+        return issued
 
-    def notify(self):
-        event, self.changed = self.changed, self.env.event()
-        if not event.triggered:
-            event.succeed()
+    def _read(self, req, pins):
+        keys, _, _ = pins
+        issued = yield from self._transfer(
+            "read", keys, req.id, prefetch=req.control_prefetch
+        )
+        self.observation.read(req, issued, self.env.now, prefetch=req.control_prefetch)
+
+    def _publish_load(self, req, boundary, pins):
+        keys, blocks, offset = pins
+        target_keys = req.input_cache_keys[offset : offset + len(keys)]
+        self.manager.kv_cache_manager.register_blocks(blocks, target_keys)
+        self._resume(req, boundary, blocks)
+        if not req.control_prefetch:
+            self._record_restore(keys, req.external_cached_context_tokens)
+
+    def _unpin_load(self, pins):
+        keys, blocks, _ = pins
+        self.state.unpin(keys)
+        self.unpin_gpu(blocks)
+
+    def on_new_request(self, req):
+        self.state.observe(self._keys_for_request(req))
+
+    def on_tokens_computed(self, req):
+        if self.config.kv_role == "kv_consumer" or req.cancel_requested:
+            return
+        if req.num_computed_tokens < req.prefill_len:
+            return
         if (
-            self.scheduler.waiting
-            or self.scheduler.running
-            or self.scheduler.loaded_waiting
+            self.options.save_policy != "every_step"
+            and req.id in self._saved_request_ids
         ):
-            if self.worker.status == WorkerStatus.WAITING:
-                self.worker.status = WorkerStatus.RUNNING
-                self.worker.send_task(self.worker, Task.STEP)
+            return
+        self._saved_request_ids.add(req.id)
+        keys = self._keys_for_request(req)
+        blocks = self.manager.block_table.get_blocks(req.id)[: len(keys)]
+        self.queue_save(keys, blocks, request_id=req.id)
 
-    def on_request_released(self, req):
-        super().on_request_released(req)
-        self._saved_request_ids.discard(req.id)
+    def queue_save(self, keys, blocks, *, declared_wait=False, request_id=None):
+        if (
+            self.config.kv_role == "kv_consumer"
+            or self.options.admission_policy == "never"
+        ):
+            return ()
+        if len(keys) != len(blocks):
+            raise ValueError("Uniform save needs one source block per object")
+        selected = []
+        indices = (
+            self.service.store.missing_indices(keys)
+            if self._aligned
+            else range(len(keys))
+        )
+        for index in indices:
+            key, block = keys[index], blocks[index]
+            if self._aligned and key.to_string() in self.state.pending_keys:
+                continue
+            if (
+                not declared_wait
+                and self.state.count(key) < self.policy.reuse_threshold
+            ):
+                self.policy_stats["reuse_rejected_bytes"] += self.block_bytes
+                continue
+            selected.append((key, block))
+        batch = self.policy.save_batch_bytes // self.block_bytes
+        transfers = []
+        for offset in range(0, len(selected), batch):
+            items = selected[offset : offset + batch]
+            size = len(items) * self.block_bytes
+            if not self.state.queue.reserve_write(size):
+                continue
+            keys, blocks = zip(*items)
+            try:
+                self.pin_gpu(blocks)
+            except Exception:
+                self.state.queue.release_write(size)
+                raise
+            self.state.pending_keys.update(k.to_string() for k in keys)
+            transfers.append(self._submit(self._save(keys, blocks, request_id)))
+        return tuple(transfers)
+
+    def _save(self, keys, blocks, request_id):
+        try:
+            yield from self._transfer("write", keys, request_id)
+        finally:
+            for key in keys:
+                name = key.to_string()
+                self.state.pending_keys[name] -= 1
+                if not self.state.pending_keys[name]:
+                    del self.state.pending_keys[name]
+            self.unpin_gpu(blocks)
+
+    def wait_for_save(self):
+        return 0.0
 
     def request_finished(self, req, block_ids):
         self.on_request_released(req)

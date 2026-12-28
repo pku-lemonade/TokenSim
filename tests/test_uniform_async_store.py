@@ -10,13 +10,14 @@ from tests.support.pd import _DEVICE, _MODEL, _DeterministicBackend
 from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.kv_transfer.busy_intervals import BusyIndex, append_union
+from TokenSim.reporting.stats import get_mooncake_stats
 from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
 
 
-def setup(policy=None, annotated=False, **options):
-    env = simpy.Environment()
+def setup(policy=None, annotated=False, *, env=None, **options):
+    env = env or simpy.Environment()
     cluster = ClusterConfig(
         num_workers=2,
         networks={"net1": "ethernet-test"},
@@ -104,16 +105,22 @@ class UniformAsyncStoreTest(unittest.TestCase):
                 self.assertEqual(stats.mooncake_memory_hit_tokens, expected)
                 self.assertEqual(stats.mooncake_disk_hit_tokens, 0)
 
-    def test_publication_occurs_after_io_and_other_replica_restores_prefix(self):
-        env, engine, first = setup()
-        env.run(until=0.01)
+    def test_shared_store_publishes_after_io_under_the_writers_policy(self):
+        env, disabled, _ = setup(admission_policy="never")
+        env.run()
+        disabled.raise_if_failed()
+        env, engine, first = setup(env=env)
+        env.run(until=env.now + 0.01)
         connector = engine.workers[0].connector
+        self.assertIs(connector.service, disabled.workers[0].connector.service)
         keys = connector._keys_for_request(first)
         self.assertEqual(
             connector.service.store.lookup(keys, now=env.now).hit_blocks, 0
         )
         self.assertTrue(engine.workers[0].scheduler.block_manager.transfer_references)
+        self.assertEqual(get_mooncake_stats(engine)["mooncake_pending_async_jobs"], 1)
         env.run()
+        self.assertEqual(get_mooncake_stats(engine)["mooncake_pending_async_jobs"], 0)
         engine.raise_if_failed()
         self.assertEqual(
             connector.service.store.lookup(keys, now=env.now).hit_blocks, 2

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +17,7 @@ POOL_KEY_SAMPLE_LIMIT = 64
 @dataclass
 class MooncakeStats:
     storage_metrics: StorageMetrics = field(default_factory=StorageMetrics)
+    operations: Counter = field(default_factory=Counter)
     get_count: int = 0
     put_count: int = 0
     store_hit_count: int = 0
@@ -56,6 +58,23 @@ class MooncakeStats:
             else:
                 setattr(result, field_name, left + right)
         return result
+
+    def record_operation(self, operation, keys, size, seconds):
+        self.operations[operation, "calls"] += 1
+        self.operations[operation, "keys"] += keys
+        self.operations[operation, "bytes"] += size
+        self.operations[operation, "seconds"] += seconds
+
+    def record_query(self, tokens, local, hits):
+        self.cache_query_tokens += tokens
+        self.local_gpu_hit_tokens += min(local, tokens)
+        if tokens > local and not hits:
+            self.store_miss_count += 1
+
+    def record_store_transfer(self, connector_stats, *, kind, blocks, **cost):
+        """Charge the same bytes, duration and wait to both reporting scopes."""
+        connector_stats.record_transfer(kind=kind, blocks=blocks, **cost)
+        self.record_transfer(kind=f"store_{kind}", **cost)
 
     def record_transfer(
         self,
@@ -105,6 +124,13 @@ class MooncakeStats:
             offload_profiles.append(profile)
         return {
             "storage_metrics": self.storage_metrics.as_dict(),
+            "mooncake_operations": {
+                op: {
+                    key: self.operations[op, key]
+                    for key in ("calls", "keys", "bytes", "seconds")
+                }
+                for op in sorted({op for op, _ in self.operations})
+            },
             "mooncake_get_count": self.get_count,
             "mooncake_put_count": self.put_count,
             "mooncake_store_hit_count": self.store_hit_count,

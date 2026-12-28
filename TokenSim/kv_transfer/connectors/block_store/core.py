@@ -11,7 +11,6 @@ from TokenSim.kv_transfer.connectors.metadata import (
     KVConnectorWorkerMetadata,
 )
 from TokenSim.mooncake import PoolKey
-from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from TokenSim.workload.request import Request
 
 from .client import UniformStoreClient
@@ -29,92 +28,25 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
         cache_config: CacheConfig | None = None,
     ) -> None:
         super().__init__(config, cache_config)
-        self.transfer_engine = TransferEngineSimulator(self.options)
-        self.host_link = self.network_link = None
-        self._pending_loads: dict[int, dict[str, Any]] = {}
-        self._request_keys: dict[int, list[PoolKey]] = {}
-        self._saved_request_ids: set[int] = set()
+        self._pending_loads: dict[int, tuple[PoolKey, ...]] = {}
         self._pending_async_loads: set[int] = set()
         self._pending_async_puts: set[int] = set()
         self._delayed_releases: dict[int, tuple[Request, list[int]]] = {}
         self._block_releaser: Any | None = None
-
-    def bind_runtime(self, worker):
-        super().bind_runtime(worker)
-        self.host_link = worker.hardware_context.link(worker.device.host_link)
-        self.network_link = worker.hardware_context.link(worker.nettype)
-
-    def _transfer_latency(self, transfer):
-        if self.host_link is None:
-            return transfer.latency
-        host = self.host_link.latency_us / 1e6 + transfer.bytes / (
-            self.host_link.bandwidth_per_direction_bytes_per_s
-            * self.options.transfer_utilization
-        )
-        if self.options.mode == "embedded":
-            return host
-        transfer.bandwidth_bytes_per_s = min(
-            transfer.bandwidth_bytes_per_s * transfer.parallel_paths,
-            self.network_link.bandwidth_per_direction_bytes_per_s
-            * self.options.transfer_utilization,
-        )
-        transfer.parallel_paths = 1
-        return transfer.latency + host
 
     def get_num_new_matched_tokens(
         self,
         req: Request,
         num_computed_tokens: int,
     ) -> int:
-        if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
+        if not self.lookup_enabled:
             return 0
-        keys = self._keys_for_request(req)
-        self._request_keys[req.id] = keys
-        if not keys:
-            return 0
-        self.mooncake_stats.cache_query_tokens += len(keys) * self.block_size
-        local_gpu_tokens = max(0, int(num_computed_tokens))
-        if local_gpu_tokens:
-            self.mooncake_stats.local_gpu_hit_tokens += local_gpu_tokens
-        local_gpu_blocks = min(len(keys), local_gpu_tokens // self.block_size)
-        hit = self.service.store.lookup(
-            keys[local_gpu_blocks:],
-            now=self.simulation_time,
-            stats=self.mooncake_stats,
-        )
-        if hit.hit_blocks <= 0:
-            return 0
-        hit_keys = list(hit.keys)
-        hit_tokens = hit.hit_blocks * self.block_size
-        if self._aligned and local_gpu_tokens + hit_tokens >= req.prefill_len:
-            # Reference behavior: on a full-prompt hit, leave the trailing
-            # block uncomputed-from-cache so prefill still computes tokens.
-            capped_total_blocks = max(0, (req.prefill_len - 1) // self.block_size)
-            capped_external_blocks = max(
-                0,
-                capped_total_blocks - local_gpu_blocks,
-            )
-            hit_keys = hit_keys[:capped_external_blocks]
-            hit_tokens = capped_external_blocks * self.block_size
-        external_tokens = min(
-            hit_tokens,
-            max(0, req.prefill_len - local_gpu_tokens),
-        )
-        if external_tokens <= 0:
-            return 0
-        external_blocks = external_tokens // self.block_size
-        hit_keys = hit_keys[:external_blocks]
-        if hit.tier != "memory":
-            self.mooncake_stats.mooncake_disk_hit_tokens += external_tokens
-        else:
-            self.mooncake_stats.mooncake_memory_hit_tokens += external_tokens
-        self._pending_loads[req.id] = {
-            "keys": hit_keys,
-            "tier": hit.tier,
-            "tokens": external_tokens,
-            "blocks": external_blocks,
-        }
-        return external_tokens
+        keys = self._match(req, num_computed_tokens, self.simulation_time)
+        self.observe_lookup(req, num_computed_tokens, keys)
+        self.discard_load(req)
+        if keys:
+            self._pending_loads[req.id] = keys
+        return len(keys) * self.block_size
 
     def set_block_releaser(self, releaser) -> None:
         self._block_releaser = releaser
@@ -206,27 +138,10 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
                 initial_delay=latency + plan.latency,
                 stats=self.mooncake_stats,
             )
-            latency += plan.latency + disk_latency
-            self.stats.record_transfer(
-                blocks=plan.blocks,
-                bytes_=plan.bytes,
-                latency=plan.latency + disk_latency,
-                kind="load",
-            )
-            self.mooncake_stats.record_transfer(
-                bytes_=plan.bytes,
-                latency=plan.latency + disk_latency,
-                kind="store_load",
-                blocking_latency=(
-                    0.0
-                    if plan.async_transfer and self.options.transfer_overlap
-                    else plan.latency + disk_latency
-                ),
-            )
-            self.mooncake_stats.record_pool_keys(plan.keys)
-        if self.options.load_async and self.options.transfer_overlap:
-            self.mooncake_stats.pending_async_jobs += len(self._metadata.loads)
-            return 0.0
+            self._record_restore(keys, len(keys) * self.block_size)
+            duration = plan.latency + disk_latency
+            latency += duration
+            self._record_io(plan, duration)
         return latency
 
     def wait_for_save(self) -> float:
@@ -236,39 +151,28 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
             if request is not None and request.cancel_requested:
                 continue
             keys = self._pool_keys_from_plan(plan)
-            store_timing = self.service.store.put_with_timing(
+            store_timing = self._write_objects(
                 keys,
                 blocks=plan.blocks,
                 now=self.simulation_time,
                 initial_delay=latency + plan.latency,
-                stats=self.mooncake_stats,
-                admission_policy=self.options.admission_policy,
             )
             total_latency = plan.latency + store_timing.accounting_latency
             blocking_latency = plan.latency + store_timing.blocking_latency
             latency += blocking_latency
-            self.stats.record_transfer(
-                blocks=plan.blocks,
-                bytes_=plan.bytes,
-                latency=total_latency,
-                kind="save",
-                blocking_latency=blocking_latency,
-            )
-            self.mooncake_stats.record_transfer(
-                bytes_=plan.bytes,
-                latency=total_latency,
-                kind="store_save",
-                blocking_latency=(
-                    0.0
-                    if plan.async_transfer and self.options.transfer_overlap
-                    else blocking_latency
-                ),
-            )
-            self.mooncake_stats.record_pool_keys(plan.keys)
-        if self.options.load_async and self.options.transfer_overlap:
-            self.mooncake_stats.pending_async_jobs += len(self._metadata.saves)
-            return 0.0
+            self._record_io(plan, total_latency, blocking_latency)
         return latency
+
+    def _record_io(self, plan, total, blocking=None):
+        self.mooncake_stats.record_store_transfer(
+            self.stats,
+            blocks=plan.blocks,
+            bytes_=plan.bytes,
+            latency=total,
+            kind=plan.kind,
+            blocking_latency=blocking,
+        )
+        self.mooncake_stats.record_pool_keys(plan.keys)
 
     def request_finished(
         self,
@@ -339,7 +243,5 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
         self._forget_request(req.id)
 
     def _forget_request(self, req_id: int) -> None:
-        self._keys_cache.pop(req_id, None)
-        self._request_keys.pop(req_id, None)
+        super()._forget_request(req_id)
         self._pending_loads.pop(req_id, None)
-        self._saved_request_ids.discard(req_id)

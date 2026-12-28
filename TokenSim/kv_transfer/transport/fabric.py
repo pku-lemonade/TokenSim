@@ -43,8 +43,8 @@ def fair_rates(paths, capacities):
 
 @dataclass
 class Flow:
-    source: int
-    target: int
+    source: object
+    target: object
     bytes: int
     remaining: float
     started: float
@@ -58,13 +58,20 @@ class EndpointFabric:
         *,
         send_bytes_per_second,
         receive_bytes_per_second,
-        fabric_bytes_per_second,
+        fabric_bytes_per_second=None,
         launch_seconds=0.0,
+        record_history=True,
     ):
         self.env = env
         self.send = positive(send_bytes_per_second, "send_bytes_per_second")
         self.receive = positive(receive_bytes_per_second, "receive_bytes_per_second")
-        self.fabric = positive(fabric_bytes_per_second, "fabric_bytes_per_second")
+        self.fabric = (
+            positive(fabric_bytes_per_second, "fabric_bytes_per_second")
+            if fabric_bytes_per_second is not None
+            else None
+        )
+        self.endpoint_limits = {}
+        self.record_history = record_history
         if not math.isfinite(launch_seconds) or launch_seconds < 0:
             raise ConfigurationError("launch_seconds must be finite and nonnegative")
         self.launch = launch_seconds
@@ -77,9 +84,16 @@ class EndpointFabric:
         self.completed = []
         env.process(self._run())
 
+    def limit_endpoint(self, endpoint, bandwidth):
+        """Bound both lanes at this endpoint before issuing any transfers."""
+        rate = positive(bandwidth, "endpoint bandwidth")
+        self.endpoint_limits[endpoint] = min(
+            self.endpoint_limits.get(endpoint, rate), rate
+        )
+
     def _advance(self):
         duration = self.env.now - self.last_update
-        if duration and self.active:
+        if self.record_history and duration and self.active:
             self.intervals.append(
                 dict(start=self.last_update, end=self.env.now, rates=dict(self.rates))
             )
@@ -88,17 +102,19 @@ class EndpointFabric:
         self.last_update = self.env.now
 
     def _rebalance(self):
-        paths = {
-            key: (f"s{flow.source}", f"r{flow.target}", "fabric")
-            for key, flow in self.active.items()
-        }
-        capacities = {
-            resource: self.send if resource.startswith("s") else self.receive
-            for path in paths.values()
-            for resource in path
-            if resource != "fabric"
-        }
-        capacities["fabric"] = self.fabric
+        paths, capacities = {}, {}
+        shared = ("fabric",) if self.fabric is not None else ()
+        if shared:
+            capacities["fabric"] = self.fabric
+        for key, flow in self.active.items():
+            send, receive = ("send", flow.source), ("receive", flow.target)
+            paths[key] = (send, receive, *shared)
+            capacities[send] = min(
+                self.send, self.endpoint_limits.get(flow.source, self.send)
+            )
+            capacities[receive] = min(
+                self.receive, self.endpoint_limits.get(flow.target, self.receive)
+            )
         self.rates = fair_rates(paths, capacities) if paths else {}
 
     def _notify(self):
@@ -148,16 +164,17 @@ class EndpointFabric:
             ]
             for key in finished:
                 flow = self.active.pop(key)
-                self.completed.append(
-                    dict(
-                        flow_id=key,
-                        source=flow.source,
-                        target=flow.target,
-                        bytes=flow.bytes,
-                        start=flow.started,
-                        end=self.env.now,
+                if self.record_history:
+                    self.completed.append(
+                        dict(
+                            flow_id=key,
+                            source=flow.source,
+                            target=flow.target,
+                            bytes=flow.bytes,
+                            start=flow.started,
+                            end=self.env.now,
+                        )
                     )
-                )
                 flow.done.succeed()
             self._rebalance()
 
