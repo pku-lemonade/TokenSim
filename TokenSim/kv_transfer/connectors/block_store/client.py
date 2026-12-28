@@ -66,7 +66,11 @@ class UniformStoreClient(BaseKVConnector):
         # (ref/vllm .../kv_connector/v1/mooncake/store/); "every_step" keeps
         # the historical TokenSim behavior.
         self._aligned = self.options.save_policy == "mooncake"
+        self.lookup_enabled = (
+            config.kv_role != "kv_producer" and self.options.enable_lookup
+        )
         self._keys_cache: dict[int, list[PoolKey]] = {}
+        self._saved_request_ids: set[int] = set()
 
     def _bind_service(self, owner=None, contributor=None):
         self.service = get_mooncake_service(
@@ -125,7 +129,7 @@ class UniformStoreClient(BaseKVConnector):
         return tuple(hit.keys[start:])
 
     def observe_lookup(self, req, local, hits):
-        if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
+        if not self.lookup_enabled:
             return
         tokens = len(self._keys_for_request(req)) * self.block_size
         self.mooncake_stats.record_query(tokens, local, hits)
@@ -155,7 +159,11 @@ class UniformStoreClient(BaseKVConnector):
         stats.mooncake_memory_hit_tokens += tokens - disk
 
     def on_request_released(self, req: Request) -> None:
-        self._keys_cache.pop(req.id, None)
+        self._forget_request(req.id)
+
+    def _forget_request(self, req_id: int) -> None:
+        self._keys_cache.pop(req_id, None)
+        self._saved_request_ids.discard(req_id)
 
     @cached_property
     def store_namespace(self):

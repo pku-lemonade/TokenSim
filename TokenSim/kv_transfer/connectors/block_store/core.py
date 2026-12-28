@@ -29,7 +29,6 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
     ) -> None:
         super().__init__(config, cache_config)
         self._pending_loads: dict[int, tuple[PoolKey, ...]] = {}
-        self._saved_request_ids: set[int] = set()
         self._pending_async_loads: set[int] = set()
         self._pending_async_puts: set[int] = set()
         self._delayed_releases: dict[int, tuple[Request, list[int]]] = {}
@@ -40,7 +39,7 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
         req: Request,
         num_computed_tokens: int,
     ) -> int:
-        if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
+        if not self.lookup_enabled:
             return 0
         keys = self._match(req, num_computed_tokens, self.simulation_time)
         self.observe_lookup(req, num_computed_tokens, keys)
@@ -140,10 +139,9 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
                 stats=self.mooncake_stats,
             )
             self._record_restore(keys, len(keys) * self.block_size)
-            latency += plan.latency + disk_latency
-            self._record_io(
-                plan, plan.latency + disk_latency, plan.latency + disk_latency
-            )
+            duration = plan.latency + disk_latency
+            latency += duration
+            self._record_io(plan, duration)
         return latency
 
     def wait_for_save(self) -> float:
@@ -165,18 +163,13 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
             self._record_io(plan, total_latency, blocking_latency)
         return latency
 
-    def _record_io(self, plan, total, blocking):
-        self.stats.record_transfer(
+    def _record_io(self, plan, total, blocking=None):
+        self.mooncake_stats.record_store_transfer(
+            self.stats,
             blocks=plan.blocks,
             bytes_=plan.bytes,
             latency=total,
             kind=plan.kind,
-            blocking_latency=blocking,
-        )
-        self.mooncake_stats.record_transfer(
-            bytes_=plan.bytes,
-            latency=total,
-            kind=f"store_{plan.kind}",
             blocking_latency=blocking,
         )
         self.mooncake_stats.record_pool_keys(plan.keys)
@@ -250,6 +243,5 @@ class BlockStore(BlockTransferPlans, UniformStoreClient):
         self._forget_request(req.id)
 
     def _forget_request(self, req_id: int) -> None:
-        self._keys_cache.pop(req_id, None)
+        super()._forget_request(req_id)
         self._pending_loads.pop(req_id, None)
-        self._saved_request_ids.discard(req_id)

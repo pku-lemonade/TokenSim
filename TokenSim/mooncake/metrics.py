@@ -71,6 +71,11 @@ class MooncakeStats:
         if tokens > local and not hits:
             self.store_miss_count += 1
 
+    def record_store_transfer(self, connector_stats, *, kind, blocks, **cost):
+        """Charge the same bytes, duration and wait to both reporting scopes."""
+        connector_stats.record_transfer(kind=kind, blocks=blocks, **cost)
+        self.record_transfer(kind=f"store_{kind}", **cost)
+
     def record_transfer(
         self,
         *,

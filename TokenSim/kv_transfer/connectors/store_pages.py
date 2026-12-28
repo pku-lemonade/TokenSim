@@ -134,20 +134,12 @@ class PageStore(AsyncOffloadConnector):
             self.saving.pop(job, None)
 
     def _record_transfer(self, **values):
-        super()._record_transfer(**values)
-        kind = values["kind"]
-        if kind == "save":
-            self.mooncake_stats.put_count += 1
+        stats = self.mooncake_stats
+        if values["kind"] == "save":
+            stats.put_count += 1
         else:
-            self.mooncake_stats.get_count += 1
-        self.mooncake_stats.record_transfer(
-            bytes_=values["bytes_"],
-            latency=values["latency"],
-            kind=f"store_{kind}",
-            blocking_latency=values.get(
-                "blocking_latency", values["latency"] if kind == "load" else 0.0
-            ),
-        )
+            stats.get_count += 1
+        stats.record_store_transfer(self.stats, **values)
 
     def _transfer_bytes(self, pages):
         return sum(page.bytes for page in pages)

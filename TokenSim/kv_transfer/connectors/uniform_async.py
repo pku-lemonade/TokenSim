@@ -45,7 +45,6 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
             raise ConfigurationError(
                 "Explicit transport requires a fixed latency and bandwidth"
             )
-        self._saved_request_ids = set()
         self.policy_stats = dict(reuse_rejected_bytes=0)
 
     def bind_runtime(self, worker):
@@ -108,7 +107,7 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
         )
 
     def probe(self, req, local_plan):
-        if self.config.kv_role == "kv_producer" or not self.options.enable_lookup:
+        if not self.lookup_enabled:
             return local_plan.hit_tokens, ()
         local = local_plan.hit_tokens
         keys = self._match(req, local, self.env.now)
@@ -132,36 +131,50 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
             raise
         return tuple(keys), blocks, offset
 
-    def _read(self, req, pins):
-        keys, _, _ = pins
+    def _transfer(self, kind, keys, request_id, *, prefetch=False):
         issued = self.env.now
         size = len(keys) * self.block_bytes
-        wire = self.wire_latency(size, read_keys=keys)
+        reading = kind == "read"
+        wire = self.wire_latency(size, read_keys=keys if reading else None)
 
-        def read():
-            return wire + self.service.store.get(
-                list(keys),
-                None,
-                now=self.env.now,
-                initial_delay=wire,
-                stats=self.mooncake_stats,
+        def execute():
+            if reading:
+                return wire + self.service.store.get(
+                    list(keys),
+                    None,
+                    now=self.env.now,
+                    initial_delay=wire,
+                    stats=self.mooncake_stats,
+                )
+            timing = self._write_objects(
+                list(keys), now=self.env.now, initial_delay=wire
             )
+            return wire + timing.accounting_latency
 
         yield self.env.process(
             self.state.transaction(
-                "read",
+                kind,
                 size,
-                read,
-                prefetch=req.control_prefetch,
-                tags=dict(request_id=req.id, worker_id=self.worker.id),
+                execute,
+                write_keys=() if reading else keys,
+                prefetch=prefetch,
+                tags=dict(request_id=request_id, worker_id=self.worker.id),
             )
         )
-        self.record_transfer(
-            "load",
-            len(keys),
-            size,
-            self.env.now - issued,
-            blocking=not req.control_prefetch,
+        self.mooncake_stats.record_store_transfer(
+            self.stats,
+            kind="load" if reading else "save",
+            blocks=len(keys),
+            bytes_=size,
+            latency=self.env.now - issued,
+            blocking_latency=None if reading and not prefetch else 0.0,
+        )
+        return issued
+
+    def _read(self, req, pins):
+        keys, _, _ = pins
+        issued = yield from self._transfer(
+            "read", keys, req.id, prefetch=req.control_prefetch
         )
         self.observation.read(req, issued, self.env.now, prefetch=req.control_prefetch)
 
@@ -179,8 +192,7 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
         self.unpin_gpu(blocks)
 
     def on_new_request(self, req):
-        keys = self._keys_for_request(req)
-        self.state.observe(keys)
+        self.state.observe(self._keys_for_request(req))
 
     def on_tokens_computed(self, req):
         if self.config.kv_role == "kv_consumer" or req.cancel_requested:
@@ -206,12 +218,14 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
         if len(keys) != len(blocks):
             raise ValueError("Uniform save needs one source block per object")
         selected = []
-        missing = set(self.service.store.missing_indices(list(keys)))
-        for index, (key, block) in enumerate(zip(keys, blocks)):
-            name = key.to_string()
-            if self._aligned and (
-                index not in missing or name in self.state.pending_keys
-            ):
+        indices = (
+            self.service.store.missing_indices(keys)
+            if self._aligned
+            else range(len(keys))
+        )
+        for index in indices:
+            key, block = keys[index], blocks[index]
+            if self._aligned and key.to_string() in self.state.pending_keys:
                 continue
             if (
                 not declared_wait
@@ -220,15 +234,14 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
                 self.policy_stats["reuse_rejected_bytes"] += self.block_bytes
                 continue
             selected.append((key, block))
-        batch = max(1, self.policy.save_batch_bytes // self.block_bytes)
+        batch = self.policy.save_batch_bytes // self.block_bytes
         transfers = []
         for offset in range(0, len(selected), batch):
             items = selected[offset : offset + batch]
             size = len(items) * self.block_bytes
             if not self.state.queue.reserve_write(size):
                 continue
-            keys = tuple(k for k, _ in items)
-            blocks = tuple(b for _, b in items)
+            keys, blocks = zip(*items)
             try:
                 self.pin_gpu(blocks)
             except Exception:
@@ -239,29 +252,8 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
         return tuple(transfers)
 
     def _save(self, keys, blocks, request_id):
-        issued = self.env.now
-        size = len(keys) * self.block_bytes
         try:
-
-            def write():
-                wire = self.wire_latency(size)
-                timing = self._write_objects(
-                    list(keys), now=self.env.now, initial_delay=wire
-                )
-                return wire + timing.accounting_latency
-
-            yield self.env.process(
-                self.state.transaction(
-                    "write",
-                    size,
-                    write,
-                    write_keys=keys,
-                    tags=dict(request_id=request_id, worker_id=self.worker.id),
-                )
-            )
-            self.record_transfer(
-                "save", len(keys), size, self.env.now - issued, blocking=False
-            )
+            yield from self._transfer("write", keys, request_id)
         finally:
             for key in keys:
                 name = key.to_string()
@@ -272,23 +264,6 @@ class UniformAsyncStore(QueuedTransfers, UniformStoreClient):
 
     def wait_for_save(self):
         return 0.0
-
-    def record_transfer(self, kind, blocks, size, seconds, *, blocking):
-        wait = seconds if blocking else 0.0
-        self.stats.record_transfer(
-            blocks=blocks,
-            bytes_=size,
-            latency=seconds,
-            kind=kind,
-            blocking_latency=wait,
-        )
-        self.mooncake_stats.record_transfer(
-            bytes_=size, latency=seconds, kind=f"store_{kind}", blocking_latency=wait
-        )
-
-    def on_request_released(self, req):
-        super().on_request_released(req)
-        self._saved_request_ids.discard(req.id)
 
     def request_finished(self, req, block_ids):
         self.on_request_released(req)
