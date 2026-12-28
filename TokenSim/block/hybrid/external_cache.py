@@ -82,14 +82,8 @@ class ExternalCacheMixin:
         return destinations
 
     def finish_external_import(self, req, destinations, hit_tokens):
-        for gid, index, page, block in destinations:
-            key = page.key
-            existing = self.cache.get(key)
-            block.block_hash, block.cached, block.is_full = key, True, True
-            if existing is None:
-                self.cache[key] = block
-            elif existing is not block:
-                self.duplicates.setdefault(key, {})[block.block_number] = block
+        for _, _, page, block in destinations:
+            self._register_page(block, page.key)
         self.cached_progress[req.id] = hit_tokens // self.block_size
         self._cache_version += 1
         self._committed.pop(req.id, None)

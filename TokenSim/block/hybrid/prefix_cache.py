@@ -39,19 +39,20 @@ class HybridReusePlan:
 class PrefixCacheMixin:
     """Prefix operations on the manager's shared group tables and pool."""
 
-    def _input_keys(self, req):
-        if req.id not in self.keys:
-            self.keys[req.id] = tuple(
-                build_prefix_keys(
-                    (req.hash_ids or [])[: req.prefill_len // self.block_size],
-                    self.model,
-                    req.cache_salt,
-                    req.reuse_group,
-                )
+    def _input_keys(self, req, *, fine=False):
+        if fine:
+            cache, block_tokens, hashes = (
+                self.fine_keys,
+                req.trace_block_size,
+                req.trace_hash_ids,
             )
-        return self._extend_context_keys(req, self.keys, self.block_size)
-
-    def _extend_context_keys(self, req, cache, block_tokens):
+        else:
+            cache, block_tokens, hashes = self.keys, self.block_size, req.hash_ids or ()
+        if req.id not in cache:
+            prefix = hashes[: req.prefill_len // block_tokens]
+            cache[req.id] = tuple(
+                build_prefix_keys(prefix, self.model, req.cache_salt, req.reuse_group)
+            )
         keys = cache[req.id]
         blocks = req.context_len // block_tokens
         if len(keys) < blocks:
@@ -76,71 +77,25 @@ class PrefixCacheMixin:
             cache[req.id] = keys
         return keys
 
-    def _fine_input_keys(self, req):
-        """Trace-granularity keys for groups shorter than an engine block, or None."""
-        hashes = getattr(req, "trace_hash_ids", None)
-        if hashes is None:
-            return None
-        trace_size = req.trace_block_size
-        if req.id not in self.fine_keys:
-            self.fine_keys[req.id] = tuple(
-                build_prefix_keys(
-                    hashes[: req.prefill_len // trace_size],
-                    self.model,
-                    req.cache_salt,
-                    req.reuse_group,
-                )
-            )
-        return self._extend_context_keys(req, self.fine_keys, trace_size)
-
-    def _slot_key(self, group, index, keys, req=None):
-        if (
-            req is not None
-            and group.block_tokens < self.block_size
-            and getattr(req, "trace_hash_ids", None) is not None
-        ):
-            return self._fine_slot_key(
-                group.group_id,
-                group.block_tokens,
-                index,
-                self._fine_input_keys(req),
-                req.trace_block_size,
-            )
-        return self._coarse_slot_key(group.group_id, group.block_tokens, index, keys)
-
-    def _coarse_slot_key(self, group_id, block_tokens, index, keys):
-        containing = ((index + 1) * block_tokens - 1) // self.block_size
-        if containing >= len(keys):
-            return None
-        return (group_id, keys[containing], index % (self.block_size // block_tokens))
-
-    @staticmethod
-    def _fine_slot_key(group_id, block_tokens, index, fine, trace_size):
-        containing = ((index + 1) * block_tokens - 1) // trace_size
-        if containing >= len(fine):
-            return None
-        return (group_id, fine[containing], index % (trace_size // block_tokens))
-
     def _slot_key_function(self, req):
-        """``(spec, index) -> key`` with the request's keys resolved once."""
+        """Resolve each key chain once for a lookup or publication batch."""
         keys = self._input_keys(req)
-        traced = getattr(req, "trace_hash_ids", None) is not None
-        fine = []
-        coarse = self._coarse_slot_key
-        fine_key = self._fine_slot_key
+        traced = req.trace_hash_ids is not None
+        fine = None
 
         def key_for(spec, index):
-            if traced and spec.block_tokens < self.block_size:
-                if not fine:
-                    fine.append(self._fine_input_keys(req))
-                return fine_key(
-                    spec.group_id,
-                    spec.block_tokens,
-                    index,
-                    fine[0],
-                    req.trace_block_size,
-                )
-            return coarse(spec.group_id, spec.block_tokens, index, keys)
+            nonlocal fine
+            width = spec.block_tokens
+            if traced and width < self.block_size:
+                if fine is None:
+                    fine = self._input_keys(req, fine=True)
+                chain, unit = fine, req.trace_block_size
+            else:
+                chain, unit = keys, self.block_size
+            containing = ((index + 1) * width - 1) // unit
+            if containing >= len(chain):
+                return None
+            return spec.group_id, chain[containing], index % (unit // width)
 
         return keys, key_for
 
@@ -246,24 +201,29 @@ class PrefixCacheMixin:
             self._cache_version += 1
         block.clear_cache_metadata()
 
-    def _publish(self, group, index, block, keys, req):
-        """Publish one complete page; False when its slot key is not known yet."""
-        key = self._slot_key(group, index, keys, req)
+    def _register_page(self, block, key):
+        """Index computed, restored and handed-off pages under the same identity."""
+        block.block_hash, block.cached, block.is_full = key, True, True
+        existing = self.cache.get(key)
+        if existing is None:
+            self.cache[key] = block
+            return True
+        if existing is not block:
+            # Keep concurrent copies so evicting one cannot erase the others.
+            self.duplicates.setdefault(key, {})[block.block_number] = block
+        return False
+
+    def _publish(self, spec, index, block, key_for, req):
+        """Notify offload clients only for newly computed pages."""
+        key = key_for(spec, index)
         if key is None:
             return False
         if block.block_hash != key:
             self._evict(block)
-        existing = self.cache.get(key)
-        if existing is not None and existing is not block:
-            # vLLM BlockHashToBlockMap retains every concurrent duplicate;
-            # evicting one copy must not erase the other copies' cache entry.
-            self.duplicates.setdefault(key, {})[block.block_number] = block
-        block.block_hash, block.cached, block.is_full = key, True, True
-        if existing is None:
-            self.cache[key] = block
+        if self._register_page(block, key):
             self._cache_version += 1
         for callback in self.publish_callbacks:
-            callback(group, index, block, req)
+            callback(spec.group, index, block, req)
         return True
 
     def commit_input_cache(self, req):
@@ -297,7 +257,7 @@ class PrefixCacheMixin:
         The threshold is None when window pages must be checked again at the
         next change, for example after a page lacked its slot key.
         """
-        keys = self._input_keys(req)
+        keys, key_for = self._slot_key_function(req)
         interval = self.layout.retention_interval
         prefill_boundary = (
             max(0, req.prefill_len - 1) // self.block_size * self.block_size
@@ -316,7 +276,6 @@ class PrefixCacheMixin:
         deferred = False
         for spec in self.groups:
             table = tables[spec.group_id]
-            group = spec.group
             bt = spec.block_tokens
             if not spec.window_tokens:
                 end = min(computed // bt, len(keys))
@@ -325,7 +284,7 @@ class PrefixCacheMixin:
                 for index in range(start, end):
                     block = table[index]
                     if not block.cached:
-                        self._publish(group, index, block, keys, req)
+                        self._publish(spec, index, block, key_for, req)
                 continue
             if not windows or not table:
                 continue
@@ -336,7 +295,7 @@ class PrefixCacheMixin:
                         and (index + 1) * bt <= computed
                         and self._retained(spec, index, computed, extra_boundaries)
                     ):
-                        deferred |= not self._publish(group, index, block, keys, req)
+                        deferred |= not self._publish(spec, index, block, key_for, req)
                 continue
             # Window pages are retained only in the tail runs before each
             # retention segment end, shared prefix and prompt boundary. Window
@@ -362,7 +321,7 @@ class PrefixCacheMixin:
                     and not block.cached
                     and (index + 1) * bt <= computed
                 ):
-                    deferred |= not self._publish(group, index, block, keys, req)
+                    deferred |= not self._publish(spec, index, block, key_for, req)
         if not windows:
             return None
         if deferred or not self._tails_fit_segments:
