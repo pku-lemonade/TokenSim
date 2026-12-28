@@ -147,6 +147,55 @@ class L3PagesTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigurationError, "under mooncake"):
             client(env, name="TieredKVConnector", backend="mooncake", l3_bytes=1024)
 
+    def test_ssd_has_directional_costs_and_accepts_scalar_overrides(self):
+        for options, read, write in (
+            ({}, 100e-6 + 896 / (7 << 30), 200e-6 + 896 / (3 << 30)),
+            (dict(backend_bytes_per_second=896, backend_latency_us=0), 1, 1),
+            (
+                dict(
+                    backend_config=dict(
+                        read_bandwidth_bytes_per_s=448,
+                        write_bandwidth_bytes_per_s=896,
+                        read_latency_us=0,
+                        write_latency_us=0,
+                    )
+                ),
+                2,
+                1,
+            ),
+        ):
+            with self.subTest(options=options):
+                env = simpy.Environment()
+                c = client(
+                    env,
+                    name="TieredKVConnector",
+                    backend="ssd",
+                    transfer_utilization=1,
+                    write_policy="write_around",
+                    **options,
+                )
+                publish(c)
+                env.run()
+                pages = [c.store.lookup(k[1]) for k in c.service.store.pages]
+                env.process(c.service.transfer(c, "read", pages))
+                env.run()
+                first, second = c.service.queue.events
+                self.assertAlmostEqual(first["service_seconds"], write)
+                self.assertAlmostEqual(second["service_seconds"], read)
+                self.assertEqual(c.service.completed, dict(read=896, write=896))
+                c.store.validate_drained()
+
+    def test_conflicting_media_controls_are_rejected(self):
+        for options in (
+            dict(backend="ssd", backend_config={}, backend_latency_us=1),
+            dict(backend="ssd", backend_config=dict(capacity_bytes=100)),
+            dict(backend="mooncake", backend_config={}),
+            dict(backend="mooncake", mooncake=dict(enable_lookup=False)),
+            dict(backend="mooncake", mooncake=dict(admission_policy="never")),
+        ):
+            with self.subTest(options=options), self.assertRaises(ConfigurationError):
+                client(simpy.Environment(), name="TieredKVConnector", **options)
+
     def test_probe_does_not_change_recency_or_count_a_get(self):
         env = simpy.Environment()
         writer = client(env)

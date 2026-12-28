@@ -114,7 +114,7 @@ class L3Service:
             backend_queue=self.queue.describe() if self.queue else None,
             completed_bytes=dict(self.completed),
             pending_bytes=dict(self.pending),
-            **(self.medium.describe() if self.medium else {}),
+            media=self.medium.describe() if self.medium else None,
         )
 
     def coverage(self):

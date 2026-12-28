@@ -179,6 +179,15 @@ Set `l3_name` to separate independent pools with the same capacity and timing as
 Clients of a single pool share its aggregate network and media budgets.
 The simulator caps a transaction at the submitting node's bandwidth.
 
+The default `dram` medium uses 100 GB/s and 1 µs in each direction.
+The `ssd` medium uses the storage library's read defaults of 7 GiB/s and 100 µs and write defaults of 3 GiB/s and 200 µs.
+Earlier versions applied the DRAM defaults to both media.
+Scalar `backend_bytes_per_second` and `backend_latency_us` override both directions, and `transfer_utilization` scales the scalar or default bandwidth.
+To pass effective directional rates directly, supply `backend_config` and omit the two scalar overrides.
+That object also accepts the options for a registered storage plugin or a `module:class` backend.
+The service takes capacity from `l3_bytes` and supplies it to the plugin.
+Host and network links keep their own utilization adjustment.
+
 Set `backend` to `mooncake` to place L2 in front of a Mooncake master.
 Use the nested `mooncake` object for the service capacity and protocol, including `master_server_address` to share a pool with a direct grouped client.
 The defaults select asynchronous grouped access to a standalone store.

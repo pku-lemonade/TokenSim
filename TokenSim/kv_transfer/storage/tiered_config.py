@@ -22,8 +22,9 @@ class TieredConfig:
     backend: str = "dram"
     l3_name: str = "shared-l3"
     mooncake: MooncakeConfig | None = None
-    backend_bytes_per_second: float = 100e9
-    backend_latency_us: float = 1
+    backend_config: dict | None = None
+    backend_bytes_per_second: float | None = None
+    backend_latency_us: float | None = None
     transfer_utilization: float = 0.85
     drain_tail: bool = True
     watermark_eviction: bool = True
@@ -40,10 +41,14 @@ class TieredConfig:
             "watermark_eviction",
         ):
             boolean(getattr(self, name), name)
-        for name in ("network_bytes_per_second", "backend_bytes_per_second"):
-            number(getattr(self, name), name, positive=True)
-        for name in ("network_latency_us", "backend_latency_us"):
-            number(getattr(self, name), name)
+        number(self.network_bytes_per_second, "network_bytes_per_second", positive=True)
+        number(self.network_latency_us, "network_latency_us")
+        if self.backend_bytes_per_second is not None:
+            number(
+                self.backend_bytes_per_second, "backend_bytes_per_second", positive=True
+            )
+        if self.backend_latency_us is not None:
+            number(self.backend_latency_us, "backend_latency_us")
         number(
             self.transfer_utilization, "transfer_utilization", positive=True, maximum=1
         )
@@ -60,8 +65,21 @@ class TieredConfig:
             raise ConfigurationError("Unsupported tiered write policy")
         if not isinstance(self.l3_name, str) or not self.l3_name.strip():
             raise ConfigurationError("l3_name must be a nonempty string")
-        if self.backend not in ("dram", "ssd", "mooncake"):
-            raise ConfigurationError("L3 backend must be dram, ssd or mooncake")
+        if self.backend_config is not None:
+            if (
+                not isinstance(self.backend_config, dict)
+                or "capacity_bytes" in self.backend_config
+            ):
+                raise ConfigurationError(
+                    "backend_config requires an object with capacity set by l3_bytes"
+                )
+            if (
+                self.backend_latency_us is not None
+                or self.backend_bytes_per_second is not None
+            ):
+                raise ConfigurationError("Set media timing only in backend_config")
+        elif self.backend not in ("dram", "ssd", "mooncake"):
+            raise ConfigurationError("A custom L3 backend requires backend_config")
         if (self.backend == "mooncake") != isinstance(self.mooncake, MooncakeConfig):
             raise ConfigurationError("mooncake settings require backend=mooncake")
 
@@ -71,6 +89,7 @@ class TieredConfig:
         if raw.get("backend") == "mooncake":
             conflicts = {
                 "l3_name",
+                "backend_config",
                 "l3_bytes",
                 "network_bytes_per_second",
                 "network_latency_us",
@@ -92,6 +111,13 @@ class TieredConfig:
                 mode="standalone-store",
             )
             raw["mooncake"] = grouped_config(defaults | settings)
+            if (
+                not raw["mooncake"].enable_lookup
+                or raw["mooncake"].admission_policy != "always"
+            ):
+                raise ConfigurationError(
+                    "Tiered clients control reads and admission through the L2 policy"
+                )
             if raw["mooncake"].operation_profile is not None:
                 raise ConfigurationError(
                     "GPU-to-store operation profiles cannot price a staged L2 copy"

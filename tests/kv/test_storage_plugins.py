@@ -8,6 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import simpy
+
+from tests.kv.test_l3 import client, publish
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
@@ -90,6 +93,55 @@ class StoragePluginTest(unittest.TestCase):
         metrics = store.stats.as_dict()["storage_metrics"]["default"]["lab-cache"]
         self.assertEqual((metrics["read_bytes"], metrics["write_bytes"]), (64, 128))
         self.assertEqual(store.stats.ssd_write_bytes, 0)
+
+    def test_tiered_l3_uses_plugin_capacity_cost_and_normalized_signature(self):
+        env = simpy.Environment()
+
+        def connect(**settings):
+            return client(
+                env,
+                name="TieredKVConnector",
+                backend=f"{MODULE}:LabBackend",
+                l3_bytes=1024,
+                backend_config=settings,
+                write_policy="write_around",
+            )
+
+        c = connect()
+        self.assertIs(connect(rate=1024).service, c.service)
+        with self.assertRaisesRegex(ConfigurationError, "compatible store"):
+            connect(rate=512)
+        publish(c)
+        env.run()
+        self.assertEqual(c.service.store.used_bytes, 896)
+        self.assertEqual(c.service.store.capacity_bytes, 1024)
+        self.assertAlmostEqual(
+            c.service.queue.events[0]["service_seconds"], 0.01 + 896 / 1024
+        )
+        self.assertEqual(
+            c.service.describe()["media"], {"capacity_bytes": 1024, "rate": 1024}
+        )
+        c.store.validate_drained()
+
+    def test_failed_l3_plugin_releases_queued_write_and_staging(self):
+        env = simpy.Environment()
+        c = client(
+            env,
+            name="TieredKVConnector",
+            backend=f"{MODULE}:LabBackend",
+            backend_config={},
+            write_policy="write_around",
+        )
+        with patch.object(c.service.medium, "estimate_io", return_value=1):
+            publish(c)
+            with self.assertRaisesRegex(SimulationStateError, "IOCost"):
+                env.run()
+        self.assertEqual(c.service.queue.backlog_bytes, 0)
+        self.assertEqual(c.service.pending["write"], 0)
+        self.assertEqual(c.service.store.used_bytes, 0)
+        self.assertFalse(c.staging_lock.users or c.write_jobs)
+        c.manager.validate_conservation()
+        c.store.validate_drained()
 
     def test_registration_and_invalid_selections(self):
         builder = importlib.import_module(MODULE).LabBackend
