@@ -39,6 +39,9 @@ python -m scripts.validation.mooncake.evaluate \
   results/mooncake/holdout.csv
 ```
 
+Install the `plot` extra and run `python -m scripts.validation.mooncake.plot results/mooncake --output results/mooncake` to render both tables as `holdout.png` and `holdout.pdf`.
+Omit the input directory to render the checked-in tables.
+
 The fit uses GB200 runs at 32, 64 and 256 lanes and the GB300 run at 384 lanes.
 The other three runs supply both validation tables.
 The simulator uses the nearest measured concurrency outside the fitted range.
