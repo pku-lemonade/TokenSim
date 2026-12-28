@@ -5,6 +5,9 @@ import json
 import unittest
 
 from scripts.validation.mooncake.extract import extract
+from scripts.validation.mooncake.fit import curve
+from TokenSim.errors import ConfigurationError
+from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
 
 
 def telemetry():
@@ -67,3 +70,46 @@ class ExtractionTest(unittest.TestCase):
         family["series"].clear()
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             parse(data)
+
+
+class ProfileTest(unittest.TestCase):
+    def test_interpolation_units_and_clamping(self):
+        def point(lanes):
+            rows = [[1, lanes, lanes * 2], [3, lanes * 3, lanes * 6]]
+            return dict(
+                concurrency=lanes, run=lanes, curves_us={k: rows for k in OPERATIONS}
+            )
+
+        data = dict(
+            schema_version=1,
+            device="gpu",
+            bytes_per_key=8,
+            probabilities=[0.1, 0.9],
+            points=[point(10), point(20)],
+        )
+        profile = OperationProfile.from_dict(data, 15)
+        self.assertAlmostEqual(profile.seconds("load_get", 2, 0.5), 45e-6)
+        self.assertAlmostEqual(profile.seconds("save_put", 6, 0.99), 180e-6)
+        self.assertEqual(profile.seconds("save_put", 0, 0.1), 0)
+        self.assertEqual(OperationProfile.from_dict(data, 10).sources, (10,))
+        self.assertEqual(OperationProfile.from_dict(data, 30).sources, (20,))
+        data["points"][1]["curves_us"]["save_exists"][1][1] = float("nan")
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            OperationProfile.from_dict(data, 15)
+
+    def test_minimum_bin_population_and_sparse_tail(self):
+        observations = [(4, 64, 1e-3)] * 32
+        with self.assertRaisesRegex(ValueError, "32 samples"):
+            curve(observations[:31])
+        self.assertEqual(len(curve(observations + [(1024, 16384, 0.1)])), 1)
+
+    def test_bundled_profiles(self):
+        for device, expected in (("gb200", (444907, 444909)), ("gb300", (444888,))):
+            profile = OperationProfile.load(f"inferencex-{device}", 128)
+            self.assertEqual(profile.device, device)
+            self.assertEqual(profile.bytes_per_key, 1228800)
+            self.assertEqual(profile.sources, expected)
+            for op in OPERATIONS:
+                self.assertGreater(profile.seconds(op, 10, 0.9), 0)
+        with self.assertRaises(ConfigurationError):
+            OperationProfile.load("missing-test-profile", 10)
