@@ -83,34 +83,28 @@ class MooncakeService(L3Service):
         if config.memory_capacity_blocks is not None:
             fixed = config.memory_capacity_blocks * block_bytes
         self.capacity = CapacityLedger(config, fixed_capacity=fixed)
-        self.capacity.register(
-            contributor if contributor is not None else self, config, ranks=ranks
-        )
         network = self.embedded = None
         if block_bytes is None:
-            if self.capacity_bytes <= 0:
-                raise ConfigurationError("Mooncake store capacity must be positive")
             if config.mode == "standalone-store":
                 network = TransferEngineSimulator(config).network()
             else:
                 engine = getattr(contributor, "engine", None)
                 seed = getattr(getattr(engine, "config", None), "random_seed", 0)
                 self.embedded = EmbeddedPool(env, config, seed)
-                self.embedded.register(contributor, self.capacity_bytes)
             store = NativePageStore(
-                self.capacity_bytes,
+                config.global_segment_size,
                 scope="mooncake:shared-dram",
                 placement=self.embedded,
             )
         else:
             store = MooncakeStore(config, block_bytes)
-            store.memory_capacity_bytes = self.capacity_bytes
         super().__init__(env, store, network=network)
         self.profile = (
             OperationProfile.load(config.operation_profile, config.profile_concurrency)
             if config.operation_profile
             else None
         )
+        self.register(contributor, config, ranks=ranks)
 
     def attach(self, client, settings):
         options = super().attach(client, settings)
@@ -161,6 +155,18 @@ class MooncakeService(L3Service):
         client.mooncake_stats.record_operation(operation, keys, size, delay)
 
     def register(self, worker, config, *, ranks=1):
+        if (
+            self.profile
+            and worker is not None
+            and (
+                self.profile.device != worker.device.device_id
+                or self.profile.bytes_per_key
+                != worker.scheduler.block_manager.layout.physical_slot_bytes
+            )
+        ):
+            raise ConfigurationError(
+                "Mooncake profile device or physical slot size does not match this worker"
+            )
         contribution = self.capacity.register(worker, config, ranks=ranks)
         if contribution is None:
             return
@@ -194,12 +200,13 @@ class MooncakeService(L3Service):
         return super().namespace(worker, scope)
 
 
-def shared_store(owner, config, payload_format, create):
+def shared_store(owner, config, payload_format, create, *, on_reuse=None):
     return shared_l3(
         owner,
         ("mooncake", config.master_server_address),
         (_config_fingerprint(config), payload_format),
         create,
+        on_reuse=on_reuse,
     )
 
 
@@ -222,17 +229,19 @@ def get_mooncake_service(
         )
     )
 
-    service = shared_store(
+    def register(service):
+        if contributor is not None:
+            service.register(contributor, mooncake_config, ranks=ranks)
+
+    return shared_store(
         owner,
         mooncake_config,
         ("uniform", block_bytes) if block_bytes is not None else ("grouped",),
         lambda: MooncakeService(
             owner, mooncake_config, contributor, block_bytes=block_bytes, ranks=ranks
         ),
+        on_reuse=register,
     )
-    if contributor is not None:
-        service.register(contributor, mooncake_config, ranks=ranks)
-    return service
 
 
 def _config_fingerprint(config: MooncakeConfig) -> str:

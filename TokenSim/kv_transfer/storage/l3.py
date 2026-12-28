@@ -7,7 +7,7 @@ from .native import QueuedKVLink
 from .queue import QueueLimits, StorageQueue
 
 
-def shared_l3(env, identity, signature, create):
+def shared_l3(env, identity, signature, create, *, on_reuse=None):
     """Share one pool per simulation and reject conflicting resource descriptions."""
     if env is None:
         return create()
@@ -15,12 +15,16 @@ def shared_l3(env, identity, signature, create):
         env.l3_services = {}
     pools = env.l3_services
     if identity not in pools:
-        pools[identity] = (signature, create())
+        service = create()
+        pools[identity] = (signature, service)
+        return service
     expected, service = pools[identity]
     if signature != expected:
         raise ConfigurationError(
             f"L3 clients of {identity} need compatible store settings and payload formats"
         )
+    if on_reuse is not None:
+        on_reuse(service)
     return service
 
 

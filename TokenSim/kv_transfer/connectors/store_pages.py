@@ -33,23 +33,14 @@ class PageStore(AsyncOffloadConnector):
         c = self.store_config
         if worker.parallel_config.pipeline_parallel_size != 1:
             raise ConfigurationError("native Mooncake currently supports PP1")
-        self.bind_host(worker, c.transfer_utilization)
         self.service = get_mooncake_service(c, owner=worker.env, contributor=worker)
-        profile = self.service.profile
-        if profile:
-            if (
-                profile.device != worker.device.device_id
-                or profile.bytes_per_key != self.manager.layout.physical_slot_bytes
-            ):
-                raise ConfigurationError(
-                    "Mooncake profile device or physical slot size does not match this worker"
-                )
-            self.streams = {}
-            if c.profile_mode == "sample":
-                seed = worker.engine.config.random_seed
-                self.streams = {
-                    op: random.Random(f"{seed}:{worker.id}:{op}") for op in OPERATIONS
-                }
+        self.bind_host(worker, c.transfer_utilization)
+        self.streams = {}
+        if c.profile_mode == "sample":
+            seed = worker.engine.config.random_seed
+            self.streams = {
+                op: random.Random(f"{seed}:{worker.id}:{op}") for op in OPERATIONS
+            }
         self.store = L3View(**self.service.attach(self, c))
 
     def _copy(self, kind, pages, candidates=0):

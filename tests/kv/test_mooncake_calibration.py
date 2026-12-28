@@ -226,5 +226,14 @@ class ProfiledTransfersTest(unittest.TestCase):
             parse_mooncake_config(
                 dict(cache_layout="grouped", bandwidth_bytes_per_s=1000, **opts)
             )
+        env = simpy.Environment()
         with self.assertRaisesRegex(ConfigurationError, "slot size"):
-            client(simpy.Environment(), device="gb200", **opts)
+            client(env, device="gb200", **opts)
+        self.assertFalse(env.l3_services)
+        geometry = replace(layout(), physical_slot_bytes=1228800)
+        owner = client(env, device="gb200", geometry=geometry, **opts)
+        with self.assertRaisesRegex(ConfigurationError, "device"):
+            client(env, device="gb300", geometry=geometry, rank=1, **opts)
+        self.assertEqual(owner.service.capacity_bytes, 8 << 30)
+        self.assertEqual(owner.service.staging_bytes, 1 << 30)
+        self.assertEqual(len(owner.service.embedded.segments), 1)

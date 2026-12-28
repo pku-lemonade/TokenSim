@@ -24,14 +24,14 @@ class TieredKVConnector(AsyncOffloadConnector):
         self.pending_eviction_bytes = 0
 
     def bind_runtime(self, worker):
+        if (
+            self.options.staging_bytes_per_rank
+            < worker.scheduler.block_manager.layout.physical_slot_bytes
+        ):
+            raise ConfigurationError("Staging must hold a physical GPU slot")
         self.bind_host(worker, self.options.transfer_utilization)
         self.service = shared_service(worker, self.options)
         self.store = TieredStore(self)
-        if (
-            self.options.staging_bytes_per_rank
-            < self.manager.layout.physical_slot_bytes
-        ):
-            raise ConfigurationError("Staging must hold a physical GPU slot")
         self.staging_lock = simpy.Resource(self.env, capacity=1)
         self.budget_bytes = self.options.l2_bytes_per_rank
 
