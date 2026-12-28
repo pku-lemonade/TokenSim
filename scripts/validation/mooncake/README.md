@@ -87,3 +87,36 @@ At 128 and 384 GB200 lanes the absolute read median errors are 1.70% and 9.29%, 
 At 512 GB300 lanes the read distribution is underestimated by about 24% at both percentiles.
 The write 90th percentile is overestimated in every held-out run, including the GB300 run with just 41 eligible writes.
 Keep the profiles opt-in for these workloads and check the full table before using them for capacity or deployment decisions.
+
+## CPU integration replay
+
+Use the [pinned WEKA AgentX data](../../../docs/guides/workloads.md) or a subset containing the complete tree `bbdcb12440a7ab3496b9fac8b5f9824b1672`.
+The driver checks the SHA-256 of its canonical JSON and writes all generated inputs and run logs to the output directory.
+From the repository root, run the following command.
+
+```bash
+python -m scripts.validation.mooncake.replay \
+  dataset/agentx/traces.jsonl \
+  results/mooncake/replay
+```
+
+The [replay table](replay.csv) reports a simulated parent and child conversation with 21 requests and 818,752 input tokens.
+The run uses a single arrival, no warmup, a 1,200-second issue window and seed 0.
+Eight GB200 workers run synchronous data and expert parallelism across two four-worker nodes.
+Each contributes 140 GiB of embedded memory and reserves 4 GiB for the Mooncake client.
+Tiered cases use 128 MiB of L2 per rank including 32 MiB of staging to exercise eviction.
+The driver checks the token sources on each request, client count, placement and final transfer ownership.
+`cpu_hit_tokens` includes restoration from either L2 or L3.
+`network_bytes` counts traffic between nodes in both directions.
+The profiled run leaves this field empty because a measured call already accounts for transport.
+
+The direct analytical and mean-profile runs restore 340,480 tokens and transfer the same 1,726 read slots and 976 write slots.
+The single lane selects the lowest available GB200 cost curve at 32 lanes.
+The run checks integration outside the measured concurrency range.
+Several compute operations use analytical estimates where operator tables lack the required shapes.
+
+Write-through and write-around make completed objects visible to other ranks through L3.
+In this tree, round-robin writeback keeps parts of the reusable prefix in private L2 until later flushes and rejects 50 L2 writes.
+The shared store serves no reads during that replay even though it contains 989 slots after drain.
+Changing only the router to session affinity with writeback shifts 340,480 additional tokens to GPU hits.
+This comparison concerns one tree at the stated capacity and routing settings.
