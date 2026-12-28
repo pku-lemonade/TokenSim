@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import simpy
 
-from tests.kv.test_l3 import client, publish
+from tests.support.kv import client, publish
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError, SimulationStateError
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
@@ -100,7 +100,6 @@ class StoragePluginTest(unittest.TestCase):
         def connect(**settings):
             return client(
                 env,
-                name="TieredKVConnector",
                 backend=f"{MODULE}:LabBackend",
                 l3_bytes=1024,
                 backend_config=settings,
@@ -127,7 +126,6 @@ class StoragePluginTest(unittest.TestCase):
         env = simpy.Environment()
         c = client(
             env,
-            name="TieredKVConnector",
             backend=f"{MODULE}:LabBackend",
             backend_config={},
             write_policy="write_around",

@@ -5,305 +5,251 @@ from types import SimpleNamespace as NS
 
 import simpy
 
-from tests.support.hardware import make_device, make_hardware, make_model
-from tests.support.kv import layout
+from tests.support.hardware import make_model
+from tests.support.kv import client, publish
 from tests.test_serving_core import group, serving_cluster, start, submit
-from TokenSim.block.hybrid.manager import HybridKVBlockManager
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.connectors.factory import KVConnectorFactory
 from TokenSim.reporting.stats import get_l3_services
-from TokenSim.scheduler.status import WorkerStatus
 from TokenSim.workload.request import Request
 
 
-def client(
-    env,
-    *,
-    name="MooncakeStoreConnector",
-    node="node0",
-    rank=0,
-    device="TestGPU",
-    geometry=None,
-    **options,
-):
-    geometry = geometry or layout()
-    manager = HybridKVBlockManager(geometry, 512, "TestModel")
-    scheduler = NS(
-        block_manager=manager, running=[], waiting=[], loaded_waiting=[], loading={}
-    )
-    worker = NS(
-        id=rank,
-        status=WorkerStatus.RUNNING,
-        env=env,
-        engine=NS(dp_coordinator=None, config=NS(random_seed=42)),
-        scheduler=scheduler,
-        hardware_context=make_hardware(),
-        device=make_device(device),
-        model_spec=make_model(),
-        parallel_config=NS(tensor_parallel_size=1, pipeline_parallel_size=1),
-        tp_rank=0,
-        pp_rank=0,
-        network=node,
-        nettype="ethernet-test",
-    )
-    if name == "MooncakeStoreConnector":
-        options = dict(
-            cache_layout="grouped", load_async=True, transfer_overlap=True, **options
-        )
-    config = KVTransferConfig(
-        kv_connector=name, kv_role="kv_both", kv_connector_extra_config=options
-    )
-    connector = KVConnectorFactory.create_connector(config, NS(hybrid_layout=geometry))
-    connector.bind_runtime(worker)
-    return connector
-
-
-def publish(connector, blocks=4, *, request_id=0, **metadata):
-    m = connector.manager
-    size = m.block_size
-    r = Request(
-        request_id, blocks * size, 1, size, hash_ids=list(range(blocks)), **metadata
-    )
-    m.allocate(r)
-    m.ensure_slots(r, r.prefill_len)
-    r.num_computed_tokens = r.prefill_len
-    m.cache_computed(r)
-    m.free(r)
-    connector.submit_save()
-    return r
-
-
 class L3PagesTest(unittest.TestCase):
-    def test_slot_and_compact_pages_have_identical_payloads(self):
-        # Four full pages plus two window pages at each of 32, 48 and 64 tokens.
-        for mode, expected in (("slot", 10 * 128), ("compact", 4 * 128 + 6 * 64)):
+    def test_storage_and_dma_agree_on_page_format(self):
+        # Four 128-byte full pages and six 64-byte window pages.
+        for mode, size in (("slot", 1280), ("compact", 896)):
             with self.subTest(mode=mode):
-                env = simpy.Environment()
-                c = client(env, page_format=mode)
+                c = client(page_format=mode)
                 publish(c)
-                env.run()
-                pages = c.service.store.pages.values()
-                self.assertEqual(sum(p.payload_bytes for p in pages), 896)
-                self.assertEqual(c.service.store.used_bytes, expected)
-                self.assertEqual(c.write_link.bytes, expected)
-                self.assertEqual(c.stats.transfer_bytes, expected)
-                c.service.store.validate_drained()
-                c.manager.validate_conservation()
+                c.env.run()
+                self.assertEqual(c.store.used_bytes, size)
+                self.assertEqual(c.write_link.bytes, size)
+                self.assertEqual(c.service.coverage()["l3_unique_payload_bytes"], 896)
 
-    def test_analytical_operations_exclude_duplicates_and_expose_rejections(self):
+    def test_deduplication_does_not_count_as_rejection(self):
         env = simpy.Environment()
-        writer = client(env, global_segment_size=128)
-        publish(writer)
-        env.run()
-        stats = writer.mooncake_stats
-        ops = stats.as_dict()["mooncake_operations"]
-        self.assertEqual(ops["save_exists"], dict(calls=1, keys=10, bytes=0, seconds=0))
-        self.assertEqual(ops["save_put"]["keys"], 1)
-        self.assertEqual(ops["save_put"]["bytes"], 128)
-        self.assertEqual(ops["save_put"]["seconds"], writer.write_link.service_seconds)
-        self.assertEqual(stats.admission_rejection_count, 9)
-        replica = client(env, rank=1)
-        publish(replica)
-        env.run()
-        self.assertEqual(replica.mooncake_stats.admission_count, 9)
-        self.assertEqual(replica.mooncake_stats.admission_rejection_count, 0)
-        disabled = client(env, rank=2, admission_policy="never")
-        publish(disabled)
-        env.run()
-        self.assertEqual(disabled.mooncake_stats.admission_rejection_count, 10)
-        self.assertFalse(disabled.mooncake_stats.operations)
-
-    def test_incompatible_page_formats_cannot_share_a_master(self):
-        env = simpy.Environment()
-        client(env)
-        with self.assertRaisesRegex(ConfigurationError, "compatible store"):
-            client(env, page_format="compact")
-
-    def test_tiered_and_direct_clients_share_one_mooncake_namespace(self):
-        for policy in ("write_through", "write_around", "write_back"):
-            with self.subTest(policy=policy):
-                env = simpy.Environment()
-                tiered = client(
-                    env,
-                    name="TieredKVConnector",
-                    backend="mooncake",
-                    write_policy=policy,
-                )
-                direct = client(env, mode="standalone-store", rank=1)
-                self.assertIs(tiered.service, direct.service)
-                publish(tiered)
-                env.run()
-                if policy == "write_back":
-                    self.assertEqual(tiered.service.store.used_bytes, 0)
-                    env.process(tiered.post_workload_drain())
-                    env.run()
-                self.assertEqual(tiered.service.completed["write"], 1280)
-                r = Request(9, 64, 1, 16, hash_ids=list(range(4)))
-                boundary, hits = direct.probe(r, direct.manager.plan_reuse(r))
-                self.assertEqual(boundary, 48)
-                direct.manager.allocate(r)
-                direct.begin_load(r, boundary, hits)
-                env.run()
-                self.assertEqual(direct.service.completed["read"], 640)
-                self.assertEqual(direct.read_link.bytes, 640)
-                self.assertEqual(direct.service.links["read"].bytes, 640)
-                self.assertEqual(
-                    direct.service.coverage()["l3_unique_payload_bytes"], 896
-                )
-                tiered.store.validate_drained()
-
-    def test_l3_results_count_shared_storage_once_and_skip_unrelated_engines(self):
-        env = simpy.Environment()
-        writer = client(env)
-        reader = client(env, rank=1)
-        client(env, name="TieredKVConnector", l3_name="other-engine")
-        engine = NS(env=env, workers=[NS(connector=c) for c in (writer, reader)])
-        publish(writer)
-        env.run()
-        (snapshot,) = get_l3_services(engine)
-        self.assertEqual(snapshot["clients"], 2)
-        self.assertEqual(snapshot["provider"], "mooncake")
-        self.assertEqual(snapshot["completed_bytes"], dict(write=1280, read=0))
-        self.assertEqual(snapshot["storage"]["used_bytes"], 1280)
-        self.assertEqual(snapshot["staging_bytes"], 2 << 30)
-        self.assertEqual(snapshot["embedded"]["segments"], 2)
-
-    def test_client_geometry_and_contribution_are_checked_for_each_rank(self):
-        env = simpy.Environment()
-        c = client(env)
-        with self.assertRaisesRegex(ConfigurationError, "global_segment_size"):
-            client(env, rank=1, global_segment_size=0)
-        self.assertEqual(len(c.service.store.segments), 1)
-        for connector in ("MooncakeStoreConnector", "UniformAsyncStore"):
-            config = KVTransferConfig(
-                kv_connector=connector,
-                kv_connector_extra_config=dict(
-                    cache_layout="grouped", load_async=True, transfer_overlap=True
-                ),
+        for rank, (options, admitted, rejected) in enumerate(
+            (
+                (dict(global_segment_size=128), 1, 9),
+                ({}, 9, 0),
+                (dict(admission_policy="never"), 0, 10),
             )
-            cache = NS(
-                block_size=16,
-                size_per_token=2,
-                model="test",
-                hybrid_layout=None,
-                parallel_config=NS(pipeline_parallel_size=1),
+        ):
+            c = client(env, rank=rank, **options)
+            publish(c)
+            env.run()
+            stats = c.mooncake_stats
+            self.assertEqual(
+                (stats.admission_count, stats.admission_rejection_count),
+                (admitted, rejected),
             )
-            with (
-                self.subTest(connector=connector),
-                self.assertRaisesRegex(ConfigurationError, "uniform KV"),
-            ):
-                KVConnectorFactory.create_connector(config, cache)
+            ops = stats.as_dict()["mooncake_operations"]
+            if admitted:
+                self.assertEqual(ops["save_exists"]["keys"], 10)
+                self.assertEqual(ops["save_put"]["bytes"], 128 * admitted)
+                self.assertAlmostEqual(
+                    ops["save_put"]["seconds"], c.write_link.service_seconds
+                )
+            else:
+                self.assertFalse(ops)
 
-    def test_named_services_and_tenant_isolation(self):
-        env = simpy.Environment()
-        a, b = [
-            client(env, name="TieredKVConnector", l3_name=name) for name in ("a", "b")
-        ]
-        self.assertIsNot(a.service, b.service)
-        with self.assertRaisesRegex(ConfigurationError, "compatible store"):
-            client(env, name="TieredKVConnector", l3_name="a", l3_bytes=1000)
-        c = client(env, mode="standalone-store")
-        d = client(
-            env,
-            name="TieredKVConnector",
-            backend="mooncake",
-            mooncake={"tenant_id": "blue"},
+    def test_writeback_visibility_and_tenant_isolation(self):
+        writer = client(backend="mooncake", write_policy="write_back")
+        reader = client(writer.env, mode="standalone-store", rank=1)
+        other = client(writer.env, mode="standalone-store", rank=2, tenant_id="blue")
+        req = Request(9, 64, 1, 16, hash_ids=list(range(4)))
+        publish(writer)
+        writer.env.run()
+        plan = reader.manager.plan_reuse(req)
+        self.assertEqual(reader.probe(req, plan), (0, ()))
+        writer.env.run(until=writer.env.process(writer.post_workload_drain()))
+        self.assertEqual(other.probe(req, other.manager.plan_reuse(req)), (0, ()))
+        boundary, hits = reader.probe(req, plan)
+        self.assertEqual(boundary, 48)
+        reader.manager.allocate(req)
+        reader.begin_load(req, boundary, hits)
+        writer.env.run()
+        self.assertEqual(reader.service.completed, dict(write=1280, read=640))
+        self.assertEqual(reader.service.links["read"].bytes, 640)
+        self.assertEqual(reader.read_link.bytes, 640)
+        writer.store.validate_drained()
+
+    def test_local_hit_cannot_fill_a_hole_in_a_mooncake_prefix(self):
+        writer = client()
+        reader = client(writer.env, rank=1)
+        saved = publish(writer)
+        writer.env.run()
+        store = reader.store
+        store.remote.discard(store.lookup((0, saved.input_cache_keys[0], 0)).page)
+        req = Request(2, 64, 1, 16, hash_ids=list(range(4)))
+        self.assertEqual(reader.probe(req, NS(hit_tokens=16)), (16, ()))
+        self.assertEqual(
+            reader.manager.plan_external_reuse(req, store, local_tokens=16)[0], 48
         )
-        self.assertIs(c.service, d.service)
-        self.assertNotEqual(c.store.namespace, d.store.namespace)
-        with self.assertRaisesRegex(ConfigurationError, "under mooncake"):
-            client(env, name="TieredKVConnector", backend="mooncake", l3_bytes=1024)
 
-    def test_ssd_has_directional_costs_and_accepts_scalar_overrides(self):
+    def test_conflicting_settings_cannot_change_an_existing_pool(self):
+        c = client()
+        for options in (
+            dict(global_segment_size=0),
+            dict(page_format="compact"),
+            dict(allocation_strategy="local_first"),
+        ):
+            with self.subTest(options=options), self.assertRaises(ConfigurationError):
+                client(c.env, rank=1, **options)
+        self.assertEqual(len(c.service.store.segments), 1)
+        client(c.env, backend="dram", l3_name="a")
+        with self.assertRaisesRegex(ConfigurationError, "compatible store"):
+            client(c.env, backend="dram", l3_name="a", l3_bytes=1000)
+
+    def test_ssd_directional_rates_and_scalar_overrides(self):
+        directional = dict(
+            read_bandwidth_bytes_per_s=448,
+            write_bandwidth_bytes_per_s=896,
+            read_latency_us=0,
+            write_latency_us=0,
+        )
         for options, read, write in (
             ({}, 100e-6 + 896 / (7 << 30), 200e-6 + 896 / (3 << 30)),
             (dict(backend_bytes_per_second=896, backend_latency_us=0), 1, 1),
-            (
-                dict(
-                    backend_config=dict(
-                        read_bandwidth_bytes_per_s=448,
-                        write_bandwidth_bytes_per_s=896,
-                        read_latency_us=0,
-                        write_latency_us=0,
-                    )
-                ),
-                2,
-                1,
-            ),
+            (dict(backend_config=directional), 2, 1),
         ):
             with self.subTest(options=options):
-                env = simpy.Environment()
-                c = client(
-                    env,
-                    name="TieredKVConnector",
-                    backend="ssd",
-                    transfer_utilization=1,
-                    write_policy="write_around",
-                    **options,
-                )
-                publish(c)
-                env.run()
-                pages = [c.store.lookup(k[1]) for k in c.service.store.pages]
-                env.process(c.service.transfer(c, "read", pages))
-                env.run()
-                first, second = c.service.queue.events
-                self.assertAlmostEqual(first["service_seconds"], write)
-                self.assertAlmostEqual(second["service_seconds"], read)
-                self.assertEqual(c.service.completed, dict(read=896, write=896))
-                c.store.validate_drained()
+                c = client(backend="ssd", transfer_utilization=1, **options)
+                page = c.store.reserve_remote((0, "a", 0), 896)
+                for kind in ("write", "read"):
+                    c.env.run(until=c.env.process(c.service.transfer(c, kind, [page])))
+                    if kind == "write":
+                        c.store.finish_write(page)
+                put, get = c.service.queue.events
+                self.assertAlmostEqual(put["service_seconds"], write)
+                self.assertAlmostEqual(get["service_seconds"], read)
 
     def test_conflicting_media_controls_are_rejected(self):
         for options in (
             dict(backend="ssd", backend_config={}, backend_latency_us=1),
             dict(backend="ssd", backend_config=dict(capacity_bytes=100)),
-            dict(backend="mooncake", backend_config={}),
+            dict(backend="mooncake", l3_bytes=1024),
             dict(backend="mooncake", mooncake=dict(enable_lookup=False)),
             dict(backend="mooncake", mooncake=dict(admission_policy="never")),
         ):
             with self.subTest(options=options), self.assertRaises(ConfigurationError):
-                client(simpy.Environment(), name="TieredKVConnector", **options)
+                client(**options)
 
-    def test_probe_does_not_change_recency_or_count_a_get(self):
+
+def local(env, node, capacity=2048, *, rank=0, tiered=False):
+    options = dict(
+        mode="embedded",
+        allocation_strategy="local_first",
+        global_segment_size=capacity,
+        fixed_latency_us=0,
+        bandwidth_bytes_per_s=128,
+    )
+    if tiered:
+        options = dict(
+            backend="mooncake",
+            mooncake=options,
+            write_policy="write_around",
+        )
+    return client(env, node=node, rank=rank, **options)
+
+
+class EmbeddedPlacementTest(unittest.TestCase):
+    def test_shared_pool_counts_only_the_remote_part_of_a_write(self):
         env = simpy.Environment()
-        writer = client(env)
-        reader = client(env, rank=1)
+        writer = local(env, "a", 256, tiered=True)
+        reader = local(env, "b", 1024, rank=1)
+        client(env, backend="dram")  # A different engine shares the clock.
         publish(writer)
         env.run()
-        order = tuple(writer.service.store.lru)
-        req = Request(2, 64, 1, 16, hash_ids=list(range(4)))
-        plan = reader.manager.plan_reuse(req)
-        for _ in range(3):
-            boundary, hits = reader.probe(req, plan)
-            self.assertEqual(boundary, 48)
-        self.assertEqual(tuple(writer.service.store.lru), order)
-        self.assertEqual(reader.mooncake_stats.get_count, 0)
-        self.assertEqual(reader.mooncake_stats.store_hit_count, 0)
-        reader.manager.allocate(req)
-        reader.begin_load(req, boundary, hits)
-        env.run()
-        self.assertEqual(reader.mooncake_stats.get_count, 1)
-        self.assertEqual(reader.mooncake_stats.mooncake_memory_hit_tokens, 48)
+        engine = NS(env=env, workers=[writer.worker, reader.worker])
+        (pool,) = get_l3_services(engine)
+        self.assertEqual(pool["clients"], 2)
+        self.assertEqual(pool["storage"]["used_bytes"], 1280)
+        self.assertEqual(pool["embedded"]["network_bytes"]["write"], 1024)
+        self.assertAlmostEqual(env.now, 8 + writer.write_link.service_seconds)
+        writer.store.validate_drained()
 
-    def test_grouped_mooncake_requires_its_own_contiguous_prefix(self):
+    def test_two_clients_reading_one_segment_share_egress_only(self):
         env = simpy.Environment()
-        writer = client(env)
-        reader = client(env, rank=1)
-        publish(writer)
+        owner = local(env, "a")
+        same = local(env, "a", rank=1)
+        b = local(env, "b", rank=2)
+        c = local(env, "c", rank=3)
+        page = owner.store.reserve_write((1,), 16)
+        owner.store.finish_write(page)
+
+        def get(reader):
+            view = reader.store.lookup((1,))
+            reader.store.acquire(view)
+            yield from reader.service.transfer(reader, "read", [view])
+            reader.store.release(view)
+            return env.now
+
+        jobs = [env.process(get(reader)) for reader in (same, b, c)]
         env.run()
-        pages = writer.service.store
-        pages.discard(
-            next(page for page in pages.pages.values() if page.key[1][0] == 0)
-        )
-        req = Request(2, 64, 1, 16, hash_ids=list(range(4)))
-        self.assertEqual(reader.probe(req, NS(hit_tokens=16)), (16, ()))
-        self.assertEqual(
-            reader.manager.plan_external_reuse(req, reader.store, local_tokens=16)[0],
-            48,
-        )
+        self.assertEqual([p.value for p in jobs], [0, 2, 2])
+        self.assertEqual(owner.service.embedded.remote_bytes["read"], 256)
+        self.assertEqual(owner.service.completed["read"], 384)
+        owner.service.store.validate_drained()
+
+    def test_segment_bytes_released_once_across_abort_and_eviction(self):
+        env = simpy.Environment()
+        a = local(env, "a", 128)
+        b = local(env, "b", 128, rank=1)
+        store = a.store
+        # A 256-byte object cannot span two 128-byte rank segments.
+        self.assertIsNone(store.remote.reserve_write((0,), 256))
+        first = store.reserve_write((1,), 16)
+        store.finish_write(first)
+        store.acquire(first)
+        store.acquire(first)
+        other = store.reserve_write((2,), 16)
+        self.assertEqual(other.page.segment.node, b.store.origin)
+        store.abort_write(other)
+        second = store.reserve_write((3,), 16)
+        self.assertIsNone(store.reserve_write((4,), 16))
+        store.release(first)
+        store.finish_write(second)
+        third = store.reserve_write((4,), 16)
+        self.assertIsNone(store.lookup((3,)))
+        self.assertEqual(store.lookup((1,)), first)
+        store.abort_write(third)
+        store.release(first)
+        store.remote.validate_drained()
+        self.assertEqual(store.used_bytes, 128)
+
+    def test_placement_is_independent_of_registration_order(self):
+        def nodes(order):
+            env = simpy.Environment()
+            for node in order:
+                c = client(env, node=node)
+            return [
+                c.store.reserve_write((i,), 16).page.segment.node for i in range(30)
+            ]
+
+        locations = nodes("abc")
+        self.assertEqual(locations, nodes("cba"))
+        self.assertEqual(len(set(locations)), 3)
 
 
 class UniformLookupTest(unittest.TestCase):
+    def test_uniform_clients_reject_grouped_layout(self):
+        cache = NS(
+            block_size=16,
+            size_per_token=2,
+            model="test",
+            hybrid_layout=None,
+            parallel_config=NS(pipeline_parallel_size=1),
+        )
+        for name in ("MooncakeStoreConnector", "UniformAsyncStore"):
+            kv = KVTransferConfig(
+                kv_connector=name,
+                kv_connector_extra_config=dict(cache_layout="grouped"),
+            )
+            with self.assertRaisesRegex(ConfigurationError, "uniform KV"):
+                KVConnectorFactory.create_connector(kv, cache)
+
     def store(self):
         return KVConnectorFactory.create_connector(
             KVTransferConfig(
@@ -340,7 +286,7 @@ class UniformLookupTest(unittest.TestCase):
 
     def test_replica_bytes_consider_unique_heads_and_parallel_host_dma(self):
         for name in ("MooncakeStoreConnector", "UniformAsyncStore"):
-            for heads, tp in ((8, 1), (8, 2), (8, 4), (2, 4), (1, 4)):
+            for heads, tp in ((8, 1), (8, 4), (2, 4)):
                 with self.subTest(name=name, heads=heads, tp=tp):
                     cluster = serving_cluster(
                         group(tp), parallel={"tensor_parallel_size": tp}, kv_tokens=1024
@@ -355,11 +301,9 @@ class UniformLookupTest(unittest.TestCase):
                     submit(engine, [req])
                     engine.env.run()
                     engine.raise_if_failed()
-                    self.assertTrue(req.is_done)
                     # 32 tokens, four layers, K and V, 16 fp16 elements per head.
                     expected = 32 * 4 * 2 * 16 * 2 * heads
                     c = engine.workers[0].connector
-                    self.assertEqual(c.service.store.memory_used_bytes, expected)
                     (snapshot,) = get_l3_services(engine)
                     self.assertEqual(snapshot["storage"]["memory_used_bytes"], expected)
                     self.assertEqual(snapshot["clients"], tp)

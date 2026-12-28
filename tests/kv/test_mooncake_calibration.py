@@ -12,8 +12,7 @@ from scripts.validation.mooncake.evaluate import comparison
 from scripts.validation.mooncake.extract import extract
 from scripts.validation.mooncake.fit import curve, mean_cost
 from scripts.validation.mooncake.records import singles
-from tests.kv.test_l3 import client, publish
-from tests.support.kv import layout
+from tests.support.kv import client, layout, publish
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.config.paths import default_data_root
 from TokenSim.errors import ConfigurationError
