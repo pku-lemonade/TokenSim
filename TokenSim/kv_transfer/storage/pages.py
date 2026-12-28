@@ -20,9 +20,10 @@ class TierPage:
 class L3View:
     """Keep rank and layout isolation at the boundary of a shared page pool."""
 
-    def __init__(self, remote, namespace, *, allocation_unit=None):
+    def __init__(self, remote, namespace, *, allocation_unit=None, origin=None):
         self.remote = remote
         self.namespace = namespace
+        self.origin = origin
         self.allocation_unit = allocation_unit
         self.validation_owner = remote
 
@@ -39,7 +40,10 @@ class L3View:
 
     def reserve_write(self, key, size):
         page = self.remote.reserve_write(
-            self.remote_key(key), size, allocation_bytes=self.allocation_unit
+            self.remote_key(key),
+            size,
+            allocation_bytes=self.allocation_unit,
+            origin=self.origin,
         )
         return TierPage(key, page, self.remote, 3) if page is not None else None
 

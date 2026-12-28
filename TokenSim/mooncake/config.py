@@ -35,6 +35,7 @@ class MooncakeConfig:
     profile_concurrency: int | None = None
     aggregate_tensor_parallel: bool | None = None
     mode: str = "embedded"
+    allocation_strategy: str = "random"
     protocol: str = "rdma"
     global_segment_size: int = 8 * _GB
     local_buffer_size: int = 1 * _GB
@@ -125,6 +126,14 @@ class MooncakeConfig:
                 f"unsupported Mooncake mode {self.mode!r}; expected one of "
                 + f"{sorted(SUPPORTED_MODES)}"
             )
+        if self.allocation_strategy not in ("random", "local_first"):
+            raise ConfigurationError(
+                "allocation_strategy must be random or local_first"
+            )
+        if self.allocation_strategy != "random" and (
+            self.mode != "embedded" or self.cache_layout != "grouped"
+        ):
+            raise ConfigurationError("local_first requires grouped embedded storage")
         if self.protocol not in SUPPORTED_PROTOCOLS:
             raise ConfigurationError(
                 f"unsupported Mooncake protocol {self.protocol!r}; expected one of "
@@ -332,7 +341,5 @@ def grouped_config(raw):
     if c.protocol not in ("rdma", "tcp"):
         raise ConfigurationError("grouped Mooncake storage supports RDMA/TCP")
     if c.preferred_segment is not None:
-        raise ConfigurationError(
-            "grouped storage does not model separate owner segments"
-        )
+        raise ConfigurationError("named preferred_segment requires uniform storage")
     return c

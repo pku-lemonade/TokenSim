@@ -117,7 +117,8 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 | --- | --- | --- |
 | `cache_layout` | `uniform` | `uniform` or `grouped`, matched to the worker's KV layout |
 | `page_format` | `slot` | Grouped Mooncake charges the physical GPU slot per key by default and the unpadded group size with `compact`. |
-| `mode` | `embedded` | `embedded` (host link) or `standalone-store` (host link plus network hop) |
+| `mode` | `embedded` | `embedded` (rank DRAM) or `standalone-store` (host link plus network hop) |
+| `allocation_strategy` | `random` | Grouped embedded segments support random placement and `local_first`. |
 | `protocol` | `rdma` | `tcp` (40 us, 12.5 GiB/s), `rdma` (8 us, 50 GiB/s), `nvlink` (2 us, 300 GiB/s) or `nvmeof` (80 us, 7 GiB/s) |
 | `global_segment_size` / `_gb` | 8 GiB | Per-rank contribution in `embedded` mode; total pool size in `standalone-store` mode |
 | `memory_capacity_blocks` | unset | Explicit block capacity for uniform DRAM stores |
@@ -138,7 +139,18 @@ The generic tiered policy can combine a local GPU prefix with the remaining page
 Planning a grouped load leaves the replacement order and transfer counters unchanged until admission.
 A mixed read attributes each restored token to the tier of its selected block after trimming the sampling boundary.
 
-Grouped `MooncakeStoreConnector` runs on single-node PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
+Grouped `MooncakeStoreConnector` runs on PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
+
+Each grouped embedded rank contributes one finite segment.
+An object must fit in one segment, and the store reserves its bytes until release or eviction.
+TokenSim approximates [Mooncake placement](https://kvcache-ai.github.io/Mooncake/design/store/mooncake-store.html) with seeded uniform sampling among segments with space.
+`local_first` restricts that sample to the writer's node when possible.
+Once all segments fill, the shared LRU reclaims unpinned pages on eligible segments.
+Node identity combines the network name with the physical node index from the placement.
+A grouped transfer pays host DMA plus one concurrent network transfer per remote node, with max-min bandwidth sharing across the sending and receiving lanes of the master.
+Standalone stores share one queued link per direction.
+Uniform embedded stores model aggregate local DRAM and host DMA.
+The analytical timing paths use configured rates and omit competition with collectives.
 
 ### Measured operation profiles
 

@@ -26,9 +26,7 @@ class TieredKVConnector(AsyncOffloadConnector):
     def bind_runtime(self, worker):
         self.bind_host(worker, self.options.transfer_utilization)
         self.service = shared_service(worker, self.options)
-        self.service.clients.append(self)
-        namespace = self.service.namespace(worker, self.options.mooncake)
-        self.store = TieredStore(self, namespace)
+        self.store = TieredStore(self)
         if (
             self.options.staging_bytes_per_rank
             < self.manager.layout.physical_slot_bytes

@@ -42,16 +42,7 @@ class PageStore(AsyncOffloadConnector):
             self.streams = {
                 op: random.Random(f"{seed}:{worker.id}:{op}") for op in OPERATIONS
             }
-        self.service.clients.append(self)
-        self.store = L3View(
-            self.service.store,
-            self.service.namespace(worker, c),
-            allocation_unit=(
-                self.manager.layout.physical_slot_bytes
-                if c.page_format == "slot"
-                else None
-            ),
-        )
+        self.store = L3View(**self.service.attach(self, c))
 
     def _copy(self, kind, pages, candidates=0):
         if (

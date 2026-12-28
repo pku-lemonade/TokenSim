@@ -61,6 +61,12 @@ class L3Service:
         )
         return self.namespaces.setdefault(descriptor, object())
 
+    def attach(self, client, settings=None):
+        self.clients.append(client)
+        return dict(
+            remote=self.store, namespace=self.namespace(client.worker, settings)
+        )
+
     def transfer(self, client, kind, pages, *, host=None):
         pages = tuple(pages)
         size = sum(page.bytes for page in pages)
@@ -78,6 +84,13 @@ class L3Service:
             yield self.env.process(host.transfer(size))
         if kind == "read" and self.medium:
             yield from self._media(kind, size)
+        yield from self._network(client, kind, pages, size)
+        if kind == "write" and self.medium:
+            yield from self._media(kind, size)
+        if kind == "read" and host is not None:
+            yield self.env.process(host.transfer(size))
+
+    def _network(self, client, kind, pages, size):
         if kind in self.links:
             worker = client.worker
             limit = worker.hardware_context.link(
@@ -86,10 +99,6 @@ class L3Service:
             yield self.env.process(
                 self.links[kind].transfer(size, bandwidth_limit=limit)
             )
-        if kind == "write" and self.medium:
-            yield from self._media(kind, size)
-        if kind == "read" and host is not None:
-            yield self.env.process(host.transfer(size))
 
     def _media(self, kind, size):
         request = IORequest(kind, size)

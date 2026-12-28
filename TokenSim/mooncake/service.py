@@ -9,6 +9,7 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.l3 import L3Service, shared_l3
 from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
+from TokenSim.mooncake.embedded import EmbeddedPool, node_of
 from TokenSim.mooncake.profile import OperationProfile
 from TokenSim.mooncake.store import MooncakeStore
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
@@ -66,6 +67,7 @@ class CapacityLedger:
             )
         self.contributors[id(worker)] = contribution
         self.capacity_bytes, self.staging_bytes = capacity, staging
+        return contribution
 
 
 class MooncakeService(L3Service):
@@ -84,13 +86,22 @@ class MooncakeService(L3Service):
         self.capacity.register(
             contributor if contributor is not None else self, config, ranks=ranks
         )
-        network = None
+        network = self.embedded = None
         if block_bytes is None:
             if self.capacity_bytes <= 0:
                 raise ConfigurationError("Mooncake store capacity must be positive")
-            store = NativePageStore(self.capacity_bytes, scope="mooncake:shared-dram")
             if config.mode == "standalone-store":
                 network = TransferEngineSimulator(config).network()
+            else:
+                engine = getattr(contributor, "engine", None)
+                seed = getattr(getattr(engine, "config", None), "random_seed", 0)
+                self.embedded = EmbeddedPool(env, config, seed)
+                self.embedded.register(contributor, self.capacity_bytes)
+            store = NativePageStore(
+                self.capacity_bytes,
+                scope="mooncake:shared-dram",
+                placement=self.embedded,
+            )
         else:
             store = MooncakeStore(config, block_bytes)
             store.memory_capacity_bytes = self.capacity_bytes
@@ -100,6 +111,26 @@ class MooncakeService(L3Service):
             if config.operation_profile
             else None
         )
+
+    def attach(self, client, settings):
+        options = super().attach(client, settings)
+        if settings.page_format == "slot":
+            options["allocation_unit"] = client.manager.layout.physical_slot_bytes
+        if self.embedded:
+            options["origin"] = node_of(client.worker)
+        return options
+
+    def describe(self):
+        result = super().describe()
+        if self.embedded:
+            result["embedded"] = self.embedded.describe()
+        return result
+
+    def _network(self, client, kind, pages, size):
+        if self.embedded:
+            yield from self.embedded.transfer(client.store.origin, kind, pages)
+        else:
+            yield from super()._network(client, kind, pages, size)
 
     def _serve(self, client, kind, pages, size, host):
         if self.profile is None:
@@ -116,7 +147,11 @@ class MooncakeService(L3Service):
         client.mooncake_stats.record_operation(operation, keys, size, delay)
 
     def register(self, worker, config, *, ranks=1):
-        self.capacity.register(worker, config, ranks=ranks)
+        contribution = self.capacity.register(worker, config, ranks=ranks)
+        if contribution is None:
+            return
+        if self.embedded:
+            self.embedded.register(worker, contribution.pool_bytes)
         if isinstance(self.store, MooncakeStore):
             self.store.memory_capacity_bytes = self.capacity_bytes
         else:
@@ -207,7 +242,7 @@ def _config_fingerprint(config: MooncakeConfig) -> str:
     ]
     if config.mode == "embedded":
         client_fields.append("global_segment_size")
-    if config.cache_layout == "uniform" or config.mode == "embedded":
+    if config.cache_layout == "uniform":
         client_fields.extend(
             [
                 "protocol",

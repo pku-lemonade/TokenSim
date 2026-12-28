@@ -7,14 +7,11 @@ from .pages import L3View, TierPage
 
 
 class TieredStore(L3View):
-    def __init__(self, connector, namespace):
+    def __init__(self, connector):
         self.connector = connector
         options = connector.options
         stride = connector.manager.layout.physical_slot_bytes
-        slot = options.mooncake is not None and options.mooncake.page_format == "slot"
-        super().__init__(
-            connector.service.store, namespace, allocation_unit=stride if slot else None
-        )
+        super().__init__(**connector.service.attach(connector, options.mooncake))
         self.validation_owner = self
         self.local = NativePageStore(
             options.l2_bytes_per_rank - options.staging_bytes_per_rank,
