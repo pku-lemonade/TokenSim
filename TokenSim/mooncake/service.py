@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from TokenSim.config.kv_transfer_config import KVTransferConfig
@@ -13,7 +12,6 @@ from TokenSim.mooncake.embedded import EmbeddedPool, node_of
 from TokenSim.mooncake.profile import OperationProfile
 from TokenSim.mooncake.store import MooncakeStore
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
-from TokenSim.storage import StorageBackendFactory
 
 
 @dataclass(frozen=True)
@@ -208,50 +206,9 @@ def get_mooncake_service(
     return shared_l3(
         owner,
         ("mooncake", config.master_server_address),
-        (_config_fingerprint(config), block_bytes),
+        (config.store_signature(), block_bytes),
         lambda: MooncakeService(
             owner, config, contributor, block_bytes=block_bytes, ranks=ranks
         ),
         on_reuse=register,
     )
-
-
-def _config_fingerprint(config: MooncakeConfig) -> str:
-    payload = asdict(config)
-    if config.offload is not None:
-        payload["offload"]["config"] = StorageBackendFactory.create(
-            config.offload
-        ).describe()
-    client_fields = [
-        "tenant_id",
-        "cache_prefix",
-        "group_id",
-        "pcp_rank",
-        "dcp_rank",
-        "admission_policy",
-        "save_policy",
-        "load_async",
-        "enable_lookup",
-        "lookup_async",
-        "lookup_latency_us",
-        "transfer_overlap",
-        "local_buffer_size",
-    ]
-    if config.mode == "embedded":
-        client_fields.append("global_segment_size")
-    if config.cache_layout == "uniform":
-        client_fields.extend(
-            [
-                "protocol",
-                "num_nics",
-                "parallel_paths",
-                "fixed_latency_us",
-                "bandwidth_bytes_per_s",
-                "transfer_utilization",
-                "protocol_bandwidth_bytes_per_s",
-                "protocol_latency_us",
-            ]
-        )
-    for name in client_fields:
-        payload.pop(name)
-    return json.dumps(payload, sort_keys=True, default=str)

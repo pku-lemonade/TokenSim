@@ -6,7 +6,11 @@ from typing import Any
 from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
 from TokenSim.storage import BackendSpec, StorageBackendFactory
-from TokenSim.storage.ssd import SSDConfig, validate_plugin_selection
+from TokenSim.storage.ssd import (
+    SSDConfig,
+    legacy_ssd_profile,
+    validate_plugin_selection,
+)
 
 SUPPORTED_CONNECTORS = {
     "MooncakeConnector",
@@ -220,6 +224,11 @@ class MooncakeConfig:
                 raise ConfigurationError(
                     "enabled storage backend needs positive capacity_bytes"
                 )
+            self._offload_profile = (
+                self.offload.backend,
+                self.offload.name,
+                backend.describe(),
+            )
             self.enable_offload = True
         if (
             self.enable_offload
@@ -233,6 +242,39 @@ class MooncakeConfig:
             raise ConfigurationError(
                 "enabled SSD offload needs a positive SSD capacity"
             )
+
+    def store_signature(self):
+        """Compare pool resources and layout. Uniform clients own their links."""
+        pool_bytes = (
+            self.global_segment_size if self.mode == "standalone-store" else None
+        )
+        network = None
+        if self.cache_layout == "grouped":
+            network = (
+                self.protocol,
+                self.num_nics,
+                self.parallel_paths,
+                self.transfer_utilization,
+                self.fixed_latency_us,
+                self.bandwidth_bytes_per_s,
+                dict(self.protocol_bandwidth_bytes_per_s),
+                dict(self.protocol_latency_us),
+            )
+        return (
+            (
+                self.mode,
+                pool_bytes,
+                self.memory_capacity_blocks,
+                self.host_available_bytes,
+            ),
+            (self.cache_layout, self.page_format, self.aggregate_tensor_parallel),
+            (self.preferred_segment, self.replica_num, self.allocation_strategy),
+            self.eviction_policy,
+            (self.operation_profile, self.profile_concurrency, self.profile_mode),
+            network,
+            self.enable_offload,
+            self._offload_profile if self.offload else legacy_ssd_profile(self),
+        )
 
 
 def parse_mooncake_config(value: dict[str, Any] | None = None) -> MooncakeConfig:
