@@ -146,6 +146,32 @@ class L3PagesTest(unittest.TestCase):
         self.assertEqual(snapshot["staging_bytes"], 2 << 30)
         self.assertEqual(snapshot["embedded"]["segments"], 2)
 
+    def test_client_geometry_and_contribution_are_checked_for_each_rank(self):
+        env = simpy.Environment()
+        c = client(env)
+        with self.assertRaisesRegex(ConfigurationError, "global_segment_size"):
+            client(env, rank=1, global_segment_size=0)
+        self.assertEqual(len(c.service.store.segments), 1)
+        for connector in ("MooncakeStoreConnector", "UniformAsyncStore"):
+            config = KVTransferConfig(
+                kv_connector=connector,
+                kv_connector_extra_config=dict(
+                    cache_layout="grouped", load_async=True, transfer_overlap=True
+                ),
+            )
+            cache = NS(
+                block_size=16,
+                size_per_token=2,
+                model="test",
+                hybrid_layout=None,
+                parallel_config=NS(pipeline_parallel_size=1),
+            )
+            with (
+                self.subTest(connector=connector),
+                self.assertRaisesRegex(ConfigurationError, "uniform KV"),
+            ):
+                KVConnectorFactory.create_connector(config, cache)
+
     def test_named_services_and_tenant_isolation(self):
         env = simpy.Environment()
         a, b = [

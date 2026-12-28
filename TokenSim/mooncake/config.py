@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
-from numbers import Integral, Real
 from typing import Any
 
-from TokenSim.config.validation import integer
+from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
 from TokenSim.storage import BackendSpec, StorageBackendFactory
 from TokenSim.storage.ssd import validate_plugin_selection
@@ -82,6 +80,91 @@ class MooncakeConfig:
                 raise ConfigurationError(
                     f"{name} must be a valid store/namespace string"
                 )
+        for name, choices in (
+            ("mode", SUPPORTED_MODES),
+            ("protocol", SUPPORTED_PROTOCOLS),
+            ("admission_policy", SUPPORTED_ADMISSION_POLICIES),
+            ("eviction_policy", SUPPORTED_EVICTION_POLICIES),
+            ("save_policy", SUPPORTED_SAVE_POLICIES),
+            ("cache_layout", ("grouped", "uniform")),
+            ("page_format", ("compact", "slot")),
+            ("allocation_strategy", ("local_first", "random")),
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in choices:
+                raise ConfigurationError(
+                    f"unsupported Mooncake {name} {value!r}, expected one of {sorted(choices)}"
+                )
+        for name in (
+            "enable_offload",
+            "enable_lookup",
+            "lookup_async",
+            "load_async",
+            "transfer_overlap",
+        ):
+            boolean(getattr(self, name), name)
+        if self.aggregate_tensor_parallel is not None:
+            boolean(self.aggregate_tensor_parallel, "aggregate_tensor_parallel")
+        self._validate_budgets()
+        self._validate_transfers()
+        self._validate_profile()
+        self._configure_offload()
+
+    def _validate_budgets(self):
+        for name in (
+            "global_segment_size",
+            "local_buffer_size",
+            "group_id",
+            "pcp_rank",
+            "dcp_rank",
+            "ssd_capacity_bytes",
+        ):
+            setattr(self, name, integer(getattr(self, name), name))
+        for name in ("replica_num", "num_nics", "parallel_paths"):
+            setattr(self, name, integer(getattr(self, name), name, minimum=1))
+        for name in (
+            "memory_capacity_blocks",
+            "ssd_capacity_blocks",
+            "host_available_bytes",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                integer(value, name, minimum=1 if name == "host_available_bytes" else 0)
+
+    def _validate_transfers(self):
+        if self.cache_layout == "uniform" and self.page_format != "slot":
+            raise ConfigurationError("compact pages require grouped KV")
+        if self.cache_layout == "grouped" and self.aggregate_tensor_parallel:
+            raise ConfigurationError("aggregate_tensor_parallel requires uniform cache")
+        if self.allocation_strategy == "local_first" and (
+            self.mode != "embedded" or self.cache_layout != "grouped"
+        ):
+            raise ConfigurationError("local_first requires grouped embedded storage")
+        number(self.lookup_latency_us, "lookup_latency_us")
+        if self.lookup_latency_us and not self.lookup_async:
+            raise ConfigurationError("lookup_latency_us requires lookup_async")
+        if self.lookup_async and (
+            self.cache_layout != "grouped" or not self.enable_lookup
+        ):
+            raise ConfigurationError(
+                "lookup_async requires enabled grouped Mooncake lookup"
+            )
+        if self.transfer_overlap and not self.load_async:
+            raise ConfigurationError("transfer_overlap requires load_async")
+        for name in ("fixed_latency_us", "bandwidth_bytes_per_s"):
+            value = getattr(self, name)
+            if value is not None:
+                number(value, name, positive="bandwidth" in name)
+        for name in ("protocol_bandwidth_bytes_per_s", "protocol_latency_us"):
+            for protocol, value in getattr(self, name).items():
+                if protocol not in SUPPORTED_PROTOCOLS:
+                    raise ConfigurationError(f"unknown protocol {protocol!r} in {name}")
+                number(value, name, positive="bandwidth" in name)
+        number(
+            self.transfer_utilization, "transfer_utilization", positive=True, maximum=1
+        )
+
+    def _validate_profile(self):
         if self.operation_profile is not None:
             if (
                 not isinstance(self.operation_profile, str)
@@ -116,43 +199,20 @@ class MooncakeConfig:
             raise ConfigurationError(
                 "profile_concurrency and profile_mode require operation_profile"
             )
-        if self.cache_layout not in {"uniform", "grouped"}:
-            raise ConfigurationError("cache_layout must be uniform or grouped")
-        if self.page_format not in ("slot", "compact"):
-            raise ConfigurationError("page_format must be slot or compact")
-        if self.cache_layout == "uniform" and self.page_format != "slot":
-            raise ConfigurationError("compact pages require grouped KV")
-        if self.aggregate_tensor_parallel is not None and not isinstance(
-            self.aggregate_tensor_parallel, bool
+
+    def _configure_offload(self):
+        for name in (
+            "ssd_read_bandwidth_bytes_per_s",
+            "ssd_write_bandwidth_bytes_per_s",
+            "ssd_read_latency_us",
+            "ssd_write_latency_us",
         ):
-            raise ConfigurationError("aggregate_tensor_parallel must be a boolean")
-        if self.cache_layout == "grouped" and self.aggregate_tensor_parallel:
-            raise ConfigurationError("aggregate_tensor_parallel requires uniform cache")
-        if self.mode not in SUPPORTED_MODES:
-            raise ConfigurationError(
-                f"unsupported Mooncake mode {self.mode!r}; expected one of "
-                + f"{sorted(SUPPORTED_MODES)}"
-            )
-        if self.allocation_strategy not in ("random", "local_first"):
-            raise ConfigurationError(
-                "allocation_strategy must be random or local_first"
-            )
-        if self.allocation_strategy != "random" and (
-            self.mode != "embedded" or self.cache_layout != "grouped"
-        ):
-            raise ConfigurationError("local_first requires grouped embedded storage")
-        if self.protocol not in SUPPORTED_PROTOCOLS:
-            raise ConfigurationError(
-                f"unsupported Mooncake protocol {self.protocol!r}; expected one of "
-                + f"{sorted(SUPPORTED_PROTOCOLS)}"
-            )
+            number(getattr(self, name), name, positive="bandwidth" in name)
         if self.offload_tier != "ssd":
             raise ConfigurationError(
                 "legacy offload_tier must be ssd; select plugins with offload.backend"
             )
         if self.offload is not None:
-            if not isinstance(self.enable_offload, bool):
-                raise ConfigurationError("enable_offload must be a boolean")
             validate_plugin_selection(self)
             self.offload = BackendSpec.from_mapping(self.offload)
             backend = StorageBackendFactory.create(self.offload)
@@ -161,97 +221,6 @@ class MooncakeConfig:
                     "enabled storage backend needs positive capacity_bytes"
                 )
             self.enable_offload = True
-        if self.admission_policy not in SUPPORTED_ADMISSION_POLICIES:
-            raise ConfigurationError(
-                "unsupported Mooncake admission_policy "
-                + f"{self.admission_policy!r}; expected one of "
-                + f"{sorted(SUPPORTED_ADMISSION_POLICIES)}"
-            )
-        if self.eviction_policy not in SUPPORTED_EVICTION_POLICIES:
-            raise ConfigurationError(
-                "unsupported Mooncake eviction_policy "
-                + f"{self.eviction_policy!r}; expected one of "
-                + f"{sorted(SUPPORTED_EVICTION_POLICIES)}"
-            )
-        if self.save_policy not in SUPPORTED_SAVE_POLICIES:
-            raise ConfigurationError(
-                "unsupported Mooncake save_policy "
-                + f"{self.save_policy!r}; expected one of "
-                + f"{sorted(SUPPORTED_SAVE_POLICIES)}"
-            )
-        for name in (
-            "global_segment_size",
-            "local_buffer_size",
-            "replica_num",
-            "num_nics",
-            "parallel_paths",
-            "group_id",
-            "pcp_rank",
-            "dcp_rank",
-            "ssd_capacity_bytes",
-        ):
-            value = getattr(self, name)
-            minimum = 1 if name in {"replica_num", "num_nics", "parallel_paths"} else 0
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, Integral)
-                or value < minimum
-            ):
-                raise ConfigurationError(f"{name} must be an integer >= {minimum}")
-            setattr(self, name, int(value))
-        for name in (
-            "enable_offload",
-            "enable_lookup",
-            "lookup_async",
-            "load_async",
-            "transfer_overlap",
-        ):
-            if not isinstance(getattr(self, name), bool):
-                raise ConfigurationError(f"{name} must be a boolean")
-        _finite_number(self.lookup_latency_us, "lookup_latency_us")
-        if self.lookup_latency_us and not self.lookup_async:
-            raise ConfigurationError("lookup_latency_us requires lookup_async")
-        if self.lookup_async and (
-            self.cache_layout != "grouped" or not self.enable_lookup
-        ):
-            raise ConfigurationError(
-                "lookup_async requires enabled grouped Mooncake lookup"
-            )
-        if self.transfer_overlap and not self.load_async:
-            raise ConfigurationError("transfer_overlap requires load_async")
-        for name in (
-            "ssd_read_bandwidth_bytes_per_s",
-            "ssd_write_bandwidth_bytes_per_s",
-            "ssd_read_latency_us",
-            "ssd_write_latency_us",
-        ):
-            _finite_number(getattr(self, name), name, positive="bandwidth" in name)
-        for name in (
-            "memory_capacity_blocks",
-            "ssd_capacity_blocks",
-            "host_available_bytes",
-        ):
-            value = getattr(self, name)
-            if value is not None and (
-                isinstance(value, bool)
-                or not isinstance(value, Integral)
-                or value < (1 if name == "host_available_bytes" else 0)
-            ):
-                raise ConfigurationError(
-                    f"{name} must be an integer with a valid byte/block budget"
-                )
-        for name in ("fixed_latency_us", "bandwidth_bytes_per_s"):
-            value = getattr(self, name)
-            if value is not None:
-                _finite_number(value, name, positive="bandwidth" in name)
-        for name in ("protocol_bandwidth_bytes_per_s", "protocol_latency_us"):
-            for protocol, value in getattr(self, name).items():
-                if protocol not in SUPPORTED_PROTOCOLS:
-                    raise ConfigurationError(f"unknown protocol {protocol!r} in {name}")
-                _finite_number(value, name, positive="bandwidth" in name)
-        _finite_number(self.transfer_utilization, "transfer_utilization", positive=True)
-        if self.transfer_utilization > 1:
-            raise ConfigurationError("transfer_utilization must be in (0, 1]")
         if (
             self.enable_offload
             and self.offload is None
@@ -323,22 +292,8 @@ def _normalize_size(raw: dict[str, Any], bytes_key: str, gb_key: str) -> None:
         return
     if gb_key in raw:
         value = raw.pop(gb_key)
-        _finite_number(value, gb_key)
+        number(value, gb_key)
         raw[bytes_key] = int(value * _GB)
-
-
-def _finite_number(value, name, *, positive=False):
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, Real)
-        or not math.isfinite(value)
-        or value < 0
-        or positive
-        and value == 0
-    ):
-        raise ConfigurationError(
-            f"{name} must be finite and {'positive' if positive else 'nonnegative'}"
-        )
 
 
 def grouped_config(raw):
@@ -346,6 +301,10 @@ def grouped_config(raw):
     if c.cache_layout != "grouped" or c.save_policy != "mooncake":
         raise ConfigurationError(
             "grouped Mooncake storage requires cache_layout=grouped and save_policy=mooncake"
+        )
+    if c.global_segment_size <= 0:
+        raise ConfigurationError(
+            "Grouped Mooncake requires positive global_segment_size"
         )
     if c.enable_offload or c.replica_num != 1 or c.memory_capacity_blocks is not None:
         raise ConfigurationError(

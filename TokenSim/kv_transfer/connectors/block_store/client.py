@@ -35,6 +35,8 @@ class UniformStoreClient(BaseKVConnector):
             self.model_name = cache_config.model
             self.rank_info = getattr(cache_config, "rank_info", None)
         self.options = parse_mooncake_config(config.kv_connector_extra_config)
+        if self.options.cache_layout != "uniform":
+            raise ConfigurationError("uniform KV requires cache_layout=uniform")
         self.shard_bytes = self.block_bytes
         parallel = getattr(cache_config, "parallel_config", None)
         aggregate = self.options.aggregate_tensor_parallel
