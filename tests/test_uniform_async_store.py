@@ -10,6 +10,7 @@ from tests.support.pd import _DEVICE, _MODEL, _DeterministicBackend
 from TokenSim.config.config import ClusterConfig, KVTransferConfig, WorkerGroupConfig
 from TokenSim.config.simulation import SimulationConfig
 from TokenSim.kv_transfer.busy_intervals import BusyIndex, append_union
+from TokenSim.reporting.stats import get_mooncake_stats
 from TokenSim.scheduler.engine import LLMEngine, Task
 from TokenSim.workload.request import Request
 from TokenSim.workload.source import LLMSource
@@ -82,6 +83,16 @@ def prepare(budget=128):
 
 
 class UniformAsyncStoreTest(unittest.TestCase):
+    def test_pending_jobs_follow_actual_queue_at_measurement_cutoff(self):
+        env, engine, _ = setup()
+        env.run(until=0.1)
+        writer = engine.workers[0].connector
+        self.assertTrue(writer.pending_io)
+        self.assertEqual(get_mooncake_stats(engine)["mooncake_pending_async_jobs"], 1)
+        env.run()
+        self.assertFalse(writer.pending_io)
+        self.assertEqual(get_mooncake_stats(engine)["mooncake_pending_async_jobs"], 0)
+
     def test_dram_restore_records_its_source_and_respects_lookup_option(self):
         for enabled in (True, False):
             with self.subTest(enable_lookup=enabled):

@@ -24,6 +24,7 @@ from TokenSim.errors import (
 )
 from TokenSim.execution.lifecycle import request_observation_duration, run_simulation
 from TokenSim.kv_transfer.connectors.p2p import P2PConnector
+from TokenSim.kv_transfer.connectors.transfer import QueuedTransfers
 from TokenSim.kv_transfer.transport.legacy import BlockingHandoff
 from TokenSim.scheduler.core import LLMDynamicScheduler, LLMStaticScheduler
 from TokenSim.scheduler.engine import Message, Task
@@ -326,8 +327,9 @@ class RuntimeTest(unittest.TestCase):
     def test_cutoffs_failures_and_post_workload_drains(self):
         for mode in ("write", "audit"):
             env = simpy.Environment()
-            connector = SimpleNamespace(
-                async_offload=True, loads=[], pending_writes=[], write_jobs=0
+            connector = QueuedTransfers()
+            connector.bind_transfers(
+                SimpleNamespace(env=env, scheduler=SimpleNamespace(block_manager=None))
             )
             engine = SimpleNamespace(
                 env=env,

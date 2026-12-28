@@ -108,11 +108,6 @@ class PageStore(AsyncOffloadConnector):
         self.mooncake_stats.admission_count += int(page is not None)
         return page
 
-    def begin_load(self, req, boundary, hits):
-        transfer = super().begin_load(req, boundary, hits)
-        self._refresh_pending_jobs()
-        return transfer
-
     def submit_save(self):
         for job in self.pending_writes.values():
             req = job.request
@@ -123,22 +118,13 @@ class PageStore(AsyncOffloadConnector):
                     len(keys), req.num_computed_tokens // self.manager.block_size
                 )
                 self.saving[job] = ((req.session_key, session), keys, count)
-        transfer = super().submit_save()
-        self._refresh_pending_jobs()
-        return transfer
+        return super().submit_save()
 
     def _save(self, job):
         try:
             yield from super()._save(job)
         finally:
             self.saving.pop(job, None)
-
-    def notify(self):
-        self._refresh_pending_jobs()
-        super().notify()
-
-    def _refresh_pending_jobs(self):
-        self.mooncake_stats.pending_async_jobs = len(self.loads) + self.write_jobs
 
     def _record_transfer(self, **values):
         super()._record_transfer(**values)

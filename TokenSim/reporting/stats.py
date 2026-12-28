@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from TokenSim.kv_transfer.connectors.base import flatten_connectors
@@ -390,5 +391,7 @@ def get_mooncake_stats(engine: LLMEngine) -> dict[str, Any]:
             if stats_id in seen_stats:
                 continue
             seen_stats.add(stats_id)
+            if connector.async_offload:
+                stats = replace(stats, pending_async_jobs=connector.active_jobs)
             aggregate = aggregate.aggregate(stats)
     return aggregate.as_dict()

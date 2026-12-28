@@ -65,10 +65,9 @@ def _finish_kv(engine, replay, sim_time):
     cutoff = deadline if sim_time is None else min(deadline, sim_time)
 
     def pending():
-        return any(
-            connector.loads or connector.write_jobs or connector.pending_writes
-            for connector in connectors
-        ) or (controller is not None and controller.pending)
+        return any(connector.pending_io for connector in connectors) or (
+            controller is not None and controller.pending
+        )
 
     if not _advance(engine, pending, cutoff):
         if sim_time is not None and env.now >= sim_time:

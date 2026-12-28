@@ -36,10 +36,6 @@ class BaseKVConnector:
     def on_new_request(self, req: Request) -> None:
         return
 
-    def defer_lookup(self, req, local_plan):
-        """A pending metadata dependency can yield admission to another request."""
-        return False
-
     def observe_lookup(self, req, local, hits):
         """Observe the lookup selected for admission after scheduling gates."""
         return

@@ -5,7 +5,51 @@ from dataclasses import dataclass
 import simpy
 
 from TokenSim.errors import SimulationStateError
+from TokenSim.scheduler.status import Task, WorkerStatus
 from TokenSim.workload.request import Request, RequestStatus
+
+
+class QueuedTransfers:
+    """Wake the worker or its DP coordinator and expose one drain condition."""
+
+    async_offload = True
+    pending_writes = ()
+
+    def bind_transfers(self, worker):
+        self.worker, self.env = worker, worker.env
+        self.scheduler = worker.scheduler
+        self.manager = self.scheduler.block_manager
+        self.loads = {}
+        self.write_jobs = 0
+        self.changed = self.env.event()
+
+    @property
+    def active_jobs(self):
+        return len(self.loads) + self.write_jobs
+
+    @property
+    def pending_io(self):
+        return bool(self.active_jobs or self.pending_writes)
+
+    def defer_lookup(self, req, local_plan):
+        """A pending metadata dependency can yield admission to another request."""
+        return False
+
+    def notify(self):
+        if not self.changed.triggered:
+            self.changed.succeed()
+        self.changed = self.env.event()
+        coordinator = getattr(self.worker.engine, "dp_coordinator", None)
+        if coordinator is not None and self.worker.id in coordinator.worker_ids:
+            coordinator.notify()
+        elif (
+            self.scheduler.running
+            or self.scheduler.waiting
+            or self.scheduler.loaded_waiting
+        ):
+            if self.worker.status == WorkerStatus.WAITING:
+                self.worker.status = WorkerStatus.RUNNING
+                self.worker.send_task(self.worker, Task.STEP)
 
 
 @dataclass(frozen=True, slots=True)

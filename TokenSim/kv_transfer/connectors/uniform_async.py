@@ -9,16 +9,17 @@ from TokenSim.kv_transfer.storage.uniform_state import (
     UniformStoreState,
     UniformStoreView,
 )
-from TokenSim.scheduler.status import Task, WorkerStatus
 
 from .block_store.client import UniformStoreClient
+from .transfer import QueuedTransfers
 from .uniform_async_load import UniformLoadMixin
 from .uniform_async_save import UniformSaveMixin
 
 
-class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
+class UniformAsyncStore(
+    UniformLoadMixin, UniformSaveMixin, QueuedTransfers, UniformStoreClient
+):
     name = "UniformAsyncStore"
-    async_offload = True
     supports_grouped_cache = False
 
     def __init__(self, config, cache_config=None):
@@ -48,9 +49,6 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             raise ConfigurationError(
                 "Explicit transport requires a fixed latency and bandwidth"
             )
-        self.loads = {}
-        self.write_jobs = 0
-        self.pending_writes = []
         self._saved_request_ids = set()
         self.policy_stats = dict(reuse_rejected_bytes=0)
 
@@ -58,10 +56,7 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         super().bind_runtime(worker)
         if worker.mtp_num_speculative_tokens:
             raise ConfigurationError("Uniform queued storage requires ordinary decode")
-        self.worker = worker
-        self.env = worker.env
-        self.scheduler = worker.scheduler
-        self.manager = worker.scheduler.block_manager
+        self.bind_transfers(worker)
         self.manager.transfer_references = {}
         if not hasattr(self.service, "uniform_queue_state"):
             self.service.uniform_queue_state = UniformStoreState(
@@ -74,7 +69,6 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
             )
         self.store = UniformStoreView(self.state)
         self.observation = IOObservation(worker)
-        self.changed = self.env.event()
 
     def pin_gpu(self, blocks):
         for i, block in enumerate(blocks):
@@ -129,19 +123,6 @@ class UniformAsyncStore(UniformLoadMixin, UniformSaveMixin, UniformStoreClient):
         self.mooncake_stats.record_transfer(
             bytes_=size, latency=seconds, kind=f"store_{kind}", blocking_latency=wait
         )
-
-    def notify(self):
-        event, self.changed = self.changed, self.env.event()
-        if not event.triggered:
-            event.succeed()
-        if (
-            self.scheduler.waiting
-            or self.scheduler.running
-            or self.scheduler.loaded_waiting
-        ):
-            if self.worker.status == WorkerStatus.WAITING:
-                self.worker.status = WorkerStatus.RUNNING
-                self.worker.send_task(self.worker, Task.STEP)
 
     def on_request_released(self, req):
         super().on_request_released(req)

@@ -5,11 +5,17 @@ from dataclasses import dataclass, field
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
-from TokenSim.scheduler.status import Task, WorkerStatus
 from TokenSim.workload.request import Request, RequestStatus
 
 from .base import BaseKVConnector
-from .transfer import Transfer, check_load, release_load, start_load, submit
+from .transfer import (
+    QueuedTransfers,
+    Transfer,
+    check_load,
+    release_load,
+    start_load,
+    submit,
+)
 
 
 @dataclass(eq=False)
@@ -19,24 +25,19 @@ class SaveBatch:
     candidates: int = 0
 
 
-class AsyncOffloadConnector(BaseKVConnector):
+class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
     supports_grouped_cache = True
-    async_offload = True
     per_request_saves = False
 
     def __init__(self, config, cache_config=None):
         super().__init__(config, cache_config)
         if cache_config is None or cache_config.hybrid_layout is None:
             raise ConfigurationError("Grouped offload requires native grouped KV")
-        self.loads = {}
         self.pending_writes = defaultdict(SaveBatch)
-        self.write_jobs = 0
         self.profile_baseline = None
 
     def bind_host(self, worker, utilization):
-        self.worker, self.env = worker, worker.env
-        self.scheduler = worker.scheduler
-        self.manager = self.scheduler.block_manager
+        self.bind_transfers(worker)
         link = worker.hardware_context.link(worker.device.host_link)
         args = dict(utilization=utilization, latency_us=link.latency_us)
         self.read_link = QueuedKVLink(
@@ -46,23 +47,6 @@ class AsyncOffloadConnector(BaseKVConnector):
             self.env, link.bandwidth_per_direction_bytes_per_s, **args
         )
         self.manager.publish_callbacks.append(self._queue_write)
-        self.changed = self.env.event()
-
-    def notify(self):
-        if not self.changed.triggered:
-            self.changed.succeed()
-        self.changed = self.env.event()
-        coordinator = getattr(self.worker.engine, "dp_coordinator", None)
-        if coordinator is not None and self.worker.id in coordinator.worker_ids:
-            coordinator.notify()
-        elif (
-            self.scheduler.running
-            or self.scheduler.waiting
-            or self.scheduler.loaded_waiting
-        ):
-            if self.worker.status == WorkerStatus.WAITING:
-                self.worker.status = WorkerStatus.RUNNING
-                self.worker.send_task(self.worker, Task.STEP)
 
     def probe(self, req, local_plan):
         if self.config.kv_role == "kv_producer":
