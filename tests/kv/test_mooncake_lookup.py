@@ -38,20 +38,22 @@ class MooncakeLookupTest(unittest.TestCase):
         ):
             self.assertFalse(c.defer_lookup(req, c.manager.plan_reuse(req)))
 
-        other = request(9, "other", prefix=9)
-        enqueue(c, follow, cancelled, other)
+        other, sibling = request(9, "other", prefix=9), request(10)
+        enqueue(c, follow, cancelled, sibling, other)
         self.assertEqual(c.scheduler.schedule()[0], [other])
-        self.assertEqual(c.scheduler.waiting, [follow, cancelled])
+        self.assertEqual(c.scheduler.waiting, [follow, cancelled, sibling])
+        self.assertEqual(c.mooncake_stats.store_miss_count, 1)
         self.assertNotIn(follow.id, c.manager.tables)
         cancelled.request_cancel(c.env)
         c.scheduler.cancel_request(cancelled)
         c.env.run()
         c.scheduler.cancel_request(other)
         c.scheduler.schedule()
-        self.assertEqual(list(c.scheduler.loading), [follow.id])
+        self.assertEqual(list(c.scheduler.loading), [follow.id, sibling.id])
         c.env.run()
-        self.assertEqual(follow.external_cached_context_tokens, 64)
-        self.assertEqual(c.mooncake_stats.get_count, 1)
+        for req in (follow, sibling):
+            self.assertEqual(req.external_cached_context_tokens, 64)
+        self.assertEqual(c.mooncake_stats.get_count, 2)
         c.manager.validate_conservation()
         c.service.store.validate_drained()
 
