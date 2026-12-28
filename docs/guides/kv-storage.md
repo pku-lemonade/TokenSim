@@ -191,6 +191,10 @@ This example combines a private 8 GiB host cache with a shared 256 GiB DRAM stor
 
 Supported `write_policy` modes are `write_through`, `write_back` (`high_watermark`, `low_watermark`, `watermark_eviction`), `write_around` and `selective_write_back`.
 
+For direct Mooncake handoffs, physical placement determines the local or cross-node protocol delay.
+The `mooncake_transferred_bytes` and `mooncake_p2p_latency` metrics count each physical handoff once at its sender.
+The `connector_*` totals include the sender and receiver separately.
+
 Result JSON files report `connector_*` transfer totals, `mooncake_*` store counters and `storage_metrics[master][instance]`.
 
 ## Queued transfer lifetime

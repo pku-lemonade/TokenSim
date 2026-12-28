@@ -28,6 +28,10 @@ class MooncakeConnector(BaseKVConnector):
         self.options = parse_mooncake_config(config.kv_connector_extra_config)
         self.transfer_engine = TransferEngineSimulator(self.options)
         self.mooncake_stats = MooncakeStats()
+        self.placement = None
+
+    def bind_runtime(self, worker):
+        self.placement = worker.placement
 
     def build_transfer_plan(
         self,
@@ -53,7 +57,12 @@ class MooncakeConnector(BaseKVConnector):
         bytes_ = (
             self._bytes_for_blocks(blocks) if payload_bytes is None else payload_bytes
         )
-        topology = "local" if source_worker_id == target_worker_id else "cross_node"
+        local = source_worker_id == target_worker_id
+        if self.placement is not None:
+            local = self.placement.node_id(source_worker_id) == self.placement.node_id(
+                target_worker_id
+            )
+        topology = "local" if local else "cross_node"
         transfer = self.transfer_engine.create_transfer(
             source_segment=Segment(
                 name=f"worker-{source_worker_id}",
@@ -94,49 +103,14 @@ class MooncakeConnector(BaseKVConnector):
             },
         )
 
-    def start_load_kv(self) -> float:
-        latency = 0.0
-        for plan in self._own_plans(self._metadata.loads):
-            latency += plan.latency
-            self.stats.record_transfer(
-                blocks=plan.blocks,
-                bytes_=plan.bytes,
-                latency=plan.latency,
-                kind="load",
-            )
-            self.mooncake_stats.record_transfer(
-                bytes_=plan.bytes,
-                latency=plan.latency,
-                kind="p2p",
-                blocking_latency=(
-                    0.0
-                    if plan.async_transfer and self.options.transfer_overlap
-                    else plan.latency
-                ),
-            )
-        return latency
-
     def wait_for_save(self) -> float:
-        latency = 0.0
-        for plan in self._own_plans(self._metadata.saves):
-            latency += plan.latency
-            self.stats.record_transfer(
-                blocks=plan.blocks,
-                bytes_=plan.bytes,
-                latency=plan.latency,
-                kind="save",
-            )
+        # Endpoint counters cover both participants. Only the sender owns the
+        # physical Mooncake copy, including when a generic peer receives it.
+        for plan in self._metadata.saves:
             self.mooncake_stats.record_transfer(
-                bytes_=plan.bytes,
-                latency=plan.latency,
-                kind="p2p",
-                blocking_latency=(
-                    0.0
-                    if plan.async_transfer and self.options.transfer_overlap
-                    else plan.latency
-                ),
+                bytes_=plan.bytes, latency=plan.latency, kind="p2p"
             )
-        return latency
+        return super().wait_for_save()
 
     def _bytes_for_blocks(self, blocks: int) -> int:
         if self.cache_config is None:
@@ -181,12 +155,3 @@ class MooncakeConnector(BaseKVConnector):
                 block_number = getattr(block, "block_number", block_index)
                 keys.append(f"req:{req.id}:block:{block_number}")
         return keys
-
-    def _own_plans(
-        self, plans: list[ConnectorTransferPlan]
-    ) -> list[ConnectorTransferPlan]:
-        return [
-            plan
-            for plan in plans
-            if plan.extra.get("connector") == self.name or plan.tier == "p2p"
-        ]
