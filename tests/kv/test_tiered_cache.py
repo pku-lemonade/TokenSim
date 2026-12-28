@@ -185,6 +185,22 @@ class TieredCacheTest(unittest.TestCase):
         c.store.finish_write(view)
         c.store.validate()
 
+    def test_selective_discards_count_only_unbacked_victims(self):
+        c = connector("selective_write_back")
+        for key in range(6):
+            publish(c, str(key), one_shot=True)
+            c.env.run()
+        self.assertEqual(c.store.local.evictions, 2)
+        self.assertEqual(c.store.stats["selective_discard_pages"], 2)
+        self.assertEqual(c.service.completed["write"], 0)
+
+        key = (0, "2", 0)
+        c.enqueue_flush(c.store.local.pages[key])
+        c.env.run()
+        c.store.drop_local(c.store.local.pages[key])
+        self.assertEqual(c.store.stats["selective_discard_pages"], 2)
+        c.store.validate_drained()
+
     def test_watermark_accounts_for_pending_demotions_and_reaches_low(self):
         c = connector("write_back")
         self.fill_to_high_watermark(c)

@@ -233,10 +233,7 @@ class TieredKVConnector(AsyncOffloadConnector):
             self.capture_end_of_workload()
         if self.options.drain_tail:
             for key, page in list(self.store.local.pages.items()):
-                if (
-                    self.options.write_policy == "selective_write_back"
-                    and key in self.store.one_shot
-                ):
+                if self.store.excluded(key):
                     continue
                 self.enqueue_flush(page)
             while self.write_jobs:
