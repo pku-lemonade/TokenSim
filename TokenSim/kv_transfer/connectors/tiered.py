@@ -46,29 +46,19 @@ class TieredKVConnector(AsyncOffloadConnector):
         for start in range(0, len(rows), count):
             yield rows[start : start + count]
 
-    def _queue_write(self, group, index, block, req):
-        if self.config.kv_role == "kv_consumer":
-            return
-        controller = getattr(self.scheduler, "cache_controller", None)
-        if controller is not None and controller.skip_write(self.manager, block, req):
-            return
+    def reserve_page(self, group, block, req):
         if self.options.write_policy == "write_around":
-            page = self.store.reserve_remote(block.block_hash, group.group_bytes)
-            if page is None:
-                return
-        else:
-            page = self.store.reserve_write(block.block_hash, group.group_bytes)
-            if page is None:
-                if not getattr(req, "cache_one_shot", False):
-                    self.store.one_shot.discard(block.block_hash)
-                return
-            if getattr(req, "cache_one_shot", False):
-                self.store.one_shot.add(block.block_hash)
-        self._stage_write(page, block)
+            return self.store.reserve_remote(block.block_hash, group.group_bytes)
+        page = super().reserve_page(group, block, req)
+        if not getattr(req, "cache_one_shot", False):
+            self.store.one_shot.discard(block.block_hash)
+        elif page is not None:
+            self.store.one_shot.add(block.block_hash)
+        return page
 
-    def _save(self, batch):
+    def _save(self, batch, candidates):
         if self.options.write_policy != "write_around":
-            yield from super()._save(batch)
+            yield from super()._save(batch, candidates)
             if self.options.write_policy == "write_through":
                 for page, _ in batch:
                     self.enqueue_flush(page.page)
@@ -91,9 +81,7 @@ class TieredKVConnector(AsyncOffloadConnector):
                         unpinned += 1
                     self.notify()
                     yield self.env.process(
-                        self.service.transfer(
-                            self.worker, "write", (p for p, _ in chunk)
-                        )
+                        self.service.transfer(self, "write", (p for p, _ in chunk))
                     )
                     for page, _ in chunk:
                         self.store.finish_write(page)
@@ -142,9 +130,7 @@ class TieredKVConnector(AsyncOffloadConnector):
         try:
             for chunk in self.chunks(batch):
                 yield self.env.process(
-                    self.service.transfer(
-                        self.worker, "write", (row[1] for row in chunk)
-                    )
+                    self.service.transfer(self, "write", (row[1] for row in chunk))
                 )
                 for local, remote, evict, touched in chunk:
                     self.store.finish_write(remote)
@@ -176,9 +162,7 @@ class TieredKVConnector(AsyncOffloadConnector):
             with self.staging_lock.request() as lock:
                 yield lock
                 yield self.env.process(
-                    self.service.transfer(
-                        self.worker, "read", (row[2] for row in chunk)
-                    )
+                    self.service.transfer(self, "read", (row[2] for row in chunk))
                 )
                 yield self.env.process(
                     self.read_link.transfer(

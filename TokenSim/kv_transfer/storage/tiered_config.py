@@ -92,6 +92,10 @@ class TieredConfig:
                 mode="standalone-store",
             )
             raw["mooncake"] = grouped_config(defaults | settings)
+            if raw["mooncake"].operation_profile is not None:
+                raise ConfigurationError(
+                    "GPU-to-store operation profiles cannot price a staged L2 copy"
+                )
         elif "mooncake" in raw:
             raise ConfigurationError("mooncake settings require backend=mooncake")
         try:

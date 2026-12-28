@@ -2,12 +2,20 @@
 
 import io
 import json
+import random
 import unittest
+from dataclasses import replace
+
+import simpy
 
 from scripts.validation.mooncake.extract import extract
 from scripts.validation.mooncake.fit import curve
+from tests.kv.test_l3 import client, publish
+from tests.support.kv import layout
 from TokenSim.errors import ConfigurationError
+from TokenSim.mooncake.config import parse_mooncake_config
 from TokenSim.mooncake.profile import OPERATIONS, OperationProfile
+from TokenSim.workload.request import Request
 
 
 def telemetry():
@@ -113,3 +121,51 @@ class ProfileTest(unittest.TestCase):
                 self.assertGreater(profile.seconds(op, 10, 0.9), 0)
         with self.assertRaises(ConfigurationError):
             OperationProfile.load("missing-test-profile", 10)
+
+
+class ProfiledTransfersTest(unittest.TestCase):
+    def test_physical_budget_and_profile_latency_are_charged_once(self):
+        env = simpy.Environment()
+        options = dict(
+            geometry=replace(layout(), physical_slot_bytes=1228800),
+            device="gb200",
+            operation_profile="inferencex-gb200",
+            profile_concurrency=128,
+        )
+        writer = client(env, **options)
+        reader = client(env, rank=1, **options)
+        publish(writer)
+        profile = writer.service.profile
+
+        def expected(worker, op, n):
+            return profile.seconds(op, n, random.Random(f"42:{worker}:{op}").random())
+
+        end = expected(0, "save_exists", 10) + expected(0, "save_put", 10)
+        env.run(until=end)
+        self.assertFalse(any(p.ready for p in writer.service.store.pages.values()))
+        env.run()
+        self.assertAlmostEqual(env.now, end)
+        self.assertEqual(writer.service.store.used_bytes, 12288000)
+        self.assertEqual(writer.write_link.bytes, 0)
+        req = Request(1, 64, 1, 16, hash_ids=list(range(4)))
+        plan = reader.probe(req, reader.manager.plan_reuse(req))
+        reader.manager.allocate(req)
+        reader.begin_load(req, *plan)
+        env.run()
+        self.assertAlmostEqual(env.now, end + expected(1, "load_get", 5))
+        aggregated = writer.mooncake_stats.aggregate(reader.mooncake_stats)
+        calls = aggregated.as_dict()["mooncake_operations"]
+        self.assertEqual(calls["load_get"]["bytes"], 6144000)
+        self.assertEqual(calls["save_exists"]["keys"], 10)
+        self.assertEqual(calls["save_put"]["calls"], 1)
+        self.assertEqual(reader.read_link.bytes, 0)
+        writer.service.store.validate_drained()
+
+    def test_profile_rejects_duplicate_transport_costs_and_different_slots(self):
+        opts = dict(operation_profile="inferencex-gb200", profile_concurrency=128)
+        with self.assertRaisesRegex(ConfigurationError, "include transport"):
+            parse_mooncake_config(
+                dict(cache_layout="grouped", bandwidth_bytes_per_s=1000, **opts)
+            )
+        with self.assertRaisesRegex(ConfigurationError, "slot size"):
+            client(simpy.Environment(), device="gb200", **opts)

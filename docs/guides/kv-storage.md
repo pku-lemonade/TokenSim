@@ -140,6 +140,20 @@ A mixed read attributes each restored token to the tier of its selected block af
 
 Grouped `MooncakeStoreConnector` runs on single-node PP1 deployments with `replica_num: 1`, byte-sized DRAM (`enable_offload: false`), `eviction_policy: "lru"`, `load_async: true`, `transfer_overlap: true` and `rdma` or `tcp`.
 
+### Measured operation profiles
+
+Set `operation_profile` to `inferencex-gb200`, `inferencex-gb300` or a profile file path and set `profile_concurrency` to the workload's number of concurrent lanes.
+The profiles describe direct grouped embedded RDMA calls in the InferenceX DeepSeek-V4-Pro-0813 workload.
+They require the matching device and physical slot size.
+The separate [calibration guide](../../scripts/validation/mooncake/README.md) gives the measurement scope, reproduction commands and holdout errors.
+The simulator samples a latency from each measured operation distribution using the simulation seed, worker ID and operation.
+The measured call already includes transport, so physical link queues do not charge it again.
+A host-staged tiered client needs its own network and media estimates.
+The `mooncake_operations` result gives completed calls, keys, bytes and elapsed seconds by operation.
+The save check covers candidate pages published for that request in the current step.
+A write can transfer fewer pages after deduplication.
+The worker submits saves after completing the forward, so the simulator adds no extra GPU synchronization time.
+
 ## Queued uniform and tiered stores
 
 `UniformAsyncStore` adds a transaction queue with optional `online_policy` (`reuse_threshold`, `read_priority`, `write_bytes_per_second`, `save_batch_bytes`, `max_backlog_bytes` and `prefetch`) for uniform PP1 serving.

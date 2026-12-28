@@ -61,24 +61,25 @@ class L3Service:
         )
         return self.namespaces.setdefault(descriptor, object())
 
-    def transfer(self, worker, kind, pages, *, host=None):
+    def transfer(self, client, kind, pages, *, host=None):
         pages = tuple(pages)
         size = sum(page.bytes for page in pages)
         if not size:
             return
         self.pending[kind] += size
         try:
-            yield from self._serve(worker, kind, pages, size, host)
+            yield from self._serve(client, kind, pages, size, host)
             self.completed[kind] += size
         finally:
             self.pending[kind] -= size
 
-    def _serve(self, worker, kind, pages, size, host):
+    def _serve(self, client, kind, pages, size, host):
         if kind == "write" and host is not None:
             yield self.env.process(host.transfer(size))
         if kind == "read" and self.medium:
             yield from self._media(kind, size)
         if kind in self.links:
+            worker = client.worker
             limit = worker.hardware_context.link(
                 worker.nettype
             ).bandwidth_per_direction_bytes_per_s

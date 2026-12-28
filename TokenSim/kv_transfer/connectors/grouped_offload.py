@@ -1,24 +1,34 @@
 """DMA ownership and asynchronous import/export for grouped KV slots."""
 
+from collections import defaultdict
+from dataclasses import dataclass, field
+
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
 from TokenSim.scheduler.status import Task, WorkerStatus
 from TokenSim.workload.request import RequestStatus
 
 from .base import BaseKVConnector
-from .transfer import check_load, release_load, start_load, submit
+from .transfer import Transfer, check_load, release_load, start_load, submit
+
+
+@dataclass
+class SaveBatch:
+    sources: list = field(default_factory=list)
+    candidates: int = 0
 
 
 class AsyncOffloadConnector(BaseKVConnector):
     supports_grouped_cache = True
     async_offload = True
+    per_request_saves = False
 
     def __init__(self, config, cache_config=None):
         super().__init__(config, cache_config)
         if cache_config is None or cache_config.hybrid_layout is None:
             raise ConfigurationError("Grouped offload requires native grouped KV")
         self.loads = {}
-        self.pending_writes = []
+        self.pending_writes = defaultdict(SaveBatch)
         self.write_jobs = 0
         self.profile_baseline = None
 
@@ -141,7 +151,7 @@ class AsyncOffloadConnector(BaseKVConnector):
     def transfer_load(self, targets):
         yield from self._copy("read", tuple(row[2] for row in targets))
 
-    def _copy(self, kind, pages):
+    def _copy(self, kind, pages, candidates=0):
         link = self.read_link if kind == "read" else self.write_link
         yield self.env.process(link.transfer(self._transfer_bytes(pages)))
 
@@ -151,36 +161,47 @@ class AsyncOffloadConnector(BaseKVConnector):
         controller = getattr(self.scheduler, "cache_controller", None)
         if controller is not None and controller.skip_write(self.manager, block, req):
             return
-        page = self.store.reserve_write(block.block_hash, group.group_bytes)
+        key = req.id if self.per_request_saves else None
+        batch = self.pending_writes[key]
+        batch.candidates += 1
+        page = self.reserve_page(group, block, req)
         if page is None:
             return
-        self._stage_write(page, block)
-
-    def _stage_write(self, page, block):
         try:
             self.manager.pin_transfer(block)
         except Exception:
             self.store.abort_write(page)
             raise
-        self.pending_writes.append((page, block))
+        batch.sources.append((page, block))
+
+    def reserve_page(self, group, block, req):
+        return self.store.reserve_write(block.block_hash, group.group_bytes)
 
     def submit_save(self):
-        if not self.pending_writes:
+        batches, self.pending_writes = self.pending_writes, defaultdict(SaveBatch)
+        handles = []
+        for batch in batches.values():
+            if batch.sources or self.per_request_saves:
+                self.write_jobs += 1
+                handles.append(
+                    submit(self, self._save(batch.sources, batch.candidates))
+                )
+        if not handles:
             return None
-        batch, self.pending_writes = self.pending_writes, []
-        self.write_jobs += 1
-        return submit(self, self._save(batch))
+        if len(handles) == 1:
+            return handles[0]
+        return Transfer(self.env.all_of([h.completion for h in handles]))
 
     def wait_for_save(self):
         self.submit_save()
         return 0.0
 
-    def _save(self, batch):
+    def _save(self, batch, candidates):
         issued = self.env.now
         published = 0
         try:
             pages = tuple(page for page, _ in batch)
-            yield from self._copy("write", pages)
+            yield from self._copy("write", pages, candidates)
             for page, _ in batch:
                 self.store.finish_write(page)
                 published += 1
@@ -190,7 +211,7 @@ class AsyncOffloadConnector(BaseKVConnector):
                     self.store.abort_write(page)
                 self.manager.unpin_transfer(block)
             self.write_jobs -= 1
-            if published == len(batch):
+            if batch and published == len(batch):
                 self._record_transfer(
                     blocks=len(batch),
                     bytes_=self._transfer_bytes(pages),

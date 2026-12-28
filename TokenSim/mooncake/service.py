@@ -9,6 +9,7 @@ from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.l3 import L3Service, shared_l3
 from TokenSim.kv_transfer.storage.native import NativePageStore
 from TokenSim.mooncake.config import MooncakeConfig, parse_mooncake_config
+from TokenSim.mooncake.profile import OperationProfile
 from TokenSim.mooncake.store import MooncakeStore
 from TokenSim.mooncake.transfer_engine import TransferEngineSimulator
 from TokenSim.storage import StorageBackendFactory
@@ -94,6 +95,25 @@ class MooncakeService(L3Service):
             store = MooncakeStore(config, block_bytes)
             store.memory_capacity_bytes = self.capacity_bytes
         super().__init__(env, store, network=network)
+        self.profile = (
+            OperationProfile.load(config.operation_profile, config.profile_concurrency)
+            if config.operation_profile
+            else None
+        )
+
+    def _serve(self, client, kind, pages, size, host):
+        if self.profile is None:
+            yield from super()._serve(client, kind, pages, size, host)
+        else:
+            operation = "load_get" if kind == "read" else "save_put"
+            yield from self.call(client, operation, len(pages), size)
+
+    def call(self, client, operation, keys, size=0):
+        delay = self.profile.seconds(
+            operation, keys, client.streams[operation].random()
+        )
+        yield self.env.timeout(delay)
+        client.mooncake_stats.record_operation(operation, keys, size, delay)
 
     def register(self, worker, config, *, ranks=1):
         self.capacity.register(worker, config, ranks=ranks)

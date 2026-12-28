@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from numbers import Integral, Real
 from typing import Any
 
+from TokenSim.config.validation import integer
 from TokenSim.errors import ConfigurationError
 from TokenSim.storage import BackendSpec, StorageBackendFactory
 from TokenSim.storage.ssd import validate_plugin_selection
@@ -30,6 +31,8 @@ class MooncakeConfig:
     cache_prefix: str = ""
     cache_layout: str = "uniform"
     page_format: str = "slot"
+    operation_profile: str | None = None
+    profile_concurrency: int | None = None
     aggregate_tensor_parallel: bool = False
     mode: str = "embedded"
     protocol: str = "rdma"
@@ -75,6 +78,36 @@ class MooncakeConfig:
                 raise ConfigurationError(
                     f"{name} must be a valid store/namespace string"
                 )
+        if self.operation_profile is not None:
+            if (
+                not isinstance(self.operation_profile, str)
+                or not self.operation_profile.strip()
+            ):
+                raise ConfigurationError("operation_profile must name a profile")
+            if (self.cache_layout, self.page_format, self.mode, self.protocol) != (
+                "grouped",
+                "slot",
+                "embedded",
+                "rdma",
+            ):
+                raise ConfigurationError(
+                    "Mooncake operation profiles require embedded RDMA and grouped slot pages"
+                )
+            if (
+                self.fixed_latency_us is not None
+                or self.bandwidth_bytes_per_s is not None
+                or self.protocol_latency_us
+                or self.protocol_bandwidth_bytes_per_s
+                or self.num_nics != 1
+                or self.parallel_paths != 1
+                or self.transfer_utilization != 1
+            ):
+                raise ConfigurationError(
+                    "Mooncake operation profiles include transport timing"
+                )
+            integer(self.profile_concurrency, "profile_concurrency", minimum=1)
+        elif self.profile_concurrency is not None:
+            raise ConfigurationError("profile_concurrency requires operation_profile")
         if self.cache_layout not in {"uniform", "grouped"}:
             raise ConfigurationError("cache_layout must be uniform or grouped")
         if self.page_format not in ("slot", "compact"):

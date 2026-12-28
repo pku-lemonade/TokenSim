@@ -1,14 +1,12 @@
-"""Grouped DRAM pages and queued asynchronous transfers for Mooncake storage.
+"""Grouped Mooncake access with per-request batches and asynchronous DMA."""
 
-Reference contract: vLLM Mooncake store worker/coordinator at 30f5c01d4ebb.
-This models complete retained group pages, readiness and DMA ownership;
-it does not run the Mooncake C++ service or a model server.
-"""
+import random
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.pages import L3View
 from TokenSim.mooncake.config import grouped_config
 from TokenSim.mooncake.metrics import MooncakeStats
+from TokenSim.mooncake.profile import OPERATIONS
 from TokenSim.mooncake.service import get_mooncake_service
 
 from .grouped_offload import AsyncOffloadConnector
@@ -18,6 +16,7 @@ class PageStore(AsyncOffloadConnector):
     """Direct asynchronous access to a shared Mooncake L3 service."""
 
     name = "MooncakeStoreConnector"
+    per_request_saves = True
 
     def __init__(self, config, cache_config):
         super().__init__(config, cache_config)
@@ -30,6 +29,19 @@ class PageStore(AsyncOffloadConnector):
             raise ConfigurationError("native Mooncake currently supports PP1")
         self.bind_host(worker, c.transfer_utilization)
         self.service = get_mooncake_service(c, owner=worker.env, contributor=worker)
+        profile = self.service.profile
+        if profile:
+            if (
+                profile.device != worker.device.device_id
+                or profile.bytes_per_key != self.manager.layout.physical_slot_bytes
+            ):
+                raise ConfigurationError(
+                    "Mooncake profile device or physical slot size does not match this worker"
+                )
+            seed = worker.engine.config.random_seed
+            self.streams = {
+                op: random.Random(f"{seed}:{worker.id}:{op}") for op in OPERATIONS
+            }
         self.service.clients.append(self)
         self.store = L3View(
             self.service.store,
@@ -41,9 +53,15 @@ class PageStore(AsyncOffloadConnector):
             ),
         )
 
-    def _copy(self, kind, pages):
+    def _copy(self, kind, pages, candidates=0):
+        if (
+            candidates
+            and self.service.profile
+            and self.store_config.admission_policy != "never"
+        ):
+            yield from self.service.call(self, "save_exists", candidates)
         host = self.read_link if kind == "read" else self.write_link
-        yield from self.service.transfer(self.worker, kind, pages, host=host)
+        yield from self.service.transfer(self, kind, pages, host=host)
 
     @property
     def budget_bytes(self):
@@ -66,14 +84,14 @@ class PageStore(AsyncOffloadConnector):
         stats.memory_tier_hit_count += 1
         stats.mooncake_memory_hit_tokens += req.external_cached_context_tokens
 
-    def _queue_write(self, group, index, block, req):
-        if self.store_config.admission_policy == "always":
-            before = self.service.store.evictions
-            pending = len(self.pending_writes)
-            super()._queue_write(group, index, block, req)
-            self.mooncake_stats.eviction_count += self.service.store.evictions - before
-            if len(self.pending_writes) > pending:
-                self.mooncake_stats.admission_count += 1
+    def reserve_page(self, group, block, req):
+        if self.store_config.admission_policy == "never":
+            return None
+        before = self.service.store.evictions
+        page = super().reserve_page(group, block, req)
+        self.mooncake_stats.eviction_count += self.service.store.evictions - before
+        self.mooncake_stats.admission_count += int(page is not None)
+        return page
 
     def begin_load(self, req, boundary, hits):
         transfer = super().begin_load(req, boundary, hits)
