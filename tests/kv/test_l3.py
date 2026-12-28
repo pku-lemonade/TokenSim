@@ -1,12 +1,13 @@
 """Physical KV objects, shared L3 capacity and client transfer behavior."""
 
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace as NS
 
 import simpy
 
 from tests.support.hardware import make_model
-from tests.support.kv import client, publish
+from tests.support.kv import client, layout, publish
 from tests.test_serving_core import group, serving_cluster, start, submit
 from TokenSim.config.kv_transfer_config import KVTransferConfig
 from TokenSim.errors import ConfigurationError
@@ -76,6 +77,22 @@ class L3PagesTest(unittest.TestCase):
         self.assertEqual(reader.service.links["read"].bytes, 640)
         self.assertEqual(reader.read_link.bytes, 640)
         writer.store.validate_drained()
+
+    def test_eagle_can_resume_with_only_a_private_tail_page(self):
+        shape = layout(eagle=True)
+        shape = replace(shape, groups=(replace(shape.full_group, eagle=True),))
+        writer = client(geometry=shape)
+        reader = client(writer.env, rank=1, geometry=shape)
+        publish(writer, 1)
+        writer.env.run()
+        req = Request(1, 32, 1, 16, hash_ids=[0, 1])
+        req.arrive(writer.env)
+        reader.scheduler.add_requests([req])
+        self.assertEqual(reader.scheduler.schedule()[0], [])
+        writer.env.run()
+        self.assertEqual(reader.read_link.bytes, 0)
+        self.assertEqual(reader.scheduler.schedule()[0], [req])
+        self.assertEqual(req.num_computed_tokens, 16)
 
     def test_local_hit_cannot_fill_a_hole_in_a_mooncake_prefix(self):
         writer = client()

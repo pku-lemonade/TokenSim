@@ -13,6 +13,9 @@ class BlockTable:
     def __init__(self):
         self._request_blocks: dict[int, list[PhysicalTokenBlock]] = {}
 
+    def __contains__(self, request_id: int) -> bool:
+        return request_id in self._request_blocks
+
     def add_block(self, request_id: int, block: PhysicalTokenBlock) -> None:
         self._request_blocks.setdefault(request_id, []).append(block)
 
@@ -23,7 +26,7 @@ class BlockTable:
         return list(self._request_blocks.get(request_id, []))
 
     def get_num_blocks(self, request_id: int) -> int:
-        return len(self.get_blocks(request_id))
+        return len(self._request_blocks.get(request_id, ()))
 
     def pop_blocks(self, request_id: int) -> list[PhysicalTokenBlock]:
         return self._request_blocks.pop(request_id, [])

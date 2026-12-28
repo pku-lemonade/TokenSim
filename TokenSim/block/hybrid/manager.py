@@ -51,6 +51,10 @@ class _HybridBlockTable:
     def __init__(self, manager):
         self._manager = manager
 
+    def __contains__(self, request_id):
+        # A private EAGLE tail can leave a live allocation with no copied pages.
+        return request_id in self._manager.tables
+
     def get_blocks(self, request_id):
         tables = self._manager.tables.get(request_id)
         if not tables:

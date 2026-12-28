@@ -197,7 +197,7 @@ class UniformPrefetch:
             pass
         finally:
             req = state.get("request")
-            if req is not None and not connector.manager.block_table.get_blocks(req.id):
+            if req is not None and req.id not in connector.manager.block_table:
                 req.release_logical_blocks()
             if self.jobs.get(owner) is state:
                 self.jobs.pop(owner, None)

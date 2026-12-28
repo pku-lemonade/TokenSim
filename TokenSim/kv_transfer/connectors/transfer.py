@@ -65,7 +65,7 @@ class QueuedTransfers:
             if (
                 not req.cancel_requested
                 and self.scheduler.loading.get(req.id) is req
-                and self.manager.block_table.get_num_blocks(req.id)
+                and req.id in self.manager.block_table
             ):
                 self._publish_load(req, boundary, pins)
                 if not req.control_prefetch:

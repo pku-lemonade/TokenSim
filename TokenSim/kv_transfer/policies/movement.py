@@ -220,7 +220,7 @@ class MovementRuntime:
             manager.allocate(req)
             state["transfer"] = connector.begin_load(req, boundary, hits)
         except OutOfBlocksError:
-            if req.id in manager.tables:
+            if req.id in manager.block_table:
                 manager.release_request_blocks(req)
             self.stats["prefetch_capacity_rejected"] += 1
             req.release_logical_blocks()
