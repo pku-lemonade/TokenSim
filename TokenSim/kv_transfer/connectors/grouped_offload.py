@@ -5,17 +5,10 @@ from dataclasses import dataclass, field
 
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
-from TokenSim.workload.request import Request, RequestStatus
+from TokenSim.workload.request import Request
 
 from .base import BaseKVConnector
-from .transfer import (
-    QueuedTransfers,
-    Transfer,
-    check_load,
-    release_load,
-    start_load,
-    submit,
-)
+from .transfer import QueuedTransfers, Transfer, submit
 
 
 @dataclass(eq=False)
@@ -28,11 +21,13 @@ class SaveBatch:
 class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
     supports_grouped_cache = True
     per_request_saves = False
+    require_prefix = False
 
     def __init__(self, config, cache_config=None):
         super().__init__(config, cache_config)
         if cache_config is None or cache_config.hybrid_layout is None:
             raise ConfigurationError("Grouped offload requires native grouped KV")
+        self.lookup_enabled = config.kv_role != "kv_producer"
         self.pending_writes = defaultdict(SaveBatch)
         self.profile_baseline = None
 
@@ -49,14 +44,16 @@ class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
         self.manager.publish_callbacks.append(self._queue_write)
 
     def probe(self, req, local_plan):
-        if self.config.kv_role == "kv_producer":
+        if not self.lookup_enabled:
             return local_plan.hit_tokens, ()
         return self.manager.plan_external_reuse(
-            req, self.store, local_tokens=local_plan.hit_tokens
+            req,
+            self.store,
+            local_tokens=local_plan.hit_tokens,
+            require_prefix=self.require_prefix,
         )
 
-    def begin_load(self, req, boundary, hits):
-        check_load(self, req)
+    def _pin_load(self, req, hits):
         acquired = []
         targets = ()
         pinned = 0
@@ -74,54 +71,32 @@ class AsyncOffloadConnector(QueuedTransfers, BaseKVConnector):
                 self.manager.unpin_transfer(block)
             for page in reversed(acquired):
                 self.store.release(page)
-            self.manager.release_request_blocks(req)
             raise
-        req.external_cached_context_tokens = boundary - req.gpu_cached_context_tokens
-        return start_load(self, req, self._load(req, targets, boundary))
+        return targets
 
-    def _load(self, req, targets, boundary):
+    def _read(self, req, targets):
         issued = self.env.now
-        control = getattr(req, "control_prefetch", False)
-        ready = False
-        transferred = False
-        try:
-            bytes_ = self._transfer_bytes(page for _, _, page, _ in targets)
-            yield self.env.process(self.transfer_load(targets))
-            transferred = True
-            if (
-                not req.cancel_requested
-                and self.scheduler.loading.get(req.id) is req
-                and req.id in self.manager.tables
-            ):
-                self.manager.finish_external_import(req, targets, boundary)
-                if req.needs_recompute:
-                    req.recompute_tokens = max(0, req.context_len - boundary)
-                req.start_context_build(boundary)
-                req.status = RequestStatus.WAITING
-                if control:
-                    req.control_prefetch_callback(self.scheduler, req)
-                else:
-                    self.loaded(req)
-                    self.scheduler.loaded_waiting.append(req)
-                    ready = True
-        finally:
-            if not ready:
-                release_load(self, req)
-            for _, _, page, block in targets:
-                self.store.release(page)
-                self.manager.unpin_transfer(block)
-            self.loads.pop(req.id, None)
-            if transferred:
-                self._record_transfer(
-                    blocks=len(targets),
-                    bytes_=bytes_,
-                    latency=self.env.now - issued,
-                    kind="load",
-                )
-            self.notify()
+        yield self.env.process(self.transfer_load(targets))
+        self._record_transfer(
+            blocks=len(targets),
+            bytes_=self._transfer_bytes(page for _, _, page, _ in targets),
+            latency=self.env.now - issued,
+            kind="load",
+        )
+
+    def _publish_load(self, req, boundary, targets):
+        self.manager.finish_external_import(req, targets, boundary)
+        self._resume(req, boundary)
+        if not req.control_prefetch:
+            self.loaded(req)
+
+    def _unpin_load(self, targets):
+        for _, _, page, block in targets:
+            self.store.release(page)
+            self.manager.unpin_transfer(block)
 
     def loaded(self, req):
-        """Observe a completed demand import before the request resumes."""
+        """Observe a completed demand import."""
 
     def transfer_load(self, targets):
         yield from self._copy("read", tuple(row[2] for row in targets))

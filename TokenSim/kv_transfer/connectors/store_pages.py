@@ -18,6 +18,7 @@ class PageStore(AsyncOffloadConnector):
 
     name = "MooncakeStoreConnector"
     per_request_saves = True
+    require_prefix = True
 
     def __init__(self, config, cache_config):
         super().__init__(config, cache_config)
@@ -25,9 +26,7 @@ class PageStore(AsyncOffloadConnector):
         self.mooncake_stats = MooncakeStats()
         self.saving = {}
         self.lookups = {}
-        self.lookup_enabled = (
-            config.kv_role != "kv_producer" and self.store_config.enable_lookup
-        )
+        self.lookup_enabled = self.lookup_enabled and self.store_config.enable_lookup
 
     def bind_runtime(self, worker):
         c = self.store_config
@@ -91,13 +90,6 @@ class PageStore(AsyncOffloadConnector):
 
     def on_request_released(self, req):
         self.lookups.pop(req.id, None)
-
-    def probe(self, req, local_plan):
-        if not self.lookup_enabled:
-            return local_plan.hit_tokens, ()
-        return self.manager.plan_external_reuse(
-            req, self.store, local_tokens=local_plan.hit_tokens, require_prefix=True
-        )
 
     def observe_lookup(self, req, local, hits):
         self.lookups.pop(req.id, None)
