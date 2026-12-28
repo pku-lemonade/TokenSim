@@ -6,14 +6,15 @@ from dataclasses import dataclass, field
 from TokenSim.errors import ConfigurationError
 from TokenSim.kv_transfer.storage.native import QueuedKVLink
 from TokenSim.scheduler.status import Task, WorkerStatus
-from TokenSim.workload.request import RequestStatus
+from TokenSim.workload.request import Request, RequestStatus
 
 from .base import BaseKVConnector
 from .transfer import Transfer, check_load, release_load, start_load, submit
 
 
-@dataclass
+@dataclass(eq=False)
 class SaveBatch:
+    request: Request | None = None
     sources: list = field(default_factory=list)
     candidates: int = 0
 
@@ -163,6 +164,8 @@ class AsyncOffloadConnector(BaseKVConnector):
             return
         key = req.id if self.per_request_saves else None
         batch = self.pending_writes[key]
+        if self.per_request_saves and batch.request is None:
+            batch.request = req
         batch.candidates += 1
         page = self.reserve_page(group, block, req)
         if page is None:
@@ -183,9 +186,7 @@ class AsyncOffloadConnector(BaseKVConnector):
         for batch in batches.values():
             if batch.sources or self.per_request_saves:
                 self.write_jobs += 1
-                handles.append(
-                    submit(self, self._save(batch.sources, batch.candidates))
-                )
+                handles.append(submit(self, self._save(batch)))
         if not handles:
             return None
         if len(handles) == 1:
@@ -196,12 +197,13 @@ class AsyncOffloadConnector(BaseKVConnector):
         self.submit_save()
         return 0.0
 
-    def _save(self, batch, candidates):
+    def _save(self, job):
+        batch = job.sources
         issued = self.env.now
         published = 0
         try:
             pages = tuple(page for page, _ in batch)
-            yield from self._copy("write", pages, candidates)
+            yield from self._copy("write", pages, job.candidates)
             for page, _ in batch:
                 self.store.finish_write(page)
                 published += 1

@@ -54,9 +54,10 @@ class TieredKVConnector(AsyncOffloadConnector):
             self.store.one_shot.add(block.block_hash)
         return page
 
-    def _save(self, batch, candidates):
+    def _save(self, job):
+        batch = job.sources
         if self.options.write_policy != "write_around":
-            yield from super()._save(batch, candidates)
+            yield from super()._save(job)
             if self.options.write_policy == "write_through":
                 for page, _ in batch:
                     self.enqueue_flush(page.page)

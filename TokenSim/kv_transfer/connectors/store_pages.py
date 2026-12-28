@@ -8,6 +8,7 @@ from TokenSim.mooncake.config import grouped_config
 from TokenSim.mooncake.metrics import MooncakeStats
 from TokenSim.mooncake.profile import OPERATIONS
 from TokenSim.mooncake.service import get_mooncake_service
+from TokenSim.workload.session import conversation_id
 
 from .grouped_offload import AsyncOffloadConnector
 
@@ -22,6 +23,10 @@ class PageStore(AsyncOffloadConnector):
         super().__init__(config, cache_config)
         self.store_config = grouped_config(config.kv_connector_extra_config)
         self.mooncake_stats = MooncakeStats()
+        self.saving = {}
+        self.lookup_enabled = (
+            config.kv_role != "kv_producer" and self.store_config.enable_lookup
+        )
 
     def bind_runtime(self, worker):
         c = self.store_config
@@ -60,15 +65,32 @@ class PageStore(AsyncOffloadConnector):
     def budget_bytes(self):
         return self.service.budget_bytes
 
+    def defer_lookup(self, req, local_plan):
+        """One cumulative key proves the complete prefix up to that block."""
+        if not self.lookup_enabled or not self.saving:
+            return False
+        session = conversation_id(req)
+        index = local_plan.hit_tokens // self.manager.block_size
+        if session is None or index >= min(
+            len(local_plan.input_keys), (req.context_len - 1) // self.manager.block_size
+        ):
+            return False
+        return any(
+            scope == (req.session_key, session)
+            and index < count
+            and keys[index] == local_plan.input_keys[index]
+            for scope, keys, count in self.saving.values()
+        )
+
     def probe(self, req, local_plan):
-        if self.config.kv_role == "kv_producer" or not self.store_config.enable_lookup:
+        if not self.lookup_enabled:
             return local_plan.hit_tokens, ()
         return self.manager.plan_external_reuse(
             req, self.store, local_tokens=local_plan.hit_tokens, require_prefix=True
         )
 
     def observe_lookup(self, req, local, hits):
-        if self.config.kv_role != "kv_producer" and self.store_config.enable_lookup:
+        if self.lookup_enabled:
             self.mooncake_stats.record_query(req.context_len, local, hits)
 
     def loaded(self, req):
@@ -92,9 +114,24 @@ class PageStore(AsyncOffloadConnector):
         return transfer
 
     def submit_save(self):
+        for job in self.pending_writes.values():
+            req = job.request
+            session = conversation_id(req)
+            if session is not None and job.sources:
+                keys = req.input_cache_keys
+                count = min(
+                    len(keys), req.num_computed_tokens // self.manager.block_size
+                )
+                self.saving[job] = ((req.session_key, session), keys, count)
         transfer = super().submit_save()
         self._refresh_pending_jobs()
         return transfer
+
+    def _save(self, job):
+        try:
+            yield from super()._save(job)
+        finally:
+            self.saving.pop(job, None)
 
     def notify(self):
         self._refresh_pending_jobs()

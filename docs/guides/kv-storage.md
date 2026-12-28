@@ -136,6 +136,9 @@ Store keys bind the model geometry, page byte layout, tensor/pipeline partition,
 Mooncake resolves the longest complete prefix in its own key space before subtracting the GPU hit.
 If the GPU holds A and the store contains only B and C, the missing A stops the external prefix lookup.
 The generic tiered policy can combine a local GPU prefix with the remaining pages from L2 and L3.
+A grouped Mooncake client defers a session's lookup when its pending save covers a matching prefix beyond the GPU hit.
+The scheduler can admit other requests while preserving the order of deferred requests.
+The check uses the conversation and replay scope, then compares the first missing cumulative block key.
 Planning a grouped load leaves the replacement order and transfer counters unchanged until admission.
 A mixed read attributes each restored token to the tier of its selected block after trimming the sampling boundary.
 

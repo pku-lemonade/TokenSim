@@ -58,10 +58,12 @@ def client(
     return connector
 
 
-def publish(connector, blocks=4):
+def publish(connector, blocks=4, *, request_id=0, **metadata):
     m = connector.manager
     size = m.block_size
-    r = Request(0, blocks * size, 1, size, hash_ids=list(range(blocks)))
+    r = Request(
+        request_id, blocks * size, 1, size, hash_ids=list(range(blocks)), **metadata
+    )
     m.allocate(r)
     m.ensure_slots(r, r.prefill_len)
     r.num_computed_tokens = r.prefill_len
