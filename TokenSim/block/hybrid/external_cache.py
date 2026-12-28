@@ -11,44 +11,15 @@ class ExternalCacheMixin:
     """External storage operations on the manager's shared slot pool."""
 
     def plan_external_reuse(self, req, store, *, local_tokens=0, require_prefix=False):
-        """Atomic all-group CPU suffix lookup after the local GPU prefix.
+        """Probe without updating recency until admission pins the selected pages."""
 
-        With require_prefix the service must provide a continuous prefix of
-        its own. Transfer only the missing suffix. Admission pins and touches
-        the selected pages, so speculative probes leave replacement order intact.
-        """
-        keys, key_for = self._slot_key_function(req)
-        start = local_tokens // self.block_size
-        maximum = min(len(keys), max(0, (req.context_len - 1) // self.block_size))
-        full = self.full_spec
-        lookup = store.lookup
-        contiguous = 0 if require_prefix else start
-        while (
-            contiguous < maximum
-            and lookup((full.group_id, keys[contiguous], 0), touch=False) is not None
-        ):
-            contiguous += 1
-        for blocks in range(contiguous, start, -1):
-            boundary = blocks * self.block_size
-            group_hits = []
-            for spec in self.groups:
-                if spec.window_tokens:
-                    end = boundary // spec.block_tokens + spec.eagle
-                    indices = range(max(0, end - spec.need), end)
-                else:
-                    indices = range(start, blocks)
-                pairs = [
-                    (index, lookup(key_for(spec, index), touch=False))
-                    for index in indices
-                ]
-                if any(page is None for _, page in pairs):
-                    break
-                group_hits.append(
-                    (spec.group_id, tuple(pairs[:-1] if spec.eagle else pairs))
-                )
-            else:
-                return boundary, tuple(group_hits)
-        return local_tokens, ()
+        def lookup(key):
+            return store.lookup(key, touch=False)
+
+        _, _, boundary, hits = self._match_prefix(
+            req, lookup, local_tokens=local_tokens, require_prefix=require_prefix
+        )
+        return boundary, hits
 
     def external_import_slots(self, req, external_hits):
         # Existing imported-window positions are replaced with private pages;

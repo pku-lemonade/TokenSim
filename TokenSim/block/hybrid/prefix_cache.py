@@ -113,64 +113,52 @@ class PrefixCacheMixin:
         self._plans[req.id] = (state, plan)
         return plan
 
-    def _plan_reuse(self, req):
+    def _match_prefix(self, req, lookup, *, local_tokens=0, require_prefix=False):
+        """Find the longest full prefix and the boundary all groups can restore."""
         keys, key_for = self._slot_key_function(req)
-        maximum = min(len(keys), max(0, (req.context_len - 1) // self.block_size))
-        cache = self.cache
+        start = local_tokens // self.block_size
+        maximum = min(len(keys), (req.context_len - 1) // self.block_size)
         full = self.full_spec
         found = []
-        for key in keys[:maximum]:
-            block = cache.get((full.group_id, key, 0))
-            if block is None:
+        # Mooncake checks its entire prefix but transfers only the missing suffix.
+        for index in range(0 if require_prefix else start, maximum):
+            page = lookup((full.group_id, keys[index], 0))
+            if page is None:
                 break
-            found.append(block)
-        contiguous = len(found)
-        matched = 0
-        group_hits = ()
-        for blocks in range(contiguous, 0, -1):
+            if index >= start:
+                found.append(page)
+
+        contiguous = start + len(found)
+        for blocks in range(contiguous, start, -1):
             boundary = blocks * self.block_size
-            # Every block before ``contiguous`` is cached in the primary full
-            # group, so only the other groups can reject this boundary.
             hits = []
             for spec in self.groups:
                 if spec is full:
-                    hits.append(None)
                     continue
-                if spec.window_tokens:
-                    end = boundary // spec.block_tokens + spec.eagle
-                    indices = range(max(0, end - spec.need), end)
-                else:
-                    indices = range(blocks)
-                pairs = [(index, cache.get(key_for(spec, index))) for index in indices]
-                if any(block is None for _, block in pairs):
+                indices = (
+                    spec.window_indices(boundary)
+                    if spec.window_tokens
+                    else range(start, blocks)
+                )
+                pairs = [(i, lookup(key_for(spec, i))) for i in indices]
+                if any(page is None for _, page in pairs):
                     break
-                # The extra EAGLE block proves the resume boundary is valid,
-                # then is dropped so the next forward recomputes its hidden
-                # states in a private allocation (vLLM SWA find_longest_hit).
-                hits.append((spec.group_id, tuple(pairs[:-1] if spec.eagle else pairs)))
+                # Leave the last EAGLE page private for the next forward pass.
+                if spec.eagle:
+                    pairs.pop()
+                hits.append((spec.group_id, tuple(pairs)))
             else:
-                full_pairs = tuple(enumerate(found[:blocks]))
-                hits = [
-                    (
-                        (full.group_id, full_pairs[:-1] if full.eagle else full_pairs)
-                        if hit is None
-                        else hit
-                    )
-                    for hit in hits
-                ]
-                matched = boundary
-                group_hits = tuple(hits)
-                break
-        if contiguous * self.block_size > matched:
-            req.shared_prefix_boundaries = (contiguous * self.block_size,)
-        full_hits = next(
-            (
-                tuple(block for _, block in pairs)
-                for gid, pairs in group_hits
-                if gid == full.group_id
-            ),
-            (),
-        )
+                selected = found[: blocks - start - full.eagle]
+                full_hits = (full.group_id, tuple(enumerate(selected, start)))
+                hits.insert(self._full_position, full_hits)
+                return keys, contiguous * self.block_size, boundary, tuple(hits)
+        return keys, contiguous * self.block_size, local_tokens, ()
+
+    def _plan_reuse(self, req):
+        keys, contiguous, matched, group_hits = self._match_prefix(req, self.cache.get)
+        if contiguous > matched:
+            req.shared_prefix_boundaries = (contiguous,)
+        full_pairs = group_hits[self._full_position][1] if group_hits else ()
         return HybridReusePlan(
             req.id,
             keys,
@@ -179,7 +167,7 @@ class PrefixCacheMixin:
             bool(req.hash_ids),
             matched,
             max(0, req.prefill_len - matched),
-            full_hits,
+            tuple(block for _, block in full_pairs),
             group_hits,
         )
 
@@ -302,18 +290,16 @@ class PrefixCacheMixin:
             # tables hold ascending indices, so visiting the retained indices
             # in order publishes in table order.
             lowest = next(iter(table))
-            eagle, need = spec.eagle, spec.need
             boundaries = list(extra_boundaries)
             if interval:
                 # Smallest segment end whose tail reaches ``lowest``.
-                first = max(1, -(-(lowest - eagle + 1) * bt // interval))
+                first = max(1, -(-(lowest - spec.eagle + 1) * bt // interval))
                 boundaries.extend(
                     k * interval for k in range(first, computed // interval + 1)
                 )
             candidates = set()
             for boundary in boundaries:
-                end = boundary // bt + eagle
-                candidates.update(range(max(lowest, end - need), end))
+                candidates.update(spec.window_indices(boundary, lowest))
             for index in sorted(candidates):
                 block = table.get(index)
                 if (
@@ -352,20 +338,17 @@ class PrefixCacheMixin:
 
     def _retained(self, spec, index, computed, extra_boundaries):
         """Whether window page ``index`` lies in a retained tail run."""
-        bt, eagle, need = spec.block_tokens, spec.eagle, spec.need
         boundaries = list(extra_boundaries)
         interval = self.layout.retention_interval
         if interval:
             # EAGLE's retained run extends one block beyond the boundary.
             # Shift before locating the segment, including its first block.
-            boundary = ((index - eagle) * bt // interval) * interval + interval
+            boundary = (
+                (index - spec.eagle) * spec.block_tokens // interval
+            ) * interval + interval
             if 0 < boundary <= computed:
                 boundaries.append(boundary)
-        for boundary in boundaries:
-            end = boundary // bt + eagle
-            if max(0, end - need) <= index < end:
-                return True
-        return False
+        return any(index in spec.window_indices(boundary) for boundary in boundaries)
 
     def forget_request(self, request_id):
         self.keys.pop(request_id, None)
