@@ -3,8 +3,8 @@
 from TokenSim.errors import ConfigurationError
 from TokenSim.mooncake.service import get_mooncake_service
 from TokenSim.storage import BackendSpec, StorageBackendFactory
-from TokenSim.storage.linear import DRAMBackend
-from TokenSim.storage.ssd import SSDBackend
+from TokenSim.storage.linear import DRAMConfig
+from TokenSim.storage.ssd import SSDConfig
 
 from .l3 import L3Service, shared_l3
 from .native import NativePageStore
@@ -14,14 +14,12 @@ def _medium(options):
     config = options.backend_config
     if config is None:
         # The original scalar overrides apply to both directions, before utilization.
-        defaults = (
-            DRAMBackend.defaults if options.backend == "dram" else SSDBackend.defaults
-        )
+        defaults = DRAMConfig if options.backend == "dram" else SSDConfig
         config = {}
         for direction in ("read", "write"):
             rate = f"{direction}_bandwidth_bytes_per_s"
             config[rate] = (
-                options.backend_bytes_per_second or defaults[rate]
+                options.backend_bytes_per_second or getattr(defaults, rate)
             ) * options.transfer_utilization
             if options.backend_latency_us is not None:
                 config[f"{direction}_latency_us"] = options.backend_latency_us

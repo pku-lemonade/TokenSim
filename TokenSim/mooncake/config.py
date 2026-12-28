@@ -6,7 +6,7 @@ from typing import Any
 from TokenSim.config.validation import boolean, integer, number
 from TokenSim.errors import ConfigurationError
 from TokenSim.storage import BackendSpec, StorageBackendFactory
-from TokenSim.storage.ssd import validate_plugin_selection
+from TokenSim.storage.ssd import SSDConfig, validate_plugin_selection
 
 SUPPORTED_CONNECTORS = {
     "MooncakeConnector",
@@ -44,11 +44,11 @@ class MooncakeConfig:
     lookup_async: bool = False
     lookup_latency_us: float = 0.0
     offload_tier: str = "ssd"
-    ssd_capacity_bytes: int = 0
-    ssd_read_bandwidth_bytes_per_s: float = 7 * _GB
-    ssd_write_bandwidth_bytes_per_s: float = 3 * _GB
-    ssd_read_latency_us: float = 100.0
-    ssd_write_latency_us: float = 200.0
+    ssd_capacity_bytes: int = SSDConfig.capacity_bytes
+    ssd_read_bandwidth_bytes_per_s: float = SSDConfig.read_bandwidth_bytes_per_s
+    ssd_write_bandwidth_bytes_per_s: float = SSDConfig.write_bandwidth_bytes_per_s
+    ssd_read_latency_us: float = SSDConfig.read_latency_us
+    ssd_write_latency_us: float = SSDConfig.write_latency_us
     replica_num: int = 1
     admission_policy: str = "always"
     eviction_policy: str = "lru"

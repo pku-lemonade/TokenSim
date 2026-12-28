@@ -1,21 +1,26 @@
 """SSD defaults and adaptation of legacy Mooncake options."""
 
+from dataclasses import dataclass, fields
+
 from TokenSim.errors import ConfigurationError
 
-from .linear import LinearBackend
+from .linear import LinearBackend, LinearConfig
 
 GIB = 1 << 30
 
 
+@dataclass(frozen=True)
+class SSDConfig(LinearConfig):
+    capacity_bytes: int = 0
+    read_bandwidth_bytes_per_s: float = 7 * GIB
+    write_bandwidth_bytes_per_s: float = 3 * GIB
+    read_latency_us: float = 100.0
+    write_latency_us: float = 200.0
+
+
 class SSDBackend(LinearBackend):
     kind = "ssd"
-    defaults = dict(
-        capacity_bytes=0,
-        read_bandwidth_bytes_per_s=7 * GIB,
-        write_bandwidth_bytes_per_s=3 * GIB,
-        read_latency_us=100.0,
-        write_latency_us=200.0,
-    )
+    config_type = SSDConfig
 
 
 def legacy_ssd_backend(config, block_bytes):
@@ -37,8 +42,8 @@ def legacy_ssd_backend(config, block_bytes):
 
 def validate_plugin_selection(config):
     if config.ssd_capacity_blocks is not None or any(
-        getattr(config, f"ssd_{name}") != default
-        for name, default in SSDBackend.defaults.items()
+        getattr(config, f"ssd_{item.name}") != item.default
+        for item in fields(SSDConfig)
     ):
         raise ConfigurationError(
             "offload plugins and legacy SSD options cannot be combined"

@@ -36,10 +36,10 @@ class LinearBackend:
     """A fixed access latency and a byte rate for each direction."""
 
     kind: str
-    defaults: dict
+    config_type: type[LinearConfig]
 
     def __init__(self, config):
-        self.config = LinearConfig(**(self.defaults | config))
+        self.config = self.config_type(**config)
 
     @property
     def capacity_bytes(self):
@@ -59,11 +59,14 @@ class LinearBackend:
         return {"kind": self.kind, **asdict(self.config)}
 
 
+@dataclass(frozen=True)
+class DRAMConfig(LinearConfig):
+    read_bandwidth_bytes_per_s: float = 100e9
+    write_bandwidth_bytes_per_s: float = 100e9
+    read_latency_us: float = 1.0
+    write_latency_us: float = 1.0
+
+
 class DRAMBackend(LinearBackend):
     kind = "dram"
-    defaults = dict(
-        read_bandwidth_bytes_per_s=100e9,
-        write_bandwidth_bytes_per_s=100e9,
-        read_latency_us=1.0,
-        write_latency_us=1.0,
-    )
+    config_type = DRAMConfig
